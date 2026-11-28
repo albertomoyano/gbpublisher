@@ -1,0 +1,175 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_Issues
+' Propósito : ABRE EN EL NAVEGADOR UN FORMULARIO DE ISSUE DEL REPOSITORIO DE
+'             gbpublisher, CON LOS CAMPOS QUE LA APLICACIÓN CONOCE YA
+'             COMPLETOS (SC-114). LO USAN «Informar un fallo» (menú Ayuda) Y
+'             «Pedir un informe» (FInformesBase). LAS PLANTILLAS ESTÁN EN
+'             .github/ISSUE_TEMPLATE; CADA CAMPO SE COMPLETA POR SU id, QUE
+'             GITHUB TOMA DE LA URL (?template=…&<id>=<valor>).
+'             LOS ISSUES SON PÚBLICOS: NUNCA SE MANDAN RUTAS, NOMBRES DE
+'             USUARIO NI NOMBRES DE PROYECTO.
+' ============================================
+
+' LA PÁGINA DE ISSUE NUEVO DEL REPOSITORIO
+Private Const URL_ISSUE_NUEVO As String = "https://github.com/albertomoyano/gbpublisher/issues/new"
+
+' LAS PLANTILLAS. SU NOMBRE DE ARCHIVO ES EL QUE VA EN ?template=
+Private Const PLANTILLA_FALLO As String = "fallo.yml"
+Private Const PLANTILLA_INFORME As String = "pedir-informe.yml"
+
+' ============================================
+' Función   : InformarFallo
+' Propósito : Abre el formulario de fallo con la versión de gbpublisher, de
+'             Gambas, del sistema y del esquema, y el tipo de proyecto
+'             abierto, ya completos
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub InformarFallo()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim cCampos As New Collection
+
+  ' --- 2. LOS DATOS QUE SIEMPRE SE TERMINAN PREGUNTANDO ---
+  ' LAS CLAVES SON LOS id DE fallo.yml
+  cCampos["version"] = Application.Version
+  cCampos["gambas"] = System.FullVersion
+  cCampos["sistema"] = NombreSistema()
+  cCampos["esquema"] = VersionEsquema()
+  cCampos["proyecto"] = TipoProyectoAbierto()
+
+  ' --- 3. ABRIR ---
+  AbrirIssue(PLANTILLA_FALLO, cCampos)
+
+End
+
+' ============================================
+' Función   : PedirInforme
+' Propósito : Abre el formulario para pedir un informe de la base, con la
+'             versión de gbpublisher ya completa
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub PedirInforme()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim cCampos As New Collection
+
+  ' --- 2. LA VERSIÓN (id version DE pedir-informe.yml) ---
+  cCampos["version"] = Application.Version
+
+  ' --- 3. ABRIR ---
+  AbrirIssue(PLANTILLA_INFORME, cCampos)
+
+End
+
+' ============================================
+' Función   : AbrirIssue
+' Propósito : Arma la dirección del formulario con sus campos y la abre en
+'             el navegador. Si el navegador no abre, muestra la dirección
+'             para copiarla
+' Parámetros: sPlantilla As String — el archivo de .github/ISSUE_TEMPLATE
+'             cCampos As Collection — id del campo → valor
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub AbrirIssue(sPlantilla As String, cCampos As Collection)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sUrl As String
+  Dim sValor As String
+
+  ' --- 2. LA DIRECCIÓN ---
+  ' URL.Encode (gb.util.web) CODIFICA UTF-8 Y TAMBIÉN & = ? # /, QUE
+  ' CORTARÍAN LA DIRECCIÓN. LOS id SON ASCII SIN ESPACIOS (REGLA DE GITHUB)
+  sUrl = URL_ISSUE_NUEVO & "?template=" & URL.Encode(sPlantilla)
+  For Each sValor In cCampos
+    sUrl &= "&" & cCampos.Key & "=" & URL.Encode(sValor)
+  Next
+
+  ' --- 3. ABRIR EN EL NAVEGADOR ---
+  Try Desktop.Open(sUrl)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo abrir el navegador. La dirección es:\n\n" & sUrl)
+  Endif
+
+End
+
+' ============================================
+' Función   : NombreSistema
+' Propósito : El nombre y la versión del sistema operativo, de PRETTY_NAME
+'             en /etc/os-release (en Mint: «Linux Mint 22.1»)
+' Parámetros: (ninguno)
+' Retorna   : String — «no disponible» si no se puede leer
+' ============================================
+Private Function NombreSistema() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sLinea As String
+
+  ' --- 2. LA LÍNEA PRETTY_NAME, SIN LAS COMILLAS ---
+  ' EL CORTE ES DESPUÉS DE «PRETTY_NAME=», QUE ES ASCII: Mid EN BYTES NO
+  ' PARTE UN CARÁCTER (RC-GM-12)
+  If Not Exist("/etc/os-release") Then Return "no disponible"
+  For Each sLinea In Split(File.Load("/etc/os-release"), "\n")
+    If sLinea Begins "PRETTY_NAME=" Then
+      Return Replace(Replace(Mid(sLinea, 13), Chr(34), ""), "'", "")
+    Endif
+  Next
+  Return "no disponible"
+
+Catch
+  Return "no disponible"
+
+End
+
+' ============================================
+' Función   : VersionEsquema
+' Propósito : El parche más alto registrado en esquema_version
+'             («actualizacion-2.6.0»)
+' Parámetros: (ninguno)
+' Retorna   : String — «no disponible» si la consulta falla
+' ============================================
+Private Function VersionEsquema() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rParche As Result
+
+  ' --- 2. EL MÁS ALTO POR NÚMERO, NO EL ÚLTIMO POR FECHA ---
+  ' EL INSTALADOR APLICA LA CADENA EN SEGUNDOS Y VARIAS FILAS QUEDAN CON EL
+  ' MISMO aplicado_en. TAMPOCO SIRVE EL ORDEN ALFABÉTICO: 2.10.0 < 2.6.0.
+  ' SE ORDENA POR LOS TRES NÚMEROS DE LO QUE SIGUE AL ÚLTIMO GUION
+  rParche = m_ConexionBD.mConn.Exec("SELECT parche FROM esquema_version " &
+    "ORDER BY CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(parche, '-', -1), '.', 1) AS UNSIGNED) DESC, " &
+    "CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(SUBSTRING_INDEX(parche, '-', -1), '.', 2), '.', -1) AS UNSIGNED) DESC, " &
+    "CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(parche, '-', -1), '.', -1) AS UNSIGNED) DESC " &
+    "LIMIT 1")
+  If Not rParche.Available Then Return "no disponible"
+  Return rParche!parche
+
+Catch
+  Return "no disponible"
+
+End
+
+' ============================================
+' Función   : TipoProyectoAbierto
+' Propósito : Qué hay abierto, sin el nombre del proyecto (los issues son
+'             públicos)
+' Parámetros: (ninguno)
+' Retorna   : String — libro, revista, proyecto parcial o ninguno
+' ============================================
+Private Function TipoProyectoAbierto() As String
+
+  ' EN MODO PARCIAL HAY ID PERO NO CARPETA, Y EsLibroEnCurso NO ES FIABLE
+  ' (SC-06): NO SE DICE EL TIPO
+  If m_InicioCierre.RutaProyectoEnCurso <> "" Then
+    If m_InicioCierre.EsLibroEnCurso Then Return "libro"
+    Return "revista"
+  Endif
+  If m_InicioCierre.IdProyectoEnCurso > 0 Then Return "proyecto parcial (solo base)"
+  Return "ninguno"
+
+End

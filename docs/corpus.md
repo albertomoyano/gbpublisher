@@ -6734,11 +6734,11 @@ EL CATÁLOGO
 EL FORMULARIO
 
 - `FInformesBase` (los controles) y `m_InformesBase` (la lógica, SC-70); `CInforme` es un informe leído (GV-24).
-- Abre solo con un proyecto abierto, completo y no parcial: `m_InicioCierre.ExigirProyectoAbierto(sMensaje)`, el control común de las herramientas que necesitan un proyecto. Lo usa también «Analizar DOI» (SC-105). Si no hay proyecto, explica para qué hace falta y la herramienta no abre. Por eso los informes de libro aparecen solo con un libro abierto y los de revista solo con una revista: `EsLibroEnCurso` es fiable en un proyecto completo.
+- Abre solo con un proyecto abierto, completo y no parcial: `m_InicioCierre.ExigirProyectoAbierto(sMensaje)`, el control común de las herramientas que necesitan un proyecto. Lo usan también «Analizar DOI» (SC-105), «Controlar integridad del sistema», «Agregar cuadro» y «Diseñar figura» (SC-114). Si no hay proyecto, explica para qué hace falta y la herramienta no abre. Por eso los informes de libro aparecen solo con un libro abierto y los de revista solo con una revista: `EsLibroEnCurso` es fiable en un proyecto completo.
 - El árbol (`tvInformes`) tiene un nodo por grupo, desplegado, y debajo sus informes, en el orden de los archivos. El detalle muestra «código · nombre», el alcance («Toda la base» o «Proyecto en curso: …») y la descripción. No muestra el SQL (decisión de Alberto).
 - Elegir un informe solo muestra su detalle (`Select`, GV-51). Lo corre el botón Ejecutar, con `Application.Busy` alrededor del `Exec` (GV-100, GV-110). Un error de la base se muestra en la etiqueta del resultado.
 - La grilla pide las celdas al `Result` (`gvResultados_Data`). El CSV se arma desde el `Result`, no desde la grilla, con `m_CSV`. El nombre sugerido es el código, el proyecto si corresponde y la fecha.
-- «Pedir un informe» abre la plantilla de issue con la versión de la aplicación ya cargada (`m_InformesBase.URL_PEDIDO`).
+- «Pedir un informe» abre la plantilla de issue con la versión de la aplicación ya cargada (`m_Issues.PedirInforme`, SC-114).
 - Se cierra con Cerrar o con Escape (`Cancel = True`); la X del marco se frena (SC-20).
 
 SOLO LECTURA
@@ -6762,7 +6762,7 @@ MEDIDO (28/11/2026, contenedor: MySQL 8.0.46; Gambas 3.19 gbc3 y gbx3, con gb.qt
 - El proyecto completo compila con el `FInformesBase.form` de la entrega.
 - En Mint (28/11/2026, desde el IDE), la primera ejecución falló al poner los títulos de la grilla con `$rResultado.Fields[i].Name`. En gb.db2, `Fields` es una `Collection` por nombre (GV-237). La grilla y el CSV recorren ahora `Fields` con `For Each`. En el contenedor no se vio, porque gb.db acepta la posición. En un banco de línea de comandos, `m_InformesBase` tal cual contra MySQL: el catálogo, el filtro por libro o revista, `Exec` con `&1`, la descripción unida, la dirección del pedido y dos archivos mal formados que se saltean.
 
-**Relaciones:** vinculo:SC-22,vinculo:SC-20,vinculo:SC-70,vinculo:SC-101,vinculo:SC-102,vinculo:SC-105,vinculo:SC-107,vinculo:SC-112,vinculo:SC-98,vinculo:GV-24,vinculo:GV-51,vinculo:GV-100,vinculo:GV-110,vinculo:GV-173,vinculo:GV-237
+**Relaciones:** vinculo:SC-22,vinculo:SC-20,vinculo:SC-70,vinculo:SC-101,vinculo:SC-102,vinculo:SC-105,vinculo:SC-107,vinculo:SC-112,vinculo:SC-98,vinculo:GV-24,vinculo:GV-51,vinculo:GV-100,vinculo:GV-110,vinculo:GV-173,vinculo:GV-237,vinculo:SC-114
 
 **PENDIENTE:** Aplicar en Mint, en este orden:
 1. Copiar la entrega (trae FInformesBase.form, FMain.form con el menú renombrado y .project con «informes» en ExtraFiles); borrar FEstadisticas.class y FEstadisticas.form; revisar el formulario en el IDE y retocarlo si hace falta.
@@ -6777,6 +6777,61 @@ MEDIDO (28/11/2026, contenedor: MySQL 8.0.46; Gambas 3.19 gbc3 y gbx3, con gb.qt
    - Analizar DOI sin proyecto: el mismo comportamiento de antes.
 5. publicar.sh --ensayo: que pase el control de los informes contra la base.
 6. Crear la etiqueta «informe» en el repositorio de GitHub.
+
+### SC-114 — Issues desde la aplicación: «Informar un fallo» (Ayuda) y «Pedir un informe» abren un formulario de GitHub con los datos del equipo ya completos por la URL (m_Issues)
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher 2.6.0 / GitHub (formularios de issue) / Gambas 3.19 gbc3 y gbx3, gb.util.web (contenedor; gb.qt5 y gb.db en lugar de gb.qt6 y gb.db2) / MySQL 8.0.46 · **Verificado:** 2026-11
+
+DECISIÓN CERRADA (Alberto, 28/11/2026). Los avisos de fallo y los pedidos de informes llegan como issues del repositorio de gbpublisher, por formularios de GitHub (`.github/ISSUE_TEMPLATE`). La aplicación los abre en el navegador con los datos que conoce ya cargados. La persona no tiene que buscar versiones ni saber dónde se informa: hace clic, cuenta qué pasó y envía. Mismo criterio que el resto: llave en mano.
+
+DÓNDE SE ABREN
+
+- «Informar un fallo»: menú Ayuda (`menuInformarFallo`), junto al manual. Ahí se busca «algo no anda», no en Herramientas. No exige proyecto abierto: un fallo puede aparecer en cualquier lado.
+- «Pedir un informe»: botón de `FInformesBase` (SC-113).
+- Los fallos al instalar siguen por `instalador.yml`, aparte: ocurren antes de que exista la aplicación.
+
+CÓMO
+
+- `m_Issues` arma `https://github.com/albertomoyano/gbpublisher/issues/new?template=<archivo>&<id>=<valor>…` y la abre con `Desktop.Open`. Si el navegador no abre, muestra la dirección para copiarla.
+- GitHub completa cada campo del formulario por su `id`, tomado de la URL. Los `id` de las plantillas y los nombres de los archivos no se cambian sin cambiar `m_Issues`; cada plantilla lo dice en su encabezado.
+- Los valores se codifican con `URL.Encode` (gb.util.web, `URL.Encode(Path As String) As String`, estático). Codifica UTF-8 y también `&`, `=`, `?`, `#` y `/`, que cortarían la dirección.
+- Una función, `AbrirIssue(plantilla, campos)`, para todos los formularios presentes y futuros.
+
+QUÉ SE COMPLETA SOLO (fallo.yml)
+
+- `version`: `Application.Version`.
+- `gambas`: `System.FullVersion`.
+- `sistema`: `PRETTY_NAME` de `/etc/os-release` (en Mint: «Linux Mint 22.1»).
+- `esquema`: el parche más alto de `esquema_version`, ordenado por los tres números de lo que sigue al último guion. No se usa el último por fecha, porque el instalador aplica la cadena en segundos y varias filas quedan con el mismo `aplicado_en`. Tampoco el orden alfabético, en el que 2.10.0 queda antes que 2.6.0.
+- `proyecto`: «libro», «revista», «proyecto parcial (solo base)» o «ninguno».
+- Lo que no se puede leer se manda como «no disponible»; abrir el formulario nunca falla por eso.
+
+QUÉ NUNCA SE MANDA
+
+Los issues son públicos: no van rutas, nombres de usuario, nombres de proyecto, contenido de los archivos ni datos de la base más allá de la versión del esquema. Lo demás (qué estaba haciendo, qué pasó, qué esperaba, si pasa siempre, capturas) lo escribe la persona.
+
+Abrir un issue requiere una cuenta de GitHub. Alberto decidió no explicarlo en `LEER-INSTALADOR.md`.
+
+UN SOLO CONTROL DE PROYECTO ABIERTO
+
+En la misma tanda, «Controlar integridad del sistema», «Agregar cuadro» y «Diseñar figura» (`FMain`) dejaron sus controles escritos a mano y usan `m_InicioCierre.ExigirProyectoAbierto` (SC-113), con sus mensajes de siempre. Los controles internos de las funciones de generación de salidas y de vista previa (`m_GenerarPDFLibro`, `m_GenerarSalidasLibro`, `m_Cuadros`, `m_Graficos`) no se tocaron: devuelven valores a quien los llama y algunos miran el id del proyecto, no su carpeta.
+
+MEDIDO (28/11/2026):
+- GitHub, en su documentación de la sintaxis de formularios: el `id` es el identificador del campo para completarlo desde la URL.
+- En el contenedor (Gambas 3.19, gbc3 y gbx3; gb.util.web; MySQL 8.0.46):
+  - `URL.Encode` sobre un texto con espacios, `«»`, `á`, `&`, `=`, `?`, `#` y `/`.
+  - El orden numérico del parche: con 2.10.0, 2.6.0, 1.10.0 y 1.9.0 da 2.10.0; la base del contenedor tiene 2.1.0 y 2.2.0 con el mismo `aplicado_en`.
+  - `m_Issues` en un banco contra MySQL, con `Desktop.Open` cambiado por `Print`: las direcciones de fallo sin proyecto, con libro y en modo parcial; la del pedido de informe; y sin conexión, «no disponible» en el esquema.
+  - Las dos plantillas se leen como YAML, y sus `id` coinciden con las claves de `m_Issues`.
+  - El proyecto completo compila.
+
+**Relaciones:** vinculo:SC-113,vinculo:SC-112,vinculo:SC-107,vinculo:SC-105,vinculo:SC-53,vinculo:SC-06,vinculo:SC-22
+
+**PENDIENTE:** Probar en Mint, desde el IDE y después con el .deb:
+1. Ayuda → Informar un fallo, sin proyecto y con un libro: que el navegador abra el formulario con los cinco datos cargados.
+2. «Pedir un informe» desde FInformesBase.
+3. Integridad, cuadros y gráficos sin proyecto: el mensaje de siempre, y que no abra.
+4. Subir .github/ISSUE_TEMPLATE/fallo.yml al repositorio y crear la etiqueta «fallo».
 
 ---
 
