@@ -25,8 +25,12 @@
 # QUÉ CONTROLA ANTES (Y FRENA SI NO SE CUMPLE)
 #   - Un solo .deb, con la versión de Version= en .project.
 #   - El engine/ del .deb igual, archivo por archivo, a .hidden/engine del
-#     repositorio: el instalador usa integridad.sh del .deb.
+#     repositorio: el instalador usa integridad.sh del .deb. Lo mismo con
+#     informes/ (.hidden/informes).
 #   - El baseline con sus números de verificación.
+#   - Salvo en --revision: cada informe de .hidden/informes con su
+#     encabezado en regla y corriendo contra la base local, que tiene que
+#     estar en el esquema exigido (con ~/.gbpublisher/conexion.conf).
 #   - Salvo en --ensayo: el repositorio limpio y empujado, y la etiqueta
 #     sin usar (o, con --revision, la versión ya publicada).
 #
@@ -107,33 +111,48 @@ VERSION_PROYECTO="$(sed -n 's/^Version=//p' "${DIR_REPO}/.project")"
 [ "$VERSION_PROYECTO" = "$VERSION" ] || frenar "El .deb es ${VERSION} y .project dice ${VERSION_PROYECTO}: el .deb no es de este repositorio."
 ok "Paquete: ${DEB_NOMBRE}"
 
-# --- 3. EL engine/ DEL .deb CONTRA EL REPOSITORIO ---
+# --- 3. engine/ E informes/ DEL .deb CONTRA EL REPOSITORIO ---
 # UN .deb ARMADO ANTES DEL ÚLTIMO CAMBIO EN engine/ HARÍA FALLAR AL
-# INSTALADOR (TRAE integridad.sh). SE COMPARAN LOS ARCHIVOS QUE SIGUE git, Y
-# SE NOMBRA LO QUE EL .deb TRAE DE MÁS
+# INSTALADOR (TRAE integridad.sh); UNO ARMADO ANTES DEL ÚLTIMO CAMBIO EN
+# informes/ LLEVARÍA INFORMES QUE NO SON LOS QUE SE PRUEBAN EN EL PASO 4 BIS.
+# SE COMPARAN LOS ARCHIVOS QUE SIGUE git, Y SE NOMBRA LO QUE EL .deb TRAE
+# DE MÁS
 dpkg-deb -x "$DEB" "${TMP}/deb" || frenar "No se pudo abrir el .deb."
-DIR_ENGINE_DEB="${TMP}/deb/usr/share/gbpublisher/engine"
-[ -d "$DIR_ENGINE_DEB" ] || frenar "El .deb no trae usr/share/gbpublisher/engine."
-diferencias=()
-while IFS= read -r rel; do
-  r="${rel#.hidden/engine/}"
-  if [ ! -f "${DIR_ENGINE_DEB}/${r}" ]; then
-    diferencias+=("falta en el .deb: ${r}")
-  elif ! cmp -s "${DIR_REPO}/${rel}" "${DIR_ENGINE_DEB}/${r}"; then
-    diferencias+=("distinto: ${r}")
+
+# ============================================
+# Función   : comparar_con_deb
+# Propósito : Frena si una carpeta de .hidden no es, archivo por archivo,
+#             la que el .deb instala en /usr/share/gbpublisher
+# Parámetros: $1 — nombre de la carpeta (engine, informes)
+# ============================================
+comparar_con_deb() {
+  local carpeta="$1" dir_deb rel r f
+  local diferencias=()
+  dir_deb="${TMP}/deb/usr/share/gbpublisher/${carpeta}"
+  [ -d "$dir_deb" ] || frenar "El .deb no trae usr/share/gbpublisher/${carpeta} (¿falta en ExtraFiles del proyecto?)."
+  while IFS= read -r rel; do
+    r="${rel#.hidden/${carpeta}/}"
+    if [ ! -f "${dir_deb}/${r}" ]; then
+      diferencias+=("falta en el .deb: ${r}")
+    elif ! cmp -s "${DIR_REPO}/${rel}" "${dir_deb}/${r}"; then
+      diferencias+=("distinto: ${r}")
+    fi
+  done < <(git -C "$DIR_REPO" ls-files ".hidden/${carpeta}")
+  while IFS= read -r f; do
+    r="${f#"${dir_deb}"/}"
+    git -C "$DIR_REPO" ls-files --error-unmatch ".hidden/${carpeta}/${r}" >/dev/null 2>&1 \
+      || diferencias+=("el .deb trae y el repositorio no sigue: ${r}")
+  done < <(find "$dir_deb" -type f | sort)
+  if [ "${#diferencias[@]}" -gt 0 ]; then
+    error "El ${carpeta}/ del .deb no es el del repositorio:"
+    printf '    %s\n' "${diferencias[@]}" >&2
+    frenar "Vuelva a generar el .deb desde el repositorio actual."
   fi
-done < <(git -C "$DIR_REPO" ls-files .hidden/engine)
-while IFS= read -r f; do
-  r="${f#"${DIR_ENGINE_DEB}"/}"
-  git -C "$DIR_REPO" ls-files --error-unmatch ".hidden/engine/${r}" >/dev/null 2>&1 \
-    || diferencias+=("el .deb trae y el repositorio no sigue: ${r}")
-done < <(find "$DIR_ENGINE_DEB" -type f | sort)
-if [ "${#diferencias[@]}" -gt 0 ]; then
-  error "El engine/ del .deb no es el del repositorio:"
-  printf '    %s\n' "${diferencias[@]}" >&2
-  frenar "Vuelva a generar el .deb desde el repositorio actual."
-fi
-ok "engine/ del .deb igual al del repositorio"
+  ok "${carpeta}/ del .deb igual al del repositorio"
+}
+
+comparar_con_deb engine
+comparar_con_deb informes
 
 # --- 4. ESQUEMA, BASELINE Y PLANTILLA ---
 ESQUEMA="$(cd "$DIR_REPO" && ls actualizar-esquema-*.sh | sed 's/^actualizar-esquema-//;s/\.sh$//' | sort -V | tail -n 1)"
@@ -143,6 +162,75 @@ grep -q '^-- Verificación: tablas=[0-9]*$' "${DIR_REPO}/gbpublisher-baseline-${
   || frenar "El baseline ${BASELINE} no declara sus números de verificación (generar-baseline.sh)."
 [ -f "$PLANTILLA" ] || frenar "Falta la plantilla ${PLANTILLA}."
 ok "Esquema exigido: ${ESQUEMA} (baseline ${BASELINE})"
+
+# --- 4 BIS. LOS INFORMES DE LA BASE CORREN CONTRA EL ESQUEMA EXIGIDO ---
+# LOS INFORMES SON CÓDIGO QUE DEPENDE DEL ESQUEMA: UN CAMBIO DE COLUMNA LOS
+# ROMPE SIN QUE NADA LO AVISE (ASÍ SE PERDIERON 50 DE LAS 82 CONSULTAS DE LA
+# TABLA consultas). CADA UNO SE CONTROLA (ENCABEZADO Y PARÁMETRO) Y SE CORRE
+# CONTRA LA BASE LOCAL, QUE TIENE QUE ESTAR EN EL ESQUEMA EXIGIDO. CORRE CON
+# LA CONEXIÓN DE LA APLICACIÓN (app_user, SOLO LECTURA EN LOS HECHOS: DENTRO
+# DE UNA TRANSACCIÓN READ ONLY QUE TERMINA EN ROLLBACK). &1 SE REEMPLAZA
+# POR 0, UN PROYECTO QUE NO EXISTE: SE PRUEBA QUE LA CONSULTA ES VÁLIDA, NO
+# SUS FILAS. UNA REVISIÓN NO CAMBIA EL .deb: NO SE REPITE
+if [ "$MODO" != "revision" ]; then
+  command -v mysql >/dev/null 2>&1 || frenar "Falta el cliente mysql (para probar los informes)."
+  CONF_BASE="${HOME}/.gbpublisher/conexion.conf"
+  [ -f "$CONF_BASE" ] || frenar "Falta ${CONF_BASE}: los informes se prueban con la conexión de la aplicación."
+  DIR_INFORMES="${DIR_REPO}/.hidden/informes"
+  [ -d "$DIR_INFORMES" ] || frenar "Falta la carpeta ${DIR_INFORMES}."
+
+  # ============================================
+  # Función   : mysql_app
+  # Propósito : Corre SQL contra la base local con la conexión de la
+  #             aplicación, sin encabezados de columna
+  # Parámetros: $@ — opciones de mysql (-e "<sql>", o nada para leer stdin)
+  # ============================================
+  mysql_app() {
+    mysql --defaults-extra-file="$CONF_BASE" --default-character-set=utf8mb4 -N -B "$@" gbpublisher
+  }
+
+  # LA BASE LOCAL TIENE QUE ESTAR EN EL ESQUEMA QUE EXIGE LA VERSIÓN
+  NIVEL="$(mysql_app -e "SELECT COUNT(*) FROM esquema_version WHERE parche IN ('actualizacion-${ESQUEMA}', 'baseline-${ESQUEMA}');" 2>&1)" \
+    || frenar "No se pudo consultar la base local: ${NIVEL}"
+  [ "$NIVEL" = "1" ] || frenar "La base local no está en el esquema ${ESQUEMA}: aplique antes actualizar-esquema-${ESQUEMA}.sh (los informes se prueban contra ese esquema)."
+
+  fallas=()
+  cantidad=0
+  for f in "$DIR_INFORMES"/*.sql; do
+    [ -f "$f" ] || continue
+    cantidad=$((cantidad + 1))
+    archivo="$(basename "$f")"
+    # EL ENCABEZADO SON LAS LÍNEAS «-- clave: valor» DEL PRINCIPIO; EL RESTO
+    # ES LA CONSULTA (EL MISMO CORTE QUE HACE m_InformesBase)
+    cabecera="$(awk '!/^-- [a-z]+:/{exit} {print}' "$f")"
+    cuerpo="$(awk 'f{print; next} !/^-- [a-z]+:/{f=1; print}' "$f")"
+    codigo="$(sed -n 's/^-- codigo: *//p' <<< "$cabecera" | head -n 1)"
+    alcance="$(sed -n 's/^-- alcance: *//p' <<< "$cabecera" | head -n 1)"
+    [ "${codigo}.sql" = "$archivo" ] || fallas+=("${archivo}: el código del encabezado («${codigo}») no es el nombre del archivo")
+    for clave in grupo nombre descripcion; do
+      [ -n "$(sed -n "s/^-- ${clave}: *//p" <<< "$cabecera" | tr -d '[:space:]')" ] \
+        || fallas+=("${archivo}: falta «${clave}» en el encabezado")
+    done
+    n_param="$(grep -o '&1' <<< "$cuerpo" | wc -l)"
+    case "$alcance" in
+      base)                   [ "$n_param" -eq 0 ] || fallas+=("${archivo}: alcance base y la consulta usa &1") ;;
+      proyecto|libro|revista) [ "$n_param" -eq 1 ] || fallas+=("${archivo}: alcance ${alcance} y &1 aparece ${n_param} veces (tiene que ser una)") ;;
+      *)                      fallas+=("${archivo}: alcance «${alcance}» desconocido (base, proyecto, libro o revista)") ;;
+    esac
+    grep -qE '&[02-9]' <<< "$cuerpo" && fallas+=("${archivo}: usa un parámetro distinto de &1")
+    [[ "$(sed -e 's/[[:space:]]*$//' <<< "$cuerpo" | tail -n 1)" == *";" ]] \
+      && fallas+=("${archivo}: la consulta termina en punto y coma")
+    salida="$(printf 'START TRANSACTION READ ONLY;\n%s;\nROLLBACK;\n' "${cuerpo//&1/0}" | mysql_app 2>&1)" \
+      || fallas+=("${archivo}: ${salida}")
+  done
+  [ "$cantidad" -gt 0 ] || frenar "No hay informes en ${DIR_INFORMES}."
+  if [ "${#fallas[@]}" -gt 0 ]; then
+    error "Hay informes que fallan contra el esquema ${ESQUEMA}:"
+    printf '    %s\n' "${fallas[@]}" >&2
+    frenar "Corrija los informes antes de publicar."
+  fi
+  ok "Informes: los ${cantidad} corren contra el esquema ${ESQUEMA}"
+fi
 
 # --- 5. LAS NOTAS ---
 [ -f "$RELEASE_TXT" ] || frenar "Falta ${RELEASE_TXT}."

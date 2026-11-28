@@ -1,0 +1,217 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_InformesBase
+' Propósito : LOS INFORMES DE LA BASE (SC-113). LEE EL CATÁLOGO DE
+'             <recursos>/informes, DICE CUÁLES CORRESPONDEN AL PROYECTO EN
+'             CURSO Y LOS EJECUTA. EL FORMULARIO (FInformesBase) TIENE SOLO
+'             LOS CONTROLES Y SUS MANEJADORES (SC-70).
+'             EL CATÁLOGO ES CERRADO: LOS ARCHIVOS LOS INSTALA EL PAQUETE EN
+'             /usr/share/gbpublisher/informes Y EL USUARIO NO LOS EDITA. UN
+'             INFORME NUEVO SE PIDE POR ISSUE (pedir-informe.yml).
+'             publicar.sh LOS CONTROLA ANTES DE CADA VERSIÓN: EL ENCABEZADO,
+'             EL PARÁMETRO, Y QUE CORRAN CONTRA EL ESQUEMA EXIGIDO DENTRO DE
+'             UNA TRANSACCIÓN DE SOLO LECTURA. POR ESO ACÁ SE EJECUTAN TAL
+'             CUAL, SIN VALIDAR EL SQL.
+'
+' FORMATO DE UN ARCHIVO (AUT-01.sql)
+'             -- codigo: AUT-01            EL NOMBRE DEL ARCHIVO SIN .sql
+'             -- grupo: Autores            NODO PADRE DEL ÁRBOL
+'             -- nombre: Autores sin ORCID
+'             -- alcance: base             base, proyecto, libro O revista
+'             -- descripcion: …            UNA O MÁS LÍNEAS, SE UNEN
+'             SELECT …                     LA CONSULTA, SIN PUNTO Y COMA
+'             EL ENCABEZADO TERMINA EN LA PRIMERA LÍNEA QUE NO ES
+'             «-- clave: valor». CON ALCANCE DISTINTO DE base, LA CONSULTA
+'             LLEVA &1 UNA VEZ: EL ID DEL PROYECTO EN CURSO.
+' ============================================
+
+' EL FORMULARIO DE GitHub PARA PEDIR UN INFORME. version LO COMPLETA LA URL:
+' ESE id ESTÁ EN .github/ISSUE_TEMPLATE/pedir-informe.yml
+Public Const URL_PEDIDO As String = "https://github.com/albertomoyano/gbpublisher/issues/new?template=pedir-informe.yml&version="
+
+' EL MENSAJE DE m_InicioCierre.ExigirProyectoAbierto AL ABRIR SIN PROYECTO
+Public Const MENSAJE_SIN_PROYECTO As String = "Para ver los informes de la base, primero abrí cualquier proyecto: una revista o un libro.\n\nLos informes del proyecto trabajan sobre el que esté abierto."
+
+Private Const CARPETA As String = "informes"
+
+' ============================================
+' Función   : Catalogo
+' Propósito : Los informes que corresponden al proyecto en curso, en el
+'             orden de sus archivos (por código: AUT, BIB, LIB, REV)
+' Parámetros: (ninguno)
+' Retorna   : CInforme[] — vacío si la carpeta no existe o no hay informes
+' ============================================
+Public Function Catalogo() As CInforme[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aInformes As New CInforme[]
+  Dim sCarpeta As String
+  Dim sArchivo As String
+  Dim oInforme As CInforme
+
+  ' --- 2. LA CARPETA DEL PAQUETE (O .hidden/ DESDE EL IDE) ---
+  sCarpeta = m_InicioCierre.RutaRecursos() &/ CARPETA
+  If Not Exist(sCarpeta) Then Return aInformes
+
+  ' --- 3. CADA ARCHIVO, EN ORDEN ---
+  ' UN ARCHIVO MAL FORMADO SE SALTEA: publicar.sh NO DEJA PUBLICAR UNO ASÍ,
+  ' DE MODO QUE SOLO PUEDE APARECER TRABAJANDO DESDE EL IDE
+  For Each sArchivo In Dir(sCarpeta, "*.sql").Sort()
+    oInforme = Leer(sCarpeta &/ sArchivo)
+    If Not oInforme Then Continue
+    If Not Corresponde(oInforme) Then Continue
+    aInformes.Add(oInforme)
+  Next
+
+  Return aInformes
+
+End
+
+' ============================================
+' Función   : Leer
+' Propósito : Arma un informe desde su archivo
+' Parámetros: sRuta As String — el archivo .sql
+' Retorna   : CInforme — Null si falta un dato del encabezado, el alcance
+'             no es uno de los cuatro, el código no es el nombre del archivo
+'             o no hay consulta
+' ============================================
+Private Function Leer(sRuta As String) As CInforme
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim oInforme As New CInforme
+  Dim sLinea As String
+  Dim sClave As String
+  Dim sValor As String
+  Dim iDosPuntos As Integer
+  Dim bEnCabecera As Boolean = True
+  Dim aConsulta As New String[]
+
+  ' --- 2. LÍNEA POR LÍNEA: ENCABEZADO HASTA LA PRIMERA QUE NO LO ES ---
+  For Each sLinea In Split(File.Load(sRuta), "\n")
+    If bEnCabecera Then
+      ' «-- clave: valor». LOS CORTES SON EN BYTES (InStr, Mid) PORQUE CAEN
+      ' SOBRE «-- » Y «:», QUE SON ASCII: NO PARTEN UN CARÁCTER (RC-GM-12)
+      iDosPuntos = InStr(sLinea, ":")
+      If Left(sLinea, 3) = "-- " And iDosPuntos > 4 Then
+        sClave = Mid(sLinea, 4, iDosPuntos - 4)
+        sValor = Trim(Mid(sLinea, iDosPuntos + 1))
+        Select Case sClave
+          Case "codigo"
+            oInforme.sCodigo = sValor
+            Continue
+          Case "grupo"
+            oInforme.sGrupo = sValor
+            Continue
+          Case "nombre"
+            oInforme.sNombre = sValor
+            Continue
+          Case "alcance"
+            oInforme.sAlcance = sValor
+            Continue
+          Case "descripcion"
+            ' VARIAS LÍNEAS FORMAN UN SOLO PÁRRAFO
+            If oInforme.sDescripcion Then oInforme.sDescripcion &= " "
+            oInforme.sDescripcion &= sValor
+            Continue
+        End Select
+      Endif
+      bEnCabecera = False
+    Endif
+    aConsulta.Add(sLinea)
+  Next
+  oInforme.sConsulta = Trim(aConsulta.Join("\n"))
+
+  ' --- 3. VALIDACIÓN: EL MISMO CONTROL QUE HACE publicar.sh ---
+  If Not oInforme.sGrupo Or If Not oInforme.sNombre Or If Not oInforme.sDescripcion Or If Not oInforme.sConsulta Then Return Null
+  If oInforme.sCodigo & ".sql" <> File.Name(sRuta) Then Return Null
+  If ["base", "proyecto", "libro", "revista"].Find(oInforme.sAlcance) < 0 Then Return Null
+
+  Return oInforme
+
+Catch
+  ' UN ARCHIVO QUE NO SE PUEDE LEER SE SALTEA, COMO UNO MAL FORMADO
+  Return Null
+
+End
+
+' ============================================
+' Función   : Corresponde
+' Propósito : Dice si un informe sirve para el proyecto en curso: los de
+'             toda la base y los de cualquier proyecto, siempre; los de
+'             libro, solo con un libro abierto; los de revista, solo con
+'             una revista
+' Parámetros: oInforme As CInforme — el informe
+' Retorna   : Boolean
+' ============================================
+Public Function Corresponde(oInforme As CInforme) As Boolean
+
+  ' EsLibroEnCurso ES FIABLE PORQUE EL FORMULARIO SOLO ABRE CON UN PROYECTO
+  ' COMPLETO (ExigirProyectoAbierto): EN MODO PARCIAL VALE False (SC-06)
+  Select Case oInforme.sAlcance
+    Case "libro"
+      Return m_InicioCierre.EsLibroEnCurso
+    Case "revista"
+      Return Not m_InicioCierre.EsLibroEnCurso
+    Case Else
+      Return True
+  End Select
+
+End
+
+' ============================================
+' Función   : EsDelProyecto
+' Propósito : Dice si un informe trabaja sobre el proyecto en curso (lleva
+'             &1) o sobre toda la base
+' Parámetros: oInforme As CInforme — el informe
+' Retorna   : Boolean — False solo para alcance base
+' ============================================
+Public Function EsDelProyecto(oInforme As CInforme) As Boolean
+
+  Return oInforme.sAlcance <> "base"
+
+End
+
+' ============================================
+' Función   : Ejecutar
+' Propósito : Corre un informe contra la base
+' Parámetros: oInforme As CInforme — el informe
+' Retorna   : Result — las filas. Un error de la base sale como error del
+'             llamador (FInformesBase lo muestra)
+' ============================================
+Public Function Ejecutar(oInforme As CInforme) As Result
+
+  ' EXEC NO CEDE EL CONTROL (GV-110): EL PUNTERO DE ESPERA LO PONE EL
+  ' LLAMADOR. &1 ES EL ID DEL PROYECTO EN CURSO, QUE Exec CITA COMO VALOR
+  If EsDelProyecto(oInforme) Then
+    Return m_ConexionBD.mConn.Exec(oInforme.sConsulta, m_InicioCierre.IdProyectoEnCurso)
+  Endif
+  Return m_ConexionBD.mConn.Exec(oInforme.sConsulta)
+
+End
+
+' ============================================
+' Función   : TextoAlcance
+' Propósito : Lo que muestra lblAlcance para un informe
+' Parámetros: oInforme As CInforme — el informe
+' Retorna   : String
+' ============================================
+Public Function TextoAlcance(oInforme As CInforme) As String
+
+  If EsDelProyecto(oInforme) Then Return "Proyecto en curso: " & m_InicioCierre.NombreProyectoEnCurso
+  Return "Toda la base"
+
+End
+
+' ============================================
+' Función   : UrlPedido
+' Propósito : La dirección del formulario de GitHub para pedir un informe,
+'             con la versión de la aplicación ya completa
+' Parámetros: (ninguno)
+' Retorna   : String
+' ============================================
+Public Function UrlPedido() As String
+
+  Return URL_PEDIDO & Application.Version
+
+End

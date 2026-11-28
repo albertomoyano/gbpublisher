@@ -18,7 +18,7 @@ gbpublisher-baseline-2.0.0.sql
 ```
 
 Ese archivo contiene la estructura completa de la base y los datos propios
-de la aplicación: ayudas del manual (hasta la 2.5.0, que borra esa tabla), consultas predefinidas, tipos de
+de la aplicación: ayudas del manual (hasta la 2.5.0, que borra esa tabla), consultas predefinidas (hasta la 2.6.0, que borra esa tabla), tipos de
 entrada y catálogo de campos de la bibliografía, formatos de página, roles
 CRediT, idiomas, países, licencias y tipos de declaración. No contiene
 datos editoriales de nadie: ni proyectos, ni artículos, ni usuarios, ni
@@ -328,8 +328,8 @@ Las propiedades que todo script de actualización debe tener:
 
 | Caso | Paso | Script |
 |---|---|---|
-| Instalación nueva | Instalación | El instalador: `gbpublisher-baseline-2.0.0.sql`, y después `actualizar-esquema-2.1.0.sh` … `actualizar-esquema-2.5.0.sh`, en orden |
-| Instalación anterior a la 2.0.0 | Actualizaciones | `actualizar-esquema-1.1.0.sh` … `actualizar-esquema-1.34.0.sh` y `actualizar-esquema-2.0.0.sh` … `actualizar-esquema-2.5.0.sh`, en orden, desde la última que tenga registrada |
+| Instalación nueva | Instalación | El instalador: `gbpublisher-baseline-2.0.0.sql`, y después `actualizar-esquema-2.1.0.sh` … `actualizar-esquema-2.6.0.sh`, en orden |
+| Instalación anterior a la 2.0.0 | Actualizaciones | `actualizar-esquema-1.1.0.sh` … `actualizar-esquema-1.34.0.sh` y `actualizar-esquema-2.0.0.sh` … `actualizar-esquema-2.6.0.sh`, en orden, desde la última que tenga registrada |
 
 Para saber en qué punto está una base:
 
@@ -386,6 +386,16 @@ aplicación, que el menú «Acerca de…» abre en el navegador. Se aplica
 anterior no abre sin la tabla. Antes de borrarla deja, junto al respaldo
 completo, un volcado solo de esa tabla; con él se repone sin restaurar toda
 la base, y el script muestra el comando.
+
+La 2.6.0 borra `consultas` y `consultas_eliminadas`, las tablas del gestor de
+consultas SQL. Lo reemplaza «Informes de la base de datos» (menú
+Herramientas): un catálogo cerrado de informes que viaja como archivos en el
+paquete (`/usr/share/gbpublisher/informes/`) y que el usuario no edita; un
+informe nuevo se pide por issue. Como la 2.5.0, se aplica **después** de
+instalar la aplicación nueva en todos los puestos, y deja junto al respaldo
+completo un volcado solo de las dos tablas. Si alguien había guardado
+consultas propias, el script las lista antes de borrar: quedan en ese
+volcado.
 
 ### El respaldo diario de la aplicación
 
@@ -484,12 +494,12 @@ SELECT * FROM esquema_version ORDER BY aplicado_en;
 
 -- Estructura completa
 SELECT COUNT(*) FROM information_schema.tables
- WHERE table_schema='gbpublisher' AND table_type='BASE TABLE';   -- debe dar 68
+ WHERE table_schema='gbpublisher' AND table_type='BASE TABLE';   -- 68 con el baseline solo; 66 con la cadena hasta la 2.6.0
 
 -- Datos semilla presentes
 SELECT
   (SELECT COUNT(*) FROM manual_ayudas)         AS ayudas,      -- 36 (la 2.5.0 borra la tabla)
-  (SELECT COUNT(*) FROM consultas)             AS consultas,   -- 82
+  (SELECT COUNT(*) FROM consultas)             AS consultas,   -- 82 (la 2.6.0 borra la tabla)
   (SELECT COUNT(*) FROM cmb_biblatex)          AS biblatex,    -- 120
   (SELECT COUNT(*) FROM bibtex_campo_catalogo) AS campos_bib,  -- 105
   (SELECT COUNT(*) FROM formatos_pdf)          AS formatos,    -- 45

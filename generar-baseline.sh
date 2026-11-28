@@ -38,9 +38,8 @@
 #   2. Elimina las cláusulas DEFINER de triggers y rutinas, que apuntan a
 #      un usuario que no existe en los servidores de destino.
 #   3. Resetea los contadores AUTO_INCREMENT residuales.
-#   4. Marca las consultas canónicas con consulta_sistema = 1.
-#   5. Declara el nivel de esquema en esquema_version.
-#   6. Escribe en el encabezado los números con los que el instalador
+#   4. Declara el nivel de esquema en esquema_version.
+#   5. Escribe en el encabezado los números con los que el instalador
 #      verifica la carga («-- Verificación: tablas=N» y una línea
 #      «-- Verificación: semilla <tabla>=<filas>» por tabla semilla). Se
 #      cuentan en el propio volcado: viajan con el archivo y nadie los copia
@@ -74,8 +73,9 @@ VERIFICAR=0
 # NUEVA (MEDIDO EL 20/11/2026 SOBRE LA CADENA 1.0.0 → 2.0.0).
 # manual_ayudas DEJÓ DE SER SEMILLA EN LA 2.5.0: LA TABLA SE BORRÓ Y LA
 # AYUDA VIAJA COMO EL HTML DEL LIBRO l-AYUDA EN EL PAQUETE (manual/, SC-112).
+# consultas DEJÓ DE SER SEMILLA EN LA 2.6.0: LA TABLA SE BORRÓ Y LOS
+# INFORMES VIAJAN COMO ARCHIVOS EN EL PAQUETE (informes/).
 TABLAS_SEMILLA=(
-  consultas               # BIBLIOTECA DE CONSULTAS CANÓNICAS DEL EDITOR
   cmb_biblatex            # TIPOS DE ENTRADA BIBLATEX
   bibtex_campo_catalogo   # CAMPOS BIBLATEX DE LA BIBLIOGRAFÍA (2.0.0)
   formatos_pdf            # FORMATOS DE PÁGINA PREDEFINIDOS
@@ -318,16 +318,7 @@ SEMILLA_CAB
   cat <<CONTROL
 
 -- ------------------------------------------------------------------
--- 3. CORRECCIONES DE CONSISTENCIA
--- ------------------------------------------------------------------
-
--- LAS CONSULTAS CANÓNICAS DEBEN QUEDAR MARCADAS COMO DEL SISTEMA PARA
--- QUE LOS PARCHES FUTUROS PUEDAN DISTINGUIRLAS DE LAS QUE GUARDE EL
--- EDITOR EN CADA INSTALACIÓN.
-UPDATE \`consultas\` SET \`consulta_sistema\` = 1;
-
--- ------------------------------------------------------------------
--- 4. CONTROL DE VERSIÓN DE ESQUEMA
+-- 3. CONTROL DE VERSIÓN DE ESQUEMA
 -- ------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS \`esquema_version\` (

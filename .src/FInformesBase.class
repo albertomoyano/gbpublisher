@@ -1,0 +1,353 @@
+' Gambas class file
+
+' ============================================
+' Formulario: FInformesBase
+' Propósito : «Informes de la base de datos» (Herramientas). Muestra el
+'             catálogo cerrado de informes que corresponden al proyecto en
+'             curso, agrupados en un árbol; corre el elegido y lo exporta a
+'             CSV. No se escriben ni se guardan consultas: un informe nuevo
+'             se pide por issue (SC-113). La lógica está en m_InformesBase;
+'             acá, los controles y sus manejadores (SC-70).
+'             Reemplaza a FEstadisticas (el gestor de consultas SQL).
+' ============================================
+
+' LOS INFORMES DEL ÁRBOL, POR CÓDIGO (LA CLAVE DEL NODO HIJO)
+Private $cInformes As Collection
+' EL INFORME ELEGIDO EN EL ÁRBOL; Null SI HAY UN GRUPO O NADA ELEGIDO
+Private $oActual As CInforme
+' LAS FILAS DEL ÚLTIMO INFORME CORRIDO: LA GRILLA LAS PIDE CELDA POR CELDA
+' (gvResultados_Data) Y EL CSV SE ARMA DESDE ACÁ, NO DESDE LA GRILLA
+Private $rResultado As Result
+' PERMITE EL CIERRE DESDE EL BOTÓN (O ESCAPE) Y NO DESDE EL MARCO
+Private $bCierrePermitido As Boolean
+
+' LAS CLAVES DE LOS NODOS DE GRUPO LLEVAN ESTE PREFIJO: NO CHOCAN CON UN
+' CÓDIGO DE INFORME
+Private Const PREFIJO_GRUPO As String = "grupo:"
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Aplicar la configuración de botones del marco (SC-20)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Llenar el árbol con los informes del proyecto en curso y
+'             dejar el detalle vacío
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. ESTADO INICIAL ---
+  ' EL FORMULARIO SE REUSA ENTRE APERTURAS: NADA DE LA ANTERIOR QUEDA
+  $bCierrePermitido = False
+  splInformes.Layout = [3, 7]
+  MostrarDetalle(Null)
+
+  ' --- 2. EL CATÁLOGO ---
+  LlenarArbol()
+
+End
+
+' ============================================
+' Función   : LlenarArbol
+' Propósito : Un nodo por grupo y, debajo, un nodo por informe, en el orden
+'             del catálogo. Los grupos quedan desplegados
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub LlenarArbol()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim oInforme As CInforme
+  Dim sClaveGrupo As String
+  Dim aGrupos As New String[]
+
+  $cInformes = New Collection
+  tvInformes.Clear()
+
+  ' --- 2. CADA INFORME BAJO SU GRUPO ---
+  ' EL GRUPO SE CREA CON EL PRIMER INFORME QUE LO NOMBRA: EL ORDEN DE LOS
+  ' GRUPOS ES EL DE LOS ARCHIVOS
+  For Each oInforme In m_InformesBase.Catalogo()
+    sClaveGrupo = PREFIJO_GRUPO & oInforme.sGrupo
+    If Not tvInformes.Exist(sClaveGrupo) Then
+      tvInformes.Add(sClaveGrupo, oInforme.sGrupo)
+      aGrupos.Add(sClaveGrupo)
+    Endif
+    tvInformes.Add(oInforme.sCodigo, oInforme.sNombre, Null, sClaveGrupo)
+    $cInformes[oInforme.sCodigo] = oInforme
+  Next
+
+  ' --- 3. LOS GRUPOS DESPLEGADOS, YA CON SUS HIJOS ---
+  For Each sClaveGrupo In aGrupos
+    tvInformes[sClaveGrupo].Expanded = True
+  Next
+
+  ' --- 4. CATÁLOGO VACÍO: SOLO PUEDE PASAR CON UNA INSTALACIÓN DAÑADA ---
+  If $cInformes.Count = 0 Then
+    lblResultado.Text = "No se encontraron informes en " & (m_InicioCierre.RutaRecursos() &/ "informes") & ". Vuelva a ejecutar el instalador."
+  Endif
+
+End
+
+' ============================================
+' Función   : tvInformes_Select
+' Propósito : Mostrar el detalle del informe elegido. Un grupo no tiene
+'             detalle
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub tvInformes_Select()
+
+  ' Select Y NO Click: SOLO MUESTRA, NO NAVEGA NI CORRE NADA (GV-51)
+  If $cInformes.Exist(tvInformes.Key) Then
+    MostrarDetalle($cInformes[tvInformes.Key])
+  Else
+    MostrarDetalle(Null)
+  Endif
+
+End
+
+' ============================================
+' Función   : MostrarDetalle
+' Propósito : Llenar el panel derecho con un informe, o vaciarlo. Siempre
+'             vacía la grilla: los resultados son del informe que se corrió
+' Parámetros: oInforme As CInforme — el informe; Null para vaciar
+' Retorna   : nada
+' ============================================
+Private Sub MostrarDetalle(oInforme As CInforme)
+
+  ' --- 1. EL INFORME ELEGIDO ---
+  $oActual = oInforme
+
+  ' --- 2. LOS TEXTOS ---
+  If oInforme Then
+    lblNombre.Text = oInforme.sCodigo & " · " & oInforme.sNombre
+    lblAlcance.Text = m_InformesBase.TextoAlcance(oInforme)
+    txaDescripcion.Text = oInforme.sDescripcion
+  Else
+    lblNombre.Text = "Elija un informe de la lista"
+    lblAlcance.Text = ""
+    txaDescripcion.Text = ""
+  Endif
+
+  ' --- 3. LOS RESULTADOS ANTERIORES SE DESCARTAN ---
+  VaciarGrilla()
+  lblResultado.Text = ""
+  btnEjecutar.Enabled = Not IsNull(oInforme)
+
+End
+
+' ============================================
+' Función   : btnEjecutar_Click
+' Propósito : Correr el informe elegido y mostrar sus filas
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnEjecutar_Click()
+
+  ' --- 1. VALIDACIÓN ---
+  If Not $oActual Then Return
+  VaciarGrilla()
+
+  ' --- 2. EJECUCIÓN ---
+  ' Exec NO CEDE EL CONTROL: PUNTERO DE ESPERA MIENTRAS DURA (GV-100, GV-110)
+  Inc Application.Busy
+  Try $rResultado = m_InformesBase.Ejecutar($oActual)
+  Dec Application.Busy
+
+  If Error Then
+    $rResultado = Null
+    m_Sonido.sonar("Error")
+    lblResultado.Text = "El informe no se pudo ejecutar: " & Error.Text
+    Return
+  Endif
+
+  ' --- 3. RESULTADO ---
+  If $rResultado.Count = 0 Then
+    lblResultado.Text = "Sin resultados."
+    Return
+  Endif
+  lblResultado.Text = IIf($rResultado.Count = 1, "1 fila", $rResultado.Count & " filas")
+  LlenarGrilla()
+
+End
+
+' ============================================
+' Función   : LlenarGrilla
+' Propósito : Una columna por campo del resultado, con su nombre de título,
+'             y tantas filas como el resultado. Las celdas las pide la
+'             grilla (gvResultados_Data)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub LlenarGrilla()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hCampo As ResultField
+  Dim i As Integer
+
+  ' --- 2. COLUMNAS ---
+  ' EN gb.db2, Fields ES UNA Collection POR NOMBRE: Fields[i] BUSCA UN CAMPO
+  ' LLAMADO "0" Y DA Null (GV-237). SE RECORRE CON For Each, QUE DA LOS
+  ' CAMPOS EN EL ORDEN DE LAS COLUMNAS
+  gvResultados.Columns.Count = $rResultado.Fields.Count
+  For Each hCampo In $rResultado.Fields
+    gvResultados.Columns[i].Title = hCampo.Name
+    gvResultados.Columns[i].Expand = True
+    Inc i
+  Next
+
+  ' --- 3. FILAS ---
+  gvResultados.Rows.Count = $rResultado.Count
+
+End
+
+' ============================================
+' Función   : gvResultados_Data
+' Propósito : El texto de una celda, leído del resultado
+' Parámetros: Row As Integer — fila; Column As Integer — columna
+' Retorna   : nada
+' ============================================
+Public Sub gvResultados_Data(Row As Integer, Column As Integer)
+
+  If Not $rResultado Then Return
+  gvResultados.Data.Text = Celda(Row, Column)
+
+End
+
+' ============================================
+' Función   : Celda
+' Propósito : El valor de una celda del resultado como texto. Lo usan la
+'             grilla y el CSV, para que muestren lo mismo
+' Parámetros: iFila As Integer — fila; iColumna As Integer — columna
+' Retorna   : String — "" para NULL
+' ============================================
+Private Function Celda(iFila As Integer, iColumna As Integer) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim vValor As Variant
+
+  ' --- 2. EL VALOR ---
+  $rResultado.MoveTo(iFila)
+  vValor = $rResultado[iColumna]
+  If IsNull(vValor) Then Return ""
+  Return CStr(vValor)
+
+End
+
+' ============================================
+' Función   : VaciarGrilla
+' Propósito : Grilla sin filas ni columnas, y sin resultado detrás
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub VaciarGrilla()
+
+  $rResultado = Null
+  gvResultados.Rows.Count = 0
+  gvResultados.Columns.Count = 0
+
+End
+
+' ============================================
+' Función   : btnExportarCSV_Click
+' Propósito : Exportar a CSV las filas del informe corrido. La escritura
+'             (escape, separador, diálogo, extensión y mensajes) es de m_CSV
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnExportarCSV_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aEncabezados As New String[]
+  Dim aFilas As New Object[]
+  Dim aFila As String[]
+  Dim hCampo As ResultField
+  Dim iFila As Integer
+  Dim iColumna As Integer
+  Dim sNombre As String
+
+  ' --- 2. VALIDACIÓN: HACE FALTA UN INFORME CORRIDO CON FILAS ---
+  If Not $rResultado Or If $rResultado.Count = 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Primero ejecute un informe que tenga resultados.")
+    Return
+  Endif
+
+  ' --- 3. ENCABEZADOS Y FILAS, DESDE EL RESULTADO ---
+  ' LOS NOMBRES CON For Each, NO CON Fields[i] (GV-237)
+  For Each hCampo In $rResultado.Fields
+    aEncabezados.Add(hCampo.Name)
+  Next
+  For iFila = 0 To $rResultado.Count - 1
+    aFila = New String[]
+    For iColumna = 0 To $rResultado.Fields.Count - 1
+      aFila.Add(Celda(iFila, iColumna))
+    Next
+    aFilas.Add(aFila)
+  Next
+
+  ' --- 4. NOMBRE SUGERIDO: CÓDIGO, PROYECTO SI CORRESPONDE Y FECHA ---
+  sNombre = $oActual.sCodigo
+  If m_InformesBase.EsDelProyecto($oActual) Then sNombre &= "-" & Replace(m_InicioCierre.NombreProyectoEnCurso, "/", "-")
+  sNombre &= "-" & Format(Now, "yyyy-mm-dd") & ".csv"
+
+  ' --- 5. ARMAR Y GUARDAR (m_CSV INFORMA EL RESULTADO) ---
+  m_CSV.Guardar(m_CSV.Armar(aEncabezados, aFilas), User.Home &/ sNombre, "Exportar el informe")
+
+End
+
+' ============================================
+' Función   : btnPedirInforme_Click
+' Propósito : Abrir en el navegador el formulario de GitHub para pedir un
+'             informe que no está, con la versión ya completa
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnPedirInforme_Click()
+
+  Try Desktop.Open(m_InformesBase.UrlPedido())
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo abrir el navegador. La dirección es:\n\n" & m_InformesBase.UrlPedido())
+  Endif
+
+End
+
+' ============================================
+' Función   : btnCerrar_Click
+' Propósito : Cerrar el formulario (también con Escape: Cancel = True)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCerrar_Click()
+
+  $bCierrePermitido = True
+  Me.Close()
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : El cierre va por Cerrar o Escape; el del marco se frena (SC-20)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Close()
+
+  If $bCierrePermitido Then Return
+  m_Sonido.sonar("Info")
+  Message.Info("Para cerrar el formulario correctamente," & Chr(10) & "use el botón <b>Cerrar</b>.")
+  Stop Event
+
+End

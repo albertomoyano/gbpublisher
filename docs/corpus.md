@@ -5949,7 +5949,9 @@ Cargado: 68 tablas, las cinco vistas de gbWeb y los disparadores, con esquema y 
 
 La 1.23.0, que repone los disparadores después de restaurar un respaldo de la aplicación, acepta también una base instalada desde el baseline 2.0.0.
 
-**Relaciones:** vinculo:SC-22,apoya:GV-217,vinculo:RC-BL-01,vinculo:SC-58,vinculo:GV-58,vinculo:GV-173,vinculo:RC-GM-15,vinculo:GV-67,vinculo:SC-81
+La tabla `consultas` se retiró en la 2.6.0. Los informes de bibliografía son ahora archivos del paquete (SC-113): las cuatro consultas de toda la base que reescribió la 2.0.0 siguen como informes, y las de calidad pasan a trabajar sobre el proyecto en curso.
+
+**Relaciones:** vinculo:SC-22,apoya:GV-217,vinculo:RC-BL-01,vinculo:SC-58,vinculo:GV-58,vinculo:GV-173,vinculo:RC-GM-15,vinculo:GV-67,vinculo:SC-81,vinculo:SC-113
 
 **PENDIENTE:** Aplicar en Mint:
 1. Instalar el .deb y correr la 2.0.0 antes de abrir la aplicación.
@@ -5967,8 +5969,7 @@ Revisar a mano lo que listó el informe de control:
 - cuatro claves de 32 caracteres, dos cortadas.
 
 Decidir:
-- si al guardar se cambian los saltos de línea por espacios;
-- qué hacer con las 48 consultas guardadas que nombran `articulos` o `revistas_md` (SC-98), entre ellas BIB-ART-001 y BIB-ART-002.
+- si al guardar se cambian los saltos de línea por espacios.
 
 ### SC-103 — El gestor de archivos del proyecto: FFileManager, confinado a la raíz, con protecciones y acciones en el menú contextual
 
@@ -6071,7 +6072,7 @@ LOS TRES MODOS
 EL CONTRATO
 
 - El DOI llega como se pega (`https://doi.org/…`, `http://dx.doi.org/…`, `doi:…`): el script lo normaliza y controla su forma antes de consultar. Un valor con `$(…)` no llega a ninguna consulta.
-- La salida va a `tmp/consulta-doi.tsv` del proyecto: hace falta un proyecto abierto, como en el control de integridad (SC-95). `m_Crossref.HayProyectoAbierto` lo controla y lo explica; «Analizar DOI» no abre sin proyecto.
+- La salida va a `tmp/consulta-doi.tsv` del proyecto: hace falta un proyecto abierto, como en el control de integridad (SC-95). `m_InicioCierre.ExigirProyectoAbierto`, el control común de las herramientas (SC-113), lo controla y lo explica con `m_Crossref.MENSAJE_SIN_PROYECTO`; «Analizar DOI» no abre sin proyecto.
 - El script borra la salida vieja al empezar y escribe la nueva en un temporal que mueve al final: lo que Gambas lee es de esta consulta. La última línea no lleva salto: un valor vacío al final sigue siendo una columna.
 - Códigos: 0; 3 si OpenCitations u OpenAIRE no respondieron (la fila dice «(sin respuesta)») o si la búsqueda por título no encontró nada (salida vacía); 1 si Crossref no responde, no tiene el DOI o el DOI no tiene forma de DOI. El motivo, en la terminal.
 - El JSON lo lee `python3` dentro del script (SC-95 lo da por garantizado); bash hace las consultas y muestra el avance.
@@ -6091,7 +6092,7 @@ De `FAnalizarDOI`: tres `Shell "curl …"` con el DOI entre comillas simples, `P
 
 Probado por Alberto en Mint (22/11/2026): los tres modos a mano contra los servicios reales; en la aplicación, «Analizar DOI» con y sin proyecto, el clic en una URL, el cierre bloqueado durante la consulta, los dos botones de Crossref y «Aplicar»; `m_DOI`, `m_Orcid` y el aviso legal.
 
-**Relaciones:** vinculo:SC-13,vinculo:SC-53,vinculo:GV-06,vinculo:GV-20,vinculo:GV-43,vinculo:GV-98,vinculo:SC-95,apoya:GV-221
+**Relaciones:** vinculo:SC-13,vinculo:SC-53,vinculo:GV-06,vinculo:GV-20,vinculo:GV-43,vinculo:GV-98,vinculo:SC-95,apoya:GV-221,vinculo:SC-113
 
 ### SC-106 — La credencial de app_user sale del código: ~/.gbpublisher/conexion.conf por usuario, configurar-conexion.sh y sin contraseña de respaldo
 
@@ -6418,13 +6419,22 @@ PRUEBA EN LA NOTEBOOK (Alberto, 28/11/2026). Mint 22.3, sin gbpublisher, con TeX
 
 Decisión de Alberto: se publica la 0.0.455, y lo que falta se prueba en una instalación real, en la notebook, borrando partes.
 
+INSTALACIÓN REAL CON TeX Live Y GAMBAS DESDE CERO (Alberto, 28/11/2026). Mint 22.3, sin TeX Live ni Gambas. Quedaban MySQL con la base en 2.5.0, las herramientas de `/opt` y el archivo de conexión. Se instaló con la línea de `LEER-INSTALADOR.md`, es decir, con el instalador publicado (0.0.455 r0, commit `e89182063b`), que bajó el paquete de la base de la versión publicada.
+
+- **Los 8 pasos bien, en 6 minutos y medio.** El paso 4 llevó 6:00: 444 paquetes, entre ellos `texlive-full` y los `gambas3-*` 3.22.2 del repositorio estable. apt bajó 4,26 GB en 2 minutos (35 MB/s) y anunció 7,98 GB más en disco. Medido con `df`: de 30 a 38 GB, ya después de `apt-get clean`.
+- **El pico de espacio** es la suma de lo bajado y lo instalado, hasta `apt-get clean`: unos 12,3 GB. Por eso `MINIMO_GB_NUEVA` pasa de 12, que era una estimación, a 14, con margen para `/opt` y la base. Con una conexión lenta el paso 4 dura más: a 2 MB/s, solo la descarga lleva unos 35 minutos.
+- **Lo que ya estaba se respetó:** la base en 2.5.0 se conservó («La base está en el esquema 2.5.0: se conserva»), `/opt` no tenía nada que instalar y el archivo de conexión abría una sesión, así que no generó una contraseña nueva.
+
+Otras dos instalaciones de esa mañana, en máquinas que ya tenían TeX Live y Gambas, también terminaron bien. Una usó el instalador del ensayo; los registros lo muestran.
+
 **Relaciones:** vinculo:SC-95,vinculo:SC-106,vinculo:SC-22,vinculo:GV-206,vinculo:GV-209,vinculo:SC-81,vinculo:GV-234,apoya:GV-235,apoya:GV-236,vinculo:SC-101,vinculo:SC-11
 
-**PENDIENTE:** Probar en una instalación real, en la notebook (borrando partes):
-1. TeX Live desde cero: tiempo y espacio antes y después; ajustar MINIMO_GB_NUEVA (hoy 12, estimado).
-2. Cerrar la ventana de pkexec con la X (código 126).
-3. gbpublisher abierto: que frene (pgrep -f /usr/bin/gb[Pp]ublisher).
-4. Ctrl+C a mitad de apt con los pasos en setsid, y la corrida siguiente que repara dpkg.
+**PENDIENTE:** Probar en una instalación real:
+1. Cerrar la ventana de pkexec con la X (código 126).
+2. gbpublisher abierto: que frene (pgrep -f /usr/bin/gb[Pp]ublisher).
+3. Ctrl+C a mitad de apt con los pasos en setsid, y la corrida siguiente que repara dpkg.
+
+MINIMO_GB_NUEVA = 14 está en la plantilla: llega a los usuarios con la próxima versión o con publicar.sh --revision 1.
 
 Después: el artículo del blog sobre la cuenta de GitHub, cuyo enlace reemplaza @ENLACE_ARTICULO_GITHUB@ en LEER-INSTALADOR.md; la etiqueta «instalador» en el repositorio; la tanda de Mint 23; la instalación con servidor, documentada aparte (Eduvim).
 
@@ -6692,6 +6702,81 @@ PROBADO (27/11/2026). Alberto aplicó el lote: compila sin `gb.form.htmlview`, y
 LA 2.5.0, APLICADA (27/11/2026). Con el `.deb` nuevo instalado, Alberto corrió `actualizar-esquema-2.5.0.sh`: `manual_ayudas` ya no está en la base. La ayuda vieja quedó retirada del código y de la base; la ayuda es el libro `l-AYUDA`.
 
 **Relaciones:** vinculo:SC-24,vinculo:SC-11,vinculo:SC-22,vinculo:SC-50,vinculo:GV-64,vinculo:GV-108,vinculo:GV-43,vinculo:GV-17,vinculo:SC-22,vinculo:GV-234
+
+### SC-113 — Informes de la base de datos: un catálogo cerrado de consultas que viaja en el paquete, se controla al publicar y no se edita; un informe nuevo se pide por issue (actualización 2.6.0)
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher 2.6.0 (esquema) / MySQL 8.0.46 (contenedor Ubuntu 24.04) / Gambas 3.19 gbc3 y gbx3 (contenedor; gb.qt5 y gb.db en lugar de gb.qt6 y gb.db2) / bash · **Verificado:** 2026-11
+
+DECISIÓN CERRADA (Alberto, 28/11/2026). El gestor de consultas SQL (`FEstadisticas`, «Consultas SQL para gobernanza») se retira. Lo reemplaza «Informes de la base de datos» (`FInformesBase`, menú Herramientas): una lista de informes que se eligen y se corren. La persona no escribe, no guarda ni borra consultas. Si necesita un informe que no está, lo pide por issue (`.github/ISSUE_TEMPLATE/pedir-informe.yml`). Razones de Alberto: a prueba de tontos (los usuarios esperan todo llave en mano, como en Windows), determinismo, seguridad y facilidad de actualización.
+
+POR QUÉ SE RETIRA
+
+Medido el 28/11/2026 en el contenedor (MySQL 8.0.46): con el baseline 2.0.0 más las actualizaciones 2.1.0 a 2.5.0, la misma base que deja el instalador, de las 82 consultas del sistema 32 corrían y 50 fallaban:
+- 30 leían `articulos` y 11 `revistas_md`, retiradas en la 1.32.0 (SC-98);
+- 4 leían `articulo_revisor`, que no existe;
+- 3 leían `articulo_autor`, hoy `articulo_contribuyente`;
+- 2 pedían `autores.ror_id`, renombrada en marzo de 2026 a `ror_afiliacion_actual`.
+
+Las que corrían preguntaban, en su mayoría, por datos de un gestor de envíos con revisión por pares (disponibilidad de revisores, h-index, calificación de colaboración, rondas, tasa de aceptación, aprobación ética, altmetrics). gbpublisher es producción: esos datos no los carga nadie. No había ninguna sobre libros.
+
+La causa de fondo: las consultas eran filas de la base, sembradas por el baseline. Cada cambio de esquema las rompía, salvo que el script de actualización las reescribiera, como hizo la 2.0.0 con las de bibliografía (SC-102). Además, la protección del editor era una lista de palabras prohibidas buscadas con espacios alrededor, mientras `app_user` tiene permisos para escribir (SC-101).
+
+EL CATÁLOGO
+
+- Un archivo `.sql` por informe en `.hidden/informes/`, que el paquete instala en `/usr/share/gbpublisher/informes/` (`ExtraFiles` de `.project`). Se lee de `m_InicioCierre.RutaRecursos()`, como los demás recursos del sistema.
+- Encabezado de líneas `-- clave: valor`: `codigo` (el nombre del archivo sin `.sql`), `grupo` (el nodo padre del árbol), `nombre`, `alcance` y `descripcion` (una o varias líneas, que se unen en un párrafo). El encabezado termina en la primera línea que no tiene esa forma. Lo que sigue es la consulta, sin punto y coma final.
+- `alcance`: `base` (toda la base), `proyecto` (cualquier proyecto), `libro` o `revista`. Con un alcance distinto de `base`, la consulta lleva `&1` una sola vez, el id del proyecto en curso, por medio de una tabla derivada: `FROM (SELECT &1 AS id) prm JOIN …`.
+- Un informe de control devuelve solo los casos con problemas: sin resultados quiere decir que está todo en orden.
+- El criterio para incluir un informe: pregunta por datos que la aplicación carga y que alguna salida usa.
+- Primer catálogo, 21 informes. Autores (base): sin ORCID, afiliación sin ROR, datos básicos incompletos, posibles duplicados por nombre. Libro: ficha sin editorial o sin ISBN, piezas con DOI y sin páginas, autores sin ORCID, autores sin afiliación al momento de la publicación. Revista: sin ISSN electrónico, artículos sin DOI, sin autor de correspondencia, sin páginas ni número electrónico, autores sin ORCID. Bibliografía del proyecto: cantidad por tipo de entrada, sin año, sin autor ni editor, sin DOI. Bibliografía de toda la base: revistas, editoriales, autores y lugares de edición más frecuentes (las cuatro consultas que reescribió la 2.0.0).
+- `autores.orcid` tiene índice único: el informe de duplicados compara solo nombres.
+
+EL FORMULARIO
+
+- `FInformesBase` (los controles) y `m_InformesBase` (la lógica, SC-70); `CInforme` es un informe leído (GV-24).
+- Abre solo con un proyecto abierto, completo y no parcial: `m_InicioCierre.ExigirProyectoAbierto(sMensaje)`, el control común de las herramientas que necesitan un proyecto. Lo usa también «Analizar DOI» (SC-105). Si no hay proyecto, explica para qué hace falta y la herramienta no abre. Por eso los informes de libro aparecen solo con un libro abierto y los de revista solo con una revista: `EsLibroEnCurso` es fiable en un proyecto completo.
+- El árbol (`tvInformes`) tiene un nodo por grupo, desplegado, y debajo sus informes, en el orden de los archivos. El detalle muestra «código · nombre», el alcance («Toda la base» o «Proyecto en curso: …») y la descripción. No muestra el SQL (decisión de Alberto).
+- Elegir un informe solo muestra su detalle (`Select`, GV-51). Lo corre el botón Ejecutar, con `Application.Busy` alrededor del `Exec` (GV-100, GV-110). Un error de la base se muestra en la etiqueta del resultado.
+- La grilla pide las celdas al `Result` (`gvResultados_Data`). El CSV se arma desde el `Result`, no desde la grilla, con `m_CSV`. El nombre sugerido es el código, el proyecto si corresponde y la fecha.
+- «Pedir un informe» abre la plantilla de issue con la versión de la aplicación ya cargada (`m_InformesBase.URL_PEDIDO`).
+- Se cierra con Cerrar o con Escape (`Cancel = True`); la X del marco se frena (SC-20).
+
+SOLO LECTURA
+
+La aplicación corre la consulta tal cual, con `Exec`, sin una transacción propia. La garantía de solo lectura está en la publicación: `publicar.sh` corre cada informe dentro de `START TRANSACTION READ ONLY` y termina en `ROLLBACK`. Un informe que escribiera algo da el error 1792 y la versión no se publica. En la aplicación no se usa esa transacción porque no está verificado cómo convive un `START TRANSACTION` escrito a mano con el contador de transacciones de `Connection` en gb.db2 (GV-173), ni si el `Result` se puede leer después del `ROLLBACK`. Los archivos son del sistema (root) y el usuario no los puede cambiar.
+
+EL CONTROL AL PUBLICAR (publicar.sh)
+
+- `engine/` e `informes/` del `.deb` tienen que ser iguales, archivo por archivo, a los de `.hidden/` que sigue git (la misma función compara las dos carpetas).
+- Salvo en `--revision`: la base local tiene que estar en el esquema exigido (`esquema_version`). Cada informe se controla: código igual al archivo, grupo, nombre y descripción presentes, alcance válido, `&1` una vez o ninguna según el alcance, ningún otro parámetro, sin punto y coma final. Después se corre contra la base con la conexión de la aplicación (`~/.gbpublisher/conexion.conf`), con `&1` = 0, dentro de la transacción de solo lectura. Un solo informe que falle frena la publicación y se nombra.
+- Así un cambio de esquema que rompe un informe se ve antes de publicar, no cuando alguien lo usa. Es lo que faltó con la tabla `consultas`.
+
+LA ACTUALIZACIÓN 2.6.0
+
+`actualizar-esquema-2.6.0.sh` borra `consultas` y `consultas_eliminadas` (SC-22, punto 5: después de instalar la aplicación nueva en todos los puestos, porque la anterior no abre sin ellas). Frena si una vista, rutina, disparador o clave foránea de otra tabla las usa. Para las rutinas y los disparadores busca el nombre con límites de palabra, así `consultas` no coincide con `consultas_eliminadas`. Lista las consultas guardadas por usuarios (`consulta_sistema = 0`). Hace el respaldo completo verificado y, al lado, un volcado solo de las dos tablas, con el que se reponen sin restaurar toda la base. Borra las dos con un solo `DROP`. Si una corrida se corta, la siguiente completa lo que falte. `m_ConexionBD.ObtenerEsquemaEsperado` ya no las exige. `generar-baseline.sh` deja de sembrar `consultas` y de marcar `consulta_sistema`. El baseline 2.0.0 no cambia: el instalador lo carga y aplica la cadena hasta la 2.6.0.
+
+MEDIDO (28/11/2026, contenedor: MySQL 8.0.46; Gambas 3.19 gbc3 y gbx3, con gb.qt5 y gb.db en lugar de gb.qt6 y gb.db2):
+- Los 21 informes corren contra la base en 2.5.0 y en 2.6.0, con `ONLY_FULL_GROUP_BY` y `STRICT_TRANS_TABLES`. Con datos armados para cada caso, cada uno devuelve exactamente las filas que debe y no las de otro proyecto.
+- La 2.6.0: los frenos de vista, disparador, clave foránea y rutina; una rutina que solo contiene «consultas» dentro de otra palabra no frena; la corrida con una consulta de usuario listada; la segunda corrida; la reposición desde el volcado; la corrida cortada a medias. Quedan 66 tablas. `generar-baseline.sh` corre sobre una base en 2.6.0: 66 tablas y diez semillas.
+- `publicar.sh`: el control pasa con los 21 informes. Frena con una base en otro esquema y nombra cada falla: una columna que no existe, un alcance que no corresponde al parámetro, un código distinto del archivo y un punto y coma final. Frena también si el `.deb` trae un informe distinto o no trae la carpeta.
+- El proyecto completo compila con el `FInformesBase.form` de la entrega.
+- En Mint (28/11/2026, desde el IDE), la primera ejecución falló al poner los títulos de la grilla con `$rResultado.Fields[i].Name`. En gb.db2, `Fields` es una `Collection` por nombre (GV-237). La grilla y el CSV recorren ahora `Fields` con `For Each`. En el contenedor no se vio, porque gb.db acepta la posición. En un banco de línea de comandos, `m_InformesBase` tal cual contra MySQL: el catálogo, el filtro por libro o revista, `Exec` con `&1`, la descripción unida, la dirección del pedido y dos archivos mal formados que se saltean.
+
+**Relaciones:** vinculo:SC-22,vinculo:SC-20,vinculo:SC-70,vinculo:SC-101,vinculo:SC-102,vinculo:SC-105,vinculo:SC-107,vinculo:SC-112,vinculo:SC-98,vinculo:GV-24,vinculo:GV-51,vinculo:GV-100,vinculo:GV-110,vinculo:GV-173,vinculo:GV-237
+
+**PENDIENTE:** Aplicar en Mint, en este orden:
+1. Copiar la entrega (trae FInformesBase.form, FMain.form con el menú renombrado y .project con «informes» en ExtraFiles); borrar FEstadisticas.class y FEstadisticas.form; revisar el formulario en el IDE y retocarlo si hace falta.
+2. Compilar, generar el .deb e instalarlo.
+3. Después del .deb, sudo bash actualizar-esquema-2.6.0.sh.
+4. Probar con un libro y con una revista abiertos:
+   - que cada grupo muestre lo que corresponde y que Ejecutar dé filas;
+   - Exportar CSV;
+   - Pedir un informe (abre GitHub con la versión);
+   - Escape;
+   - Herramientas → Informes sin proyecto: el mensaje, y que no abra;
+   - Analizar DOI sin proyecto: el mismo comportamiento de antes.
+5. publicar.sh --ensayo: que pase el control de los informes contra la base.
+6. Crear la etiqueta «informe» en el repositorio de GitHub.
 
 ---
 
@@ -9492,7 +9577,7 @@ Es un cursor de anulación de Qt: vale para todas las ventanas y queda puesto ha
 
 `Message` (`comp/src/gb.gui.base/.src/Message/FMessage.class`) guarda `Application.Busy`, lo pone en 0 mientras muestra el diálogo y lo restaura al cerrarlo: el cuadro aparece con el puntero normal sin que el llamador haga nada.
 
-En el proyecto ya se usaba alrededor de bloques que no ceden el control (FEstadisticas, m_Estructura, CVisorResaltado); en la lanzadora se usa por primera vez durante una espera con `Wait` (SC-53).
+En el proyecto ya se usaba alrededor de bloques que no ceden el control (FInformesBase, que reemplazó a FEstadisticas en SC-113, m_Estructura, CVisorResaltado); en la lanzadora se usa por primera vez durante una espera con `Wait` (SC-53).
 
 **Relaciones:** apoya:SC-53,vinculo:GV-17
 
@@ -12105,6 +12190,44 @@ CONSECUENCIA
 Todo paso de fondo de un script que muestra algo en la terminal mientras tanto corre con `setsid` y con la entrada desde `/dev/null`.
 
 **Relaciones:** apoya:SC-107
+
+### GV-237 — gb.db2: Result.Fields es una Collection por nombre; Fields[i] busca un campo llamado «i» y da Null. Los nombres se recorren con For Each; Result[i] sí acepta la posición
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22 / gb.db2 / Linux Mint (Alberto, 28/11/2026); fuente de gb.db2 (master, commit 1b56b66, 27/11/2026); Gambas 3.19 gbx3 / gb.db, gb.db.mysql / MySQL 8.0.46 / contenedor Ubuntu 24.04 · **Verificado:** 2026-11
+
+En gb.db2, el componente de gbpublisher, `Result.Fields` es una `Collection` cuyas claves son los nombres de los campos. Fuente leído en gitlab.com/gambas/gambas, rama master, commit 1b56b66 del 27/11/2026: `main/comp/gb.db2/.src/Result.class`, función `Fields_Read`, que hace `$cFields[$aField[I]] = hResultField`.
+
+Consecuencias:
+- `$r.Fields[0]` convierte el 0 en la clave "0", no encuentra ningún campo con ese nombre y devuelve `Null`. `$r.Fields[0].Name` falla entonces con «Null object».
+- `$r.Fields["Autor"]` (por nombre) y `$r.Fields.Count` andan.
+- `For Each hCampo In $r.Fields` da los campos en el orden de las columnas, porque una `Collection` respeta el orden de carga y `Fields_Read` la carga en el orden de `$aField`.
+- `$r[0]` (el valor de una columna por posición) sí anda. `Result._get(Field As String)` recibe el número como texto y, si `IsInteger(Field)` da True, lo usa como posición en `$cFieldIndex`.
+
+En gb.db, el componente que el contenedor usa en lugar de gb.db2, `Fields[0].Name` anda: una compilación o un banco en el contenedor no detectan este error.
+
+Patrón (FInformesBase.LlenarGrilla y btnExportarCSV_Click):
+
+    Dim hCampo As ResultField
+    Dim i As Integer
+    For Each hCampo In $r.Fields
+      gvResultados.Columns[i].Title = hCampo.Name
+      Inc i
+    Next
+
+FEstadisticas, el formulario que reemplazó SC-113, leía `$r.Fields[n].Name` dentro de un `Try` y, si fallaba, ponía «Campo_n» como título. El error quedaba oculto.
+
+Dos campos con el mismo nombre ocupan una sola clave en la `Collection`. Los informes de SC-113 usan alias distintos en cada columna, y así tiene que seguir siendo.
+
+MEDIDO:
+- En Linux Mint (Alberto, 28/11/2026; Gambas 3.22, gb.db2, desde el IDE): `$rResultado.Fields[i].Name` falla.
+- En el contenedor (Gambas 3.19, gbx3):
+  - con gb.db y MySQL, `Fields[0].Name` da «Autor», `For Each` da Autor, Afiliación, Participaciones y `r[0]` da el valor;
+  - una `Collection` cargada como la de `Fields_Read` (Zeta, Autor, Afiliación, Participaciones, 1) se recorre en ese orden, y `c[0]` es `Null`;
+  - `IsInteger("0")` e `IsInteger("12")` dan True, e `IsInteger("Autor")` da False, también con el valor recibido en un parámetro `String`.
+
+**Relaciones:** vinculo:SC-113,vinculo:GV-173,vinculo:GV-110
+
+**PENDIENTE:** Verificar en Mint, con gb.db2, que For Each sobre Fields da los títulos en el orden de las columnas: correr AUT-01 en FInformesBase y ver Autor, Afiliación, Participaciones.
 
 ---
 
