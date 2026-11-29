@@ -21,6 +21,11 @@
 #   con venv...) y no se controla acá. MySQL tampoco: si la aplicación está
 #   abierta con un proyecto, ya se conectó a la base.
 #
+#   UN CASO APARTE: engine/hyperxmp-add-bytecount.pl (SC-115), COPIA PROPIA
+#   DEL SCRIPT DE TeX Live QUE CORRIGE prism:byteCount EN EL PDF DEL LIBRO.
+#   VIAJA EN EL .deb, ASÍ QUE NO SE BAJA NI SE REPARA DESDE ACÁ: SE CONTROLA
+#   POR SU HUELLA Y, SI NO COINCIDE, SE PIDE REINSTALAR EL PAQUETE.
+#
 # CONTROL POR FUNCIONAMIENTO, NO POR PRESENCIA
 #   No alcanza con que exista el archivo. Cada componente se controla por la
 #   huella de lo instalado (la versión exacta) y haciéndolo trabajar: Saxon
@@ -117,6 +122,13 @@ VNU_TGZ_SHA="075162071097058ddbe9d5b686366c374e8da1122460915c5516352d5ae60269"
 VNU_JAR_SHA="2e2067cb9c23705b3f7185d90e715462398f4c1b7c61756c8aab258eedb3bbb5"
 
 COMPONENTES=(saxon pandoc epubcheck verapdf packtools vnu)
+
+# EL CORRECTOR DE prism:byteCount (SC-115): hyperxmp-add-bytecount 1.1
+# (2020-11-20), EL MISMO ARCHIVO QUE INSTALA texlive-latex-extra
+# 2023.20240207-1 EN texmf-dist/scripts/hyperxmp/ (HUELLA COMPARADA EN MINT EL
+# 29/11/2026). NO VA EN COMPONENTES: NO SE BAJA, VIENE EN EL .deb
+BYTECOUNT_PL="$DIR_ENGINE/hyperxmp-add-bytecount.pl"
+BYTECOUNT_SHA="234ac499ca23e950c5736892e2a62aa2435dae4c4b977024bec1bcb9f465d33d"
 
 # QUÉ HACER PARA REINTENTAR, SEGÚN QUIÉN LLAMÓ (VER «QUIÉN LO LLAMA»)
 if [[ "${GBP_LLAMADO_POR:-}" == "instalador" ]]; then
@@ -522,6 +534,13 @@ if (( ${#faltan_base[@]} > 0 )); then
     morir "Faltan herramientas que instala gbpublisher: ${faltan_base[*]}. Reinstale el paquete .deb de gbpublisher."
 fi
 ok "Java, curl, unzip y Python presentes"
+
+# EL CORRECTOR DE prism:byteCount VIENE EN EL .deb: SI FALTA O CAMBIÓ, ESTE
+# SCRIPT NO LO PUEDE REPONER (VER «QUÉ SE CONGELA EN /opt Y QUÉ NO»)
+if [[ "$(huella "$BYTECOUNT_PL")" != "$BYTECOUNT_SHA" ]]; then
+    morir "Falta o fue modificado $BYTECOUNT_PL: sin él, el PDF de los libros declara un tamaño falso. Reinstale el paquete .deb de gbpublisher."
+fi
+ok "Corrector de prism:byteCount (hyperxmp-add-bytecount 1.1)"
 
 # CARPETA DE TRABAJO: PRUEBAS Y DESCARGAS. LA BORRA LA SALIDA DEL SCRIPT,
 # TAMBIÉN SI FALLA. LA PARTE DE root SOLO LA LEE

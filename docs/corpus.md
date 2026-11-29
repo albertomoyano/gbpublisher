@@ -6850,6 +6850,32 @@ MEDIDO (29/11/2026), en GitHub, con Alberto en el navegador:
 2. «Pedir un informe» desde FInformesBase.
 3. Integridad, cuadros y gráficos sin proyecto: el mensaje de siempre, y que no abra.
 
+### SC-115 — PDF del libro: prism:byteCount se corrige al entregar, con una copia propia de hyperxmp-add-bytecount en engine/
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / hyperxmp 5.12 / hyperxmp-add-bytecount 1.1 / LuaLaTeX, TeX Live 2023 (Debian) / exiftool 12.76 / Linux Mint · **Verificado:** 2026-11
+
+DECISIÓN CERRADA (Alberto, 29/11/2026). Cierra el pendiente de GV-101 sobre prism:byteCount.
+
+EL PROBLEMA. hyperxmp, con LuaLaTeX, escribe en el XMP un tamaño de archivo falso: 2421 en todos los libros medidos (GV-101). Afecta solo al PDF estándar del libro (`compilar_pdf_libro.sh`). El PDF/A del libro y los PDF de revistas llevan `\DocumentMetadata`, y ahí hyperxmp no se carga.
+
+LA DECISIÓN
+
+- Se corrige después de compilar. No se suprime: haría falta redefinir una macro interna de hyperxmp, que puede cambiar en cualquier versión. Tampoco se deja solo con un aviso: quedaría un metadato falso en un archivo publicado, y gbpublisher es la fuente de los metadatos.
+- Con una copia propia: `engine/hyperxmp-add-bytecount.pl`, el mismo archivo que trae TeX Live, sin cambios (LPPL 1.3c). No se llama al de TeX Live: Debian no crea el comando y la ruta interna puede moverse o cambiar con una actualización. Solo necesita perl (GV-90). Viaja en el .deb con el resto de `engine/` (SC-11).
+- `compilar_pdf_libro.sh` lo corre en el apartado 7, sobre el PDF ya movido a `salidas/pdf/`: tiene que ser lo último que escribe el archivo. En el apartado 5, antes de compilar, controla que el script exista. Si la corrección falla, es aviso (código 3, SC-53) y no freno: el PDF sirve. La salida del script se muestra solo cuando falla.
+- `integridad.sh` lo controla por su huella (sha256 `234ac499ca23e950c5736892e2a62aa2435dae4c4b977024bec1bcb9f465d33d`), en el control de herramientas del sistema. Como viene en el .deb, no lo repara: si falta o no coincide, pide reinstalar el paquete (SC-95).
+- `validar_pdf.pl`, grupo metadatos, es la red de seguridad: igual al tamaño del archivo, OK; distinto o no numérico, ERROR; sin la propiedad, INFO (el PDF/A, las revistas).
+
+SI OTRA HERRAMIENTA ESCRIBE EL PDF DESPUÉS (por ejemplo, el futuro PDF/X), tiene que volver a correr el corrector. Si no, el validador da ERROR.
+
+PARA CAMBIAR DE VERSIÓN: el archivo y la huella de `integridad.sh` cambian juntos.
+
+VERIFICADO EN MINT (29/11/2026). Dos libros que daban 2421, recompilados con el parche, declaran su tamaño real. l-JENSEN.pdf, 386 páginas: exiftool lee `Byte Count : 1554897`, igual al tamaño del archivo, y la solapa Validar da OK en `prism:byteCount`.
+
+`integridad.sh`, el del repositorio: con el corrector en su lugar da «✓ Corrector de prism:byteCount (hyperxmp-add-bytecount 1.1)». Con una copia de `engine/` en `/tmp` y una línea agregada al `.pl`, frena antes de las herramientas de producción, pide reinstalar el paquete y sale con 1. El `integridad.sh` de un .deb anterior no tiene este control: corrido sobre la misma copia, no lo nombra y da todo en orden.
+
+**Relaciones:** vinculo:SC-95,vinculo:SC-11,vinculo:SC-53,vinculo:SC-109
+
 ---
 
 ## RF — Referencia de API
@@ -9657,7 +9683,7 @@ En el proyecto ya se usaba alrededor de bloques que no ceden el control (FInform
 
 ### GV-101 — hyperxmp 5.12: corta pdfauthor en las comas, quita Author y Keywords de Info, keeppdfinfo es clave de \hypersetup
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** LuaLaTeX / TeX Live 2023 (Debian) / hyperxmp 5.12 / exiftool 12.76 / poppler 24.02 / Linux Mint · **Verificado:** 2026-10
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** LuaLaTeX / TeX Live 2023 (Debian) / hyperxmp 5.12 / hyperxmp-add-bytecount 1.1 / exiftool 12.76 / poppler 24.02 / qpdf / Linux Mint · **Verificado:** 2026-11
 
 Medido con exiftool sobre l-CALIFA.pdf y leído en hyperxmp.sty v5.12 (2023/09/10) y en el manual v5.13.
 
@@ -9679,13 +9705,29 @@ La supresión corre en `\AtEndPreamble` (línea 427), así que `\hypersetup{keep
 
 5. pdfcreator LLEGA A LOS DOS LUGARES. El manual no lo enumera entre las claves que lee, pero medido: `pdfcreator={gbpublisher \gbversion}` da el mismo valor en Info Creator y en `xmp:CreatorTool`. Producer queda en el motor (LuaHBTeX y TeX Live).
 
-6. prism:byteCount ES FALSO CON LuaLaTeX. Medido: 2421 en un archivo de 690 755 bytes. El manual lo advierte: con LuaLaTeX toma el tamaño de la compilación anterior, y lo corrige un script aparte (`hyperxmp-add-bytecount`).
+6. prism:byteCount ES FALSO CON LuaLaTeX, Y SIEMPRE EL MISMO. Medido: 2421 en l-CALIFA.pdf (690 755 bytes) y en l-DUEK.pdf (659 401 bytes). El manual dice que con LuaLaTeX hyperxmp toma el tamaño del PDF de la corrida anterior: lo lee con `lfs.attributes` sobre `<output-directory>/<jobname>.pdf` al cargarse el paquete. En la cadena eso no explica el valor, porque `correr_lualatex` borra el PDF antes de cada pasada. Lo más probable es que 2421 sea lo que LuaTeX ya escribió del PDF en curso cuando se carga hyperxmp, igual para todo libro con el mismo preámbulo (inferido, no medido).
+
+No hay clave para no emitirlo: con `pdfbytes` vacío, hyperxmp usa el tamaño que leyó, y lo único que lo apaga es redefinir la macro interna `\hyxmp@prev@pdf@size`.
+
+LO CORRIGE `hyperxmp-add-bytecount` (versión 1.1, 2020-11-20, de John Collins y Scott Pakin, LPPL 1.3c). texlive-latex-extra 2023.20240207-1 lo instala en `texmf-dist/scripts/hyperxmp/hyperxmp-add-bytecount.pl`, pero no crea el comando en `/usr/bin` (en Mint, `command -v` no lo encuentra). sha256 `234ac499ca23e950c5736892e2a62aa2435dae4c4b977024bec1bcb9f465d33d`. Reescribe la línea `<prism:byteCount>` del primer paquete XMP y descuenta la diferencia del relleno en blanco que hyperxmp deja después de `</x:xmpmeta>` (2048 bytes): el archivo conserva su tamaño y la xref sigue valiendo. Sin XMP, o sin relleno suficiente, no toca el archivo y sale con 1. Medido en Mint sobre una copia de l-DUEK.pdf:
+
+    salida 0 · tamaño 659401 antes y después · prism:byteCount 659401
+    qpdf --check sin errores · 152 páginas
+    cmp: 27 998 bytes distintos, del 548 846 al 584 399, todos dentro del XMP
+
+Son muchos bytes porque la línea crece 2 y corre todo lo que la sigue hasta el fin del relleno; fuera del XMP no cambia nada.
+
+Con `\DocumentMetadata` hyperxmp no se carga: l-DUEK_pdfa2u.pdf declara byteCount en el esquema pero no trae el valor.
+
+Aplicado en SC-115.
 
 CÓMO VERIFICARLO: exiftool sin `-j` une los elementos de una lista con «, », y una lista de dos autores se ve igual que un autor con una coma. Para contar elementos: `exiftool -j -XMP-dc:Creator`.
 
 Aplicado en la sección 2 de `preambulo-hyperref.tex` y en `ObtenerAutoresLibro` (m_GenerarPDFLibro).
 
-**PENDIENTE:** Medir pdfisbn (prism:isbn) y pdfdoi (prism:doi) cuando un libro tenga ISBN electrónico y DOI cargados, incluido un DOI con guion bajo: \gbdoi pasa por EscaparTeX. Decidir qué hacer con prism:byteCount (avisar en el validador o no emitirlo). Hecho eso, quitar este pendiente.
+**Relaciones:** apoya:SC-115
+
+**PENDIENTE:** Medir pdfisbn (prism:isbn) y pdfdoi (prism:doi) cuando un libro tenga ISBN electrónico y DOI cargados, incluido un DOI con guion bajo: \gbdoi pasa por EscaparTeX. Hecho eso, quitar este pendiente.
 
 ### GV-102 — biblatex: refsection=chapter con bibliografía consolidada deja solo el último capítulo, sin aviso
 

@@ -203,16 +203,22 @@ sub GrupoMetadatos {
     @autores ? join(', ', @autores) : undef);
 
   # --- 4. prism:byteCount ---
-  # hyperxmp CON LuaLaTeX ESCRIBE EL TAMAÑO DE LA COMPILACIÓN ANTERIOR
-  # (GV-101): UN DATO FALSO QUE VIAJA EN EL XMP
+  # hyperxmp CON LuaLaTeX ESCRIBE UN TAMAÑO FALSO (GV-101) Y
+  # compilar_pdf_libro.sh LO CORRIGE AL ENTREGAR (SC-115). ESTA FILA ES LA RED
+  # DE SEGURIDAD: SI NO COINCIDE, LA CORRECCIÓN FALLÓ O ALGO TOCÓ EL ARCHIVO
+  # DESPUÉS. SIN LA PROPIEDAD ES INFO: CON \DocumentMetadata (EL PDF/A, LAS
+  # REVISTAS) hyperxmp NO SE CARGA Y NO SE EMITE (MEDIDO EN l-DUEK_pdfa2u)
   my $cuenta = Uno($meta, 'XMP-prism:ByteCount');
-  if (defined $cuenta && $cuenta ne '') {
-    if ($cuenta == $bytes) {
-      Registro($objeto, 'metadatos', 'prism:byteCount', 'OK', $cuenta, $bytes, '');
-    } else {
-      Registro($objeto, 'metadatos', 'prism:byteCount', 'AVISO', $cuenta, $bytes,
-        'no es el tamaño del archivo: hyperxmp con LuaLaTeX toma el de la compilación anterior (GV-101)');
-    }
+  if (!defined $cuenta || $cuenta eq '') {
+    Registro($objeto, 'metadatos', 'prism:byteCount', 'INFO', '', $bytes,
+      'el XMP no declara el tamaño del archivo');
+  } elsif ($cuenta =~ /^\d+$/ && $cuenta == $bytes) {
+    Registro($objeto, 'metadatos', 'prism:byteCount', 'OK', $cuenta, $bytes, '');
+  } else {
+    # NO NUMÉRICO TAMBIÉN CAE ACÁ: == CON TEXTO DARÍA UN AVISO DE perl Y UN
+    # FALSO OK SI EL TEXTO EMPEZARA CON EL NÚMERO
+    Registro($objeto, 'metadatos', 'prism:byteCount', 'ERROR', $cuenta, $bytes,
+      'el XMP declara otro tamaño: recompilar, o corregir con engine/hyperxmp-add-bytecount.pl (SC-115, GV-101)');
   }
 }
 

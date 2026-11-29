@@ -57,6 +57,14 @@
 #   DOS CASOS ES AVISO (CÓDIGO 3): EL PDF ESTÁ, LO QUE FALTA SON LAS PÁGINAS.
 #   UN paginacion-libro.tsv VIEJO SE BORRA AL EMPEZAR: GAMBAS NO PUEDE LEER
 #   EL DE UNA CORRIDA ANTERIOR.
+#
+# prism:byteCount (SC-115, GV-101). hyperxmp CON LuaLaTeX ESCRIBE EN EL XMP UN
+# TAMAÑO FALSO (2421 EN TODOS LOS LIBROS MEDIDOS). AL ENTREGAR, EL PDF SE
+# CORRIGE CON engine/hyperxmp-add-bytecount.pl, COPIA PROPIA DEL SCRIPT DE
+# TeX Live (1.1, 2020-11-20): REESCRIBE ESA LÍNEA Y DESCUENTA LA DIFERENCIA DEL
+# RELLENO DEL PAQUETE XMP, ASÍ QUE EL ARCHIVO CONSERVA SU TAMAÑO Y LA xref
+# SIGUE VALIENDO. TIENE QUE SER LO ÚLTIMO QUE ESCRIBE EL PDF. SI FALLA ES
+# AVISO (CÓDIGO 3): EL PDF SIRVE; EL VALIDADOR LO MARCA COMO ERROR.
 # ============================================================================
 
 set -uo pipefail
@@ -139,6 +147,9 @@ requerir_comandos perl pdfinfo
 # LA ESTÉTICA DE LA EDITORIAL, SI LA HAY, SE DECLARA (SC-11)
 avisar_estetica_editorial "$DIR_AUX/preambulo-estetica.tex"
 [[ -f "$DIR_ENGINE/paginacion_libro.pl" ]] || morir "Falta $DIR_ENGINE/paginacion_libro.pl: reinstalá gbpublisher"
+# EL CORRECTOR DE prism:byteCount (SC-115): SE CONTROLA ANTES DE COMPILAR Y NO
+# DESPUÉS, PARA NO DESCUBRIR LA FALTA CON EL LIBRO YA COMPUESTO
+[[ -f "$DIR_ENGINE/hyperxmp-add-bytecount.pl" ]] || morir "Falta $DIR_ENGINE/hyperxmp-add-bytecount.pl: reinstalá gbpublisher"
 
 printf '\n  %-14s %s\n' "Proyecto:" "$DIR_PROYECTO"
 printf '  %-14s %s\n'   "Salida:"   "$NOMBRE_SALIDA.pdf"
@@ -156,6 +167,17 @@ titulo "$REGLA"
 
 mkdir -p "$DIR_SALIDA" || morir "No se pudo crear $DIR_SALIDA"
 mv -f "$ARCHIVO_PDF" "$PDF_FINAL" || morir "No se pudo mover el PDF a salidas/pdf"
+
+# prism:byteCount CON EL TAMAÑO REAL (SC-115, GV-101). VA SOBRE EL PDF YA
+# ENTREGADO PORQUE TIENE QUE SER LO ÚLTIMO QUE LO ESCRIBE. EL SCRIPT HABLA
+# SIEMPRE POR stderr: SU SALIDA SE MUESTRA SOLO SI FALLA. SI FALLA, NO TOCA EL
+# ARCHIVO: ES AVISO, NO FRENO
+if salida_bytecount="$(perl "$DIR_ENGINE/hyperxmp-add-bytecount.pl" "$PDF_FINAL" 2>&1)"; then
+    tenue "prism:byteCount corregido: $(stat -c%s "$PDF_FINAL") bytes"
+else
+    printf '%s\n' "$salida_bytecount" | sed 's/^/     /'
+    aviso "no se pudo corregir prism:byteCount: el PDF sirve, pero el XMP declara un tamaño falso"
+fi
 
 resumen_pdf "$PDF_FINAL"
 
