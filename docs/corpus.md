@@ -6778,9 +6778,9 @@ MEDIDO (28/11/2026, contenedor: MySQL 8.0.46; Gambas 3.19 gbc3 y gbx3, con gb.qt
 5. publicar.sh --ensayo: que pase el control de los informes contra la base.
 6. Crear la etiqueta «informe» en el repositorio de GitHub.
 
-### SC-114 — Issues desde la aplicación: «Informar un fallo» (Ayuda) y «Pedir un informe» abren un formulario de GitHub con los datos del equipo ya completos por la URL (m_Issues)
+### SC-114 — Formularios de GitHub desde la aplicación: «Informar un fallo» y «Pedir un informe» abren un issue con los datos del equipo ya completos por la URL; «Hacer una consulta de edición» abre, vacío, el foro del manual (m_Issues)
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher 2.6.0 / GitHub (formularios de issue) / Gambas 3.19 gbc3 y gbx3, gb.util.web (contenedor; gb.qt5 y gb.db en lugar de gb.qt6 y gb.db2) / MySQL 8.0.46 · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher 2.6.0 / GitHub (formularios de issue y de categoría de Discussions) / Gambas 3.19 gbc3 y gbx3, gb.util.web (contenedor; gb.qt5 y gb.db en lugar de gb.qt6 y gb.db2) / MySQL 8.0.46 · **Verificado:** 2026-11
 
 DECISIÓN CERRADA (Alberto, 28/11/2026). Los avisos de fallo y los pedidos de informes llegan como issues del repositorio de gbpublisher, por formularios de GitHub (`.github/ISSUE_TEMPLATE`). La aplicación los abre en el navegador con los datos que conoce ya cargados. La persona no tiene que buscar versiones ni saber dónde se informa: hace clic, cuenta qué pasó y envía. Mismo criterio que el resto: llave en mano.
 
@@ -6816,6 +6816,17 @@ UN SOLO CONTROL DE PROYECTO ABIERTO
 
 En la misma tanda, «Controlar integridad del sistema», «Agregar cuadro» y «Diseñar figura» (`FMain`) dejaron sus controles escritos a mano y usan `m_InicioCierre.ExigirProyectoAbierto` (SC-113), con sus mensajes de siempre. Los controles internos de las funciones de generación de salidas y de vista previa (`m_GenerarPDFLibro`, `m_GenerarSalidasLibro`, `m_Cuadros`, `m_Graficos`) no se tocaron: devuelven valores a quien los llama y algunos miran el id del proyecto, no su carpeta.
 
+CONSULTAS DE EDICIÓN (Alberto, 29/11/2026)
+
+Las preguntas sobre el trabajo de editar (cómo editar libros o revistas, normativas, estándares) no son fallos: van al foro del manual, no a los issues de gbpublisher. Un fallo se arregla y se cierra; una consulta se responde y la respuesta le sirve a la próxima persona. Las que se repiten pasan a ser secciones del manual.
+
+- «Hacer una consulta de edición»: menú Ayuda (`menuConsultaEdicion`), debajo de «Informar un fallo». No exige proyecto abierto.
+- Abre `https://github.com/albertomoyano/l-AYUDA.md/discussions/new?category=consultas-editoriales` (`m_Issues.ConsultaEdicion`). Repositorio del manual, Discussions, categoría «Consultas editoriales», formato pregunta y respuesta.
+- El formulario está en `.github/DISCUSSION_TEMPLATE/consultas-editoriales.yml` del repositorio del manual: aviso (para qué es el espacio, que los fallos van a gbpublisher, que todo es público), `tema`, `consulta`, `contexto` y una casilla que confirma que no hay material confidencial. Privacidad: solo la advertencia, sin vía privada.
+- Se abre vacío: no se manda ningún dato del equipo. En una consulta editorial la versión del programa no aporta (si aporta, es un fallo) y lo que se cargue queda público e indexado.
+- El nombre del archivo es el slug de la categoría. Nombres de categoría solo en ASCII; si se renombra la categoría, GitHub cambia el slug y hay que cambiar el archivo y `URL_CONSULTA_EDICION`.
+- `AbrirIssue` y `ConsultaEdicion` abren con la misma función privada, `AbrirEnNavegador`: si el navegador no abre, muestra la dirección para copiarla.
+
 MEDIDO (28/11/2026):
 - GitHub, en su documentación de la sintaxis de formularios: el `id` es el identificador del campo para completarlo desde la URL.
 - En el contenedor (Gambas 3.19, gbc3 y gbx3; gb.util.web; MySQL 8.0.46):
@@ -6825,13 +6836,19 @@ MEDIDO (28/11/2026):
   - Las dos plantillas se leen como YAML, y sus `id` coinciden con las claves de `m_Issues`.
   - El proyecto completo compila.
 
+MEDIDO (29/11/2026), en GitHub, con Alberto en el navegador:
+- Un slug de categoría con caracteres fuera de ASCII no se asocia al formulario. Con la categoría «Consultas sobre edición» (slug `consultas-sobre-edición`) y el archivo `consultas-sobre-edición.yml` en `.github/DISCUSSION_TEMPLATE/`, con los mismos bytes UTF-8 (NFC) que la URL de la categoría, GitHub mostró el editor libre. Con «Consultas editoriales» apareció el formulario.
+- Al renombrar una categoría, GitHub regenera su slug.
+- El formulario tiene que estar en `.github/DISCUSSION_TEMPLATE/`; en `.github/` no se usa.
+- Discussions precarga desde la URL como los issues (`/discussions/new?category=<slug>&title=…&<id>=…`): el título y los campos `textarea` aparecieron completos. El desplegable no se precargó (quedó en la primera opción) con un valor con tilde; no se averiguó si es por ser desplegable o por la tilde, porque el menú no lo necesita.
+- En el contenedor, el proyecto compila con `ConsultaEdicion`, `AbrirEnNavegador` y `menuConsultaEdicion`.
+
 **Relaciones:** vinculo:SC-113,vinculo:SC-112,vinculo:SC-107,vinculo:SC-105,vinculo:SC-53,vinculo:SC-06,vinculo:SC-22
 
 **PENDIENTE:** Probar en Mint, desde el IDE y después con el .deb:
-1. Ayuda → Informar un fallo, sin proyecto y con un libro: que el navegador abra el formulario con los cinco datos cargados.
+1. Ayuda → Hacer una consulta de edición: que el navegador abra el formulario de «Consultas editoriales» (con el desplegable «Tema»), sin proyecto y con uno abierto.
 2. «Pedir un informe» desde FInformesBase.
 3. Integridad, cuadros y gráficos sin proyecto: el mensaje de siempre, y que no abra.
-4. Subir .github/ISSUE_TEMPLATE/fallo.yml al repositorio y crear la etiqueta «fallo».
 
 ---
 
