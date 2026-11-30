@@ -377,8 +377,12 @@ capa_docbook() {
     # LA FALTA DE UN VALIDADOR SE AVISA UNA VEZ, NO UNA POR ARCHIVO, Y SOLO SI
     # EL LOTE TIENE ARCHIVOS DocBook. ES AVISO Y NO FALLO: LAS OTRAS CAPAS
     # CORREN IGUAL, Y EL INFORME NO DA POR VÁLIDO LO QUE NO VALIDÓ
-    if ! command -v jing >/dev/null 2>&1; then
-        anotar - entorno aviso "jing no está instalado: el RNG de DocBook no se comprueba"
+    # jing ES EL CONGELADO EN /opt (SC-95, RUTA_JING), NO EL DEL SISTEMA: UN
+    # jing DE apt PUEDE SER OTRA VERSIÓN, Y CON ELLA OTRO VEREDICTO
+    if ! command -v java >/dev/null 2>&1; then
+        anotar - entorno aviso "java no está instalado: el RNG de DocBook no se comprueba"
+    elif [[ ! -f "$RUTA_JING" ]]; then
+        anotar - entorno aviso "jing no está en $RUTA_JING: el RNG de DocBook no se comprueba. $COMO_REPARAR"
     elif [[ ! -f "$RNG" ]]; then
         anotar - entorno aviso "no se encontró el RNG del sistema: $RNG"
     else
@@ -398,7 +402,7 @@ capa_docbook() {
 
     # --- A. jing ---
     if [[ "$HAY_JING" == "si" ]]; then
-        salida_jing=$(timeout "$TIEMPO_JING" jing "$RNG" "${abs_lista[@]}" 2>&1)
+        salida_jing=$(timeout "$TIEMPO_JING" java -jar "$RUTA_JING" "$RNG" "${abs_lista[@]}" 2>&1)
         codigo_jing=$?
         if (( codigo_jing == 124 )); then
             tenue "jing no terminó en $TIEMPO_JING segundos"

@@ -5545,7 +5545,7 @@ DEPENDENCIAS Y ERROR DE Exec (18/11/2026). Un `Exec` de un programa que no exist
 
 ### SC-95 — Integridad del sistema: una sola lista en engine/integridad.sh, herramientas de producción congeladas en /opt y control por funcionamiento
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / engine/integridad.sh / pkexec / Saxon-HE 12.9 / pandoc 3.1.3 / epubcheck 4.2.6 / veraPDF 1.30.1 / packtools 4.18.2 / vnu 26.7.3 / Linux Mint 22 · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / engine/integridad.sh / pkexec / Saxon-HE 12.9 / pandoc 3.1.3 / epubcheck 4.2.6 / veraPDF 1.30.1 / packtools 4.18.2 / vnu 26.7.3 / jing 20220510 / Linux Mint 22 · **Verificado:** 2026-11
 
 DECISIÓN CERRADA (Alberto, 18/11/2026, después de probarlo en Linux Mint con el libro de Jensen).
 
@@ -5567,6 +5567,7 @@ Se congela, con versión y huella fijas, lo que cumple las tres condiciones a la
     veraPDF 1.30.1    /opt/verapdf
     packtools 4.18.2  /opt/packtools (engine/instalar_packtools.sh)
     vnu 26.7.3        /opt/vnu/vnu.jar
+    jing 20220510     /opt/jing/bin/jing.jar
 
 La URL, la huella de la descarga y la huella de lo instalado de cada uno viven en `integridad.sh`. Para cambiar de versión se cambian las tres juntas, más la versión esperada.
 
@@ -5616,7 +5617,15 @@ VNU SE CONGELA (18/11/2026). El validador de HTML, que ya usaban los dos HTML (`
 
 PROBADO en el contenedor (Ubuntu 24.04, Java 21): instalación desde cero, un jar de otra versión reemplazado, el control como usuario común, y `requerir_vnu` con y sin el jar.
 
-**Relaciones:** apoya:GV-206,apoya:GV-207,apoya:GV-208,vinculo:GV-209,vinculo:SC-52,vinculo:SC-53,vinculo:SC-11,vinculo:GV-42,vinculo:SC-107
+JING SE CONGELA (30/11/2026). En la notebook, `validar_canonicos.sh` avisaba «jing no está instalado: el RNG de DocBook no se comprueba» en cada pieza. jing no estaba en las dependencias del .deb ni en `integridad.sh`: en la máquina de trabajo se había instalado a mano, desde el gestor de software. Cumple las tres condiciones: es el veredicto del RNG de los canónicos DocBook, una versión nueva no garantiza el mismo veredicto, y es un JAR. Se congela la 20220510, la versión con la que se midió el corpus (GV-XML-02).
+
+- DE DÓNDE SE BAJA. La release oficial de `relaxng/jing-trang` (V20220510, `jing-20220510.zip`). Da el mismo veredicto que el paquete de Debian (GV-XML-06). Se instala la carpeta entera en `/opt/jing`: `jing.jar` busca sus bibliotecas al lado, en `bin/`.
+- EL CONTROL. La huella de `bin/jing.jar` y la de cada biblioteca de `bin/` (`xercesImpl.jar`, `xml-apis.jar`, `saxon9.jar`, `isorelax.jar`): sin `xercesImpl.jar`, jing no falla, usa el parser del JDK (GV-XML-06). Que sin argumentos diga «Jing version 20220510». Y que valide en los dos sentidos: un documento correcto contra un RNG mínimo da 0, y uno incorrecto da un error con la ruta adelante.
+- LA CADENA. `RUTA_JING` en `comun.sh` (con `GBP_JING` para probar a mano otra versión); no está en `m_Constantes` porque Gambas no llama a jing. `validar_canonicos.sh` lo corre con `java -jar "$RUTA_JING"`, no el `jing` del sistema. Si falta, sigue siendo aviso y no freno (SC-53), y el aviso termina con `COMO_REPARAR`.
+
+PROBADO en el contenedor (Ubuntu 24.04, OpenJDK 21): instalación desde cero con `--preparar` y `--instalar`; el control como usuario común; un `jing.jar` alterado y una biblioteca quitada, detectados y reparados; `validar_canonicos.sh` con el ✓, el error atribuido con línea y columna y la remisión IDREF en tenue. En Mint (30/11/2026): `integridad.sh` bajó e instaló jing con una sola ventana de contraseña; con el jing de apt desinstalado, Duek valida igual, pieza por pieza y como libro.
+
+**Relaciones:** apoya:GV-206,apoya:GV-207,apoya:GV-208,vinculo:GV-209,vinculo:SC-52,vinculo:SC-53,vinculo:SC-11,vinculo:GV-42,vinculo:SC-107,vinculo:GV-XML-02
 
 **PENDIENTE:** Adaptar engine/integridad.sh para que el instalador lo llame sin un proyecto abierto (SC-107). La política de polkit (GV-206).
 
@@ -12438,3 +12447,28 @@ Validado con jing contra el RNG 5.2 del repositorio:
 EN EL PROYECTO: la lista de siglas es `<glossary role="abreviaturas">` con un `<glosslist role="siglas">`; el glosario, `<glossary role="glosario">` con `<glossdiv>` por letra (SC-78, SC-79). `ensamblar-capitulo-canonico.xsl` prefija los id con el de la pieza: prefija también `@otherterm`, con el mismo criterio que `@linkend`; sin eso, el «véase» apuntaba a un id que ya no existía.
 
 **Relaciones:** apoya:SC-78,apoya:SC-79
+
+### GV-XML-06 — jing: la release oficial 20220510 da el mismo veredicto que el paquete 20220510-3 de Debian; sin xercesImpl.jar no falla, usa el parser del JDK
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** jing 20220510 (release oficial de relaxng/jing-trang) y jing 20220510-3 (paquete Debian) / RNG DocBook 5.2 del repositorio / OpenJDK 21 / contenedor Ubuntu 24.04 y Linux Mint con Duek · **Verificado:** 2026-11
+
+1. LA RELEASE OFICIAL. `jing-20220510.zip`, de la release V20220510 de `relaxng/jing-trang` en GitHub. Su SHA-1 coincide con el `.sha1` publicado en la misma release (`8dfe3ce7cc9bb002e6a155089f38d28f7d7e6569`). sha256 del zip `c1887f5ea6bd90067baafb4cd0d215294781f6fd121b7905c89829d43ea9e280`; de `bin/jing.jar`, `28cbd7d4605d75453632917a9d4ec039041d4048d88827e4824e4b57694c94ce`. `bin/` trae además `xercesImpl.jar`, `xml-apis.jar`, `saxon9.jar` e `isorelax.jar`, que `jing.jar` carga por el `Class-Path` de su manifiesto, desde su misma carpeta.
+
+2. MISMO VEREDICTO QUE EL PAQUETE DE DEBIAN. Contra el RNG de DocBook 5.2 del repositorio, `java -jar jing.jar` y el `/usr/bin/jing` del paquete 20220510-3 (el de Mint, sobre el que se midió GV-XML-02) dan la misma salida, carácter por carácter, y el mismo código:
+
+    caso                                    código   mensaje
+    capítulo válido                         0        —
+    xref a un id ausente                    1        IDREF "…" without matching ID
+    footnote label="*"                      1        … must be an XML NMTOKEN
+    elemento no admitido                    1        element "…" not allowed anywhere; …
+    los cuatro en una llamada               1        igual, cada error con su ruta
+
+El formato es el mismo: `<ruta>:<línea>:<columna>: error: …`, con la ruta tal como se la pasó, que es lo que `validar_canonicos.sh` usa para atribuir cada error (SC-53). Sin argumentos, el JAR imprime «Jing version 20220510» y el uso, con código distinto de 0.
+
+3. LA DIFERENCIA DEL ENVOLTORIO DE DEBIAN. `/usr/bin/jing` agrega `-Dorg.apache.xerces.xni.parser.XMLParserConfiguration=org.apache.xerces.parsers.XIncludeParserConfiguration`: con él, jing resuelve XInclude. El JAR solo no lo hace. No afecta a gbpublisher: ni los canónicos ni el motor ni Gambas usan XInclude (buscado en `engine/`, `.src/` y el corpus).
+
+4. SIN xercesImpl.jar NO FALLA. Con `bin/xercesImpl.jar` quitado, jing no da error: usa el parser XML del JDK y, en los casos del punto 2, da la misma salida. Que el resultado coincida en esos casos no garantiza que coincida en todos: una instalación sin sus bibliotecas ya no es la medida. CONSECUENCIA: el control de jing no puede ser solo «arranca y valida»; tiene que controlar la huella de cada biblioteca de `bin/` (SC-95).
+
+5. EN MINT, CON UN LIBRO REAL (Alberto, 30/11/2026). Con jing desinstalado del sistema y el de `/opt/jing` puesto por `integridad.sh`, los 9 canónicos de Duek dan «✓ válido contra el RNG», y también el canónico del libro ensamblado: el mismo resultado que con el jing de apt.
+
+**Relaciones:** apoya:SC-95,vinculo:GV-XML-02,vinculo:SC-53

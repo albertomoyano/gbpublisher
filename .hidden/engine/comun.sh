@@ -62,6 +62,12 @@ RUTA_EPUBCHECK="${GBP_EPUBCHECK:-/opt/epubcheck/epubcheck.jar}"
 # MANO OTRA VERSIÓN
 RUTA_VNU="${GBP_VNU:-/opt/vnu/vnu.jar}"
 
+# jing CONGELADO EN /opt (SC-95): ES EL VEREDICTO DEL RNG DE LOS CANÓNICOS
+# DocBook, Y LA EVIDENCIA DEL CORPUS SE MIDIÓ CON LA 20220510 (GV-XML-02). LO
+# INSTALA integridad.sh. LO USA validar_canonicos.sh; GAMBAS NO LO LLAMA, POR
+# ESO NO ESTÁ EN m_Constantes. GBP_JING PARA PROBAR A MANO OTRA VERSIÓN
+RUTA_JING="${GBP_JING:-/opt/jing/bin/jing.jar}"
+
 # DÓNDE MANDA CADA AVISO DE HERRAMIENTA FALTANTE. ES LO ÚNICO QUE UN USUARIO
 # SIN FORMACIÓN TÉCNICA PUEDE HACER CON ESE AVISO, ASÍ QUE TODOS LO DICEN
 COMO_REPARAR="Abrí cualquier proyecto y usá «Acerca de... → Controlar integridad del sistema»: instala lo que falte."

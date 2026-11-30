@@ -16,7 +16,7 @@
 #   En /opt, con versión y huella fijas, lo que define el contenido de una
 #   salida o el veredicto de una validación, cuando una versión nueva no
 #   garantiza el mismo resultado y congelarlo es barato (un JAR, un binario):
-#   Saxon-HE, pandoc, epubcheck, veraPDF, packtools y vnu. Lo demás lo da el
+#   Saxon-HE, pandoc, epubcheck, veraPDF, packtools, vnu y jing. Lo demás lo da el
 #   sistema por las dependencias del .deb (Java, TeX Live, xmllint, Python
 #   con venv...) y no se controla acá. MySQL tampoco: si la aplicación está
 #   abierta con un proyecto, ya se conectó a la base.
@@ -121,7 +121,32 @@ VNU_URL="https://registry.npmjs.org/vnu-jar/-/vnu-jar-26.7.3.tgz"
 VNU_TGZ_SHA="075162071097058ddbe9d5b686366c374e8da1122460915c5516352d5ae60269"
 VNU_JAR_SHA="2e2067cb9c23705b3f7185d90e715462398f4c1b7c61756c8aab258eedb3bbb5"
 
-COMPONENTES=(saxon pandoc epubcheck verapdf packtools vnu)
+# JING 20220510, EL VALIDADOR RELAX NG DE LOS CANÓNICOS DocBook
+# (validar_canonicos.sh, SC-53). ES LA VERSIÓN SOBRE LA QUE SE MIDIÓ EL CORPUS
+# (GV-XML-02: EL PAQUETE 20220510-3 DE DEBIAN Y MINT). SE BAJA LA RELEASE
+# OFICIAL DE relaxng/jing-trang: SU SHA-1 COINCIDE CON EL .sha1 PUBLICADO EN
+# LA MISMA RELEASE. COMPARADA CON EL PAQUETE DE DEBIAN CONTRA EL RNG DE
+# DocBook 5.2 (VÁLIDO, IDREF SIN ID, label NO NMTOKEN, ELEMENTO NO ADMITIDO Y
+# EL LOTE): MISMOS MENSAJES Y MISMOS CÓDIGOS (30/11/2026). EL ZIP TRAE TODO
+# DENTRO DE jing-20220510/; jing.jar BUSCA SUS BIBLIOTECAS (xercesImpl,
+# xml-apis, saxon9, isorelax) EN SU MISMA CARPETA, POR EL Class-Path DE SU
+# MANIFIESTO: bin/ SE INSTALA ENTERA
+JING_DIR="/opt/jing"
+JING_VERSION="Jing version 20220510"
+JING_URL="https://github.com/relaxng/jing-trang/releases/download/V20220510/jing-20220510.zip"
+JING_ZIP_SHA="c1887f5ea6bd90067baafb4cd0d215294781f6fd121b7905c89829d43ea9e280"
+JING_JAR_SHA="28cbd7d4605d75453632917a9d4ec039041d4048d88827e4824e4b57694c94ce"
+# LAS BIBLIOTECAS DE bin/ TAMBIÉN VAN CON HUELLA: SI FALTA xercesImpl.jar,
+# jing NO FALLA, USA EL PARSER DEL JDK (MEDIDO EL 30/11/2026), Y ESA YA NO
+# ES LA INSTALACIÓN QUE SE MIDIÓ
+declare -A JING_LIBS_SHA=(
+    [xercesImpl.jar]="6ae540a7c85c814ac64bea48016b3a6f45c95d4765f547fcc0053dc36c94ed5c"
+    [xml-apis.jar]="d404aa881eb9c5f7a4fb546e84ea11506cd417a72b5972e88eff17f43f9f8a64"
+    [saxon9.jar]="e9de165ca1bb8234a2f9fc364909b113937417a7f1f23bc9d55066465b7c57b3"
+    [isorelax.jar]="171034ff98f1c480bc84029f7a0f5fc57a25adeaf691112a5a251345b81fc5ce"
+)
+
+COMPONENTES=(saxon pandoc epubcheck verapdf packtools vnu jing)
 
 # EL CORRECTOR DE prism:byteCount (SC-115): hyperxmp-add-bytecount 1.1
 # (2020-11-20), EL MISMO ARCHIVO QUE INSTALA texlive-latex-extra
@@ -146,6 +171,7 @@ declare -A NOMBRE=(
     [verapdf]="veraPDF 1.30.1"
     [packtools]="packtools 4.18.2"
     [vnu]="vnu 26.7.3 (validador de HTML)"
+    [jing]="jing 20220510 (validador de DocBook)"
 )
 declare -A SIN_ESTO=(
     [saxon]="sin esto no se genera ninguna salida: XML, HTML, PDF ni EPUB"
@@ -154,6 +180,7 @@ declare -A SIN_ESTO=(
     [verapdf]="sin esto no se puede comprobar que los PDF cumplan PDF/A"
     [packtools]="sin esto no se validan los paquetes para SciELO"
     [vnu]="sin esto no se genera el HTML: no se lo podría validar"
+    [jing]="sin esto los canónicos de libros se generan pero no se validan contra el esquema DocBook"
 )
 
 # ============================================================================
@@ -296,6 +323,49 @@ controlar_vnu() {
     return 0
 }
 
+controlar_jing() {
+    local jar="$JING_DIR/bin/jing.jar" salida lib
+    if [[ ! -f "$jar" ]]; then
+        MOTIVO="no está $jar"
+        return 1
+    fi
+    if [[ "$(huella "$jar")" != "$JING_JAR_SHA" ]]; then
+        MOTIVO="$jar no es la versión 20220510"
+        return 1
+    fi
+    # LAS BIBLIOTECAS QUE CARGA POR SU MANIFIESTO: UNA FALTANTE NO HACE
+    # FALLAR A jing, ASÍ QUE SE CONTROLAN UNA POR UNA (VER JING_LIBS_SHA)
+    for lib in "${!JING_LIBS_SHA[@]}"; do
+        if [[ "$(huella "$JING_DIR/bin/$lib")" != "${JING_LIBS_SHA[$lib]}" ]]; then
+            MOTIVO="falta o cambió $JING_DIR/bin/$lib"
+            return 1
+        fi
+    done
+    # SIN ARGUMENTOS IMPRIME «Jing version 20220510» Y EL USO, CON CÓDIGO
+    # DISTINTO DE 0: SE MIRA SOLO EL TEXTO
+    salida="$(timeout 60 java -jar "$jar" 2>&1)"
+    if [[ "$salida" != *"$JING_VERSION"* ]]; then
+        MOTIVO="jing no arrancó"
+        return 1
+    fi
+    # Y TIENE QUE VALIDAR EN LOS DOS SENTIDOS: UN DOCUMENTO CORRECTO DA 0 Y UNO
+    # INCORRECTO DA UN ERROR CON LA RUTA ADELANTE, QUE ES LO QUE LEE
+    # validar_canonicos.sh PARA ATRIBUIRLO A CADA ARCHIVO
+    printf '<element name="a" xmlns="http://relaxng.org/ns/structure/1.0"><text/></element>\n' > "$PRUEBAS/t.rng"
+    printf '<a>x</a>\n' > "$PRUEBAS/t-bien.xml"
+    printf '<b/>\n' > "$PRUEBAS/t-mal.xml"
+    if ! timeout 60 java -jar "$jar" "$PRUEBAS/t.rng" "$PRUEBAS/t-bien.xml" >/dev/null 2>&1; then
+        MOTIVO="jing rechazó el documento de prueba correcto"
+        return 1
+    fi
+    salida="$(timeout 60 java -jar "$jar" "$PRUEBAS/t.rng" "$PRUEBAS/t-mal.xml" 2>&1)"
+    if [[ "$salida" != *"t-mal.xml:"*"error:"* ]]; then
+        MOTIVO="jing no detectó el error del documento de prueba"
+        return 1
+    fi
+    return 0
+}
+
 # ============================================================================
 # Función   : controlar_todo
 # Propósito : Controla cada componente e informa una línea por cada uno.
@@ -425,6 +495,20 @@ instalar_vnu() {
     ok "vnu $VNU_VERSION en $VNU_DIR"
 }
 
+instalar_jing() {
+    local tmp
+    tmp="$(mktemp -d)"
+    unzip -q -o "$DESCARGAS/jing.zip" -d "$tmp" || morir "No se pudo descomprimir jing"
+    [[ -f "$tmp/jing-20220510/bin/jing.jar" ]] || morir "El paquete de jing no trae bin/jing.jar"
+    rm -rf -- "${JING_DIR:?}"
+    # LA CARPETA ENTERA: bin/ (jing.jar Y SUS BIBLIOTECAS, QUE BUSCA AL LADO)
+    # Y LO DEMÁS DE LA RELEASE (doc/, lib/, src.zip, LA LICENCIA)
+    mv "$tmp/jing-20220510" "$JING_DIR"
+    rm -rf -- "$tmp"
+    dejar_de_root "$JING_DIR"
+    ok "jing 20220510 en $JING_DIR"
+}
+
 instalar_packtools() {
     GBP_ANIDADO=1 bash "$DIR_ENGINE/instalar_packtools.sh" ||
         morir "No se pudo instalar packtools"
@@ -450,6 +534,7 @@ modo_root() {
             epubcheck) [[ "$(huella "$DESCARGAS/epubcheck.zip")" == "$EPUBCHECK_ZIP_SHA" ]] ;;
             verapdf)   [[ "$(huella "$DESCARGAS/verapdf.zip")" == "$VERAPDF_ZIP_SHA" ]] ;;
             vnu)       [[ "$(huella "$DESCARGAS/vnu.tgz")" == "$VNU_TGZ_SHA" ]] ;;
+            jing)      [[ "$(huella "$DESCARGAS/jing.zip")" == "$JING_ZIP_SHA" ]] ;;
             packtools) true ;;
             *)         morir "Componente desconocido: $c" ;;
         esac || morir "La descarga de ${NOMBRE[$c]} cambió antes de instalarse. No se instaló nada."
@@ -503,6 +588,7 @@ if [[ "${1:-}" == "--preparar" ]]; then
             epubcheck) archivo="epubcheck.zip";  url="$EPUBCHECK_URL"; sha="$EPUBCHECK_ZIP_SHA"; nom="epubcheck 4.2.6" ;;
             verapdf)   archivo="verapdf.zip";    url="$VERAPDF_URL";   sha="$VERAPDF_ZIP_SHA";   nom="veraPDF 1.30.1" ;;
             vnu)       archivo="vnu.tgz";        url="$VNU_URL";       sha="$VNU_TGZ_SHA";       nom="vnu 26.7.3" ;;
+            jing)      archivo="jing.zip";       url="$JING_URL";      sha="$JING_ZIP_SHA";      nom="jing 20220510" ;;
             packtools) archivo="" ;;
         esac
         if [[ -n "$archivo" ]]; then
@@ -568,6 +654,7 @@ for c in "${FALTAN[@]}"; do
         epubcheck) descargar "$EPUBCHECK_URL" "$TRABAJO/epubcheck.zip" "$EPUBCHECK_ZIP_SHA" "epubcheck 4.2.6" ;;
         verapdf)   descargar "$VERAPDF_URL" "$TRABAJO/verapdf.zip" "$VERAPDF_ZIP_SHA" "veraPDF 1.30.1" ;;
         vnu)       descargar "$VNU_URL" "$TRABAJO/vnu.tgz" "$VNU_TGZ_SHA" "vnu 26.7.3" ;;
+        jing)      descargar "$JING_URL" "$TRABAJO/jing.zip" "$JING_ZIP_SHA" "jing 20220510" ;;
         packtools) tenue "packtools se baja durante la instalación (GitHub y PyPI)" ;;
     esac
 done
