@@ -311,7 +311,7 @@ echo
 echo "${VERDE}${NEGRITA}Listo.${RESET} Ya puede abrir gbpublisher."
 if [ "$HAY_RED" -eq 1 ]; then
   warn "Esta base tiene cuentas para otras máquinas: cada una necesita una copia"
-  warn "de este archivo, con host = la IP de esta computadora (ver BBDD_LEEME.md §6)."
+  warn "de este archivo, con host = la IP de esta computadora (ver BBDD_LEEME.md §3.4)."
 fi
 echo
 exit 0

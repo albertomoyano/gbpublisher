@@ -168,7 +168,7 @@ Abra ese enlace, adjunte el archivo de registro y envíe el reporte. Para usar e
 | Los datos del usuario | `~/.gbpublisher/` (preferencias y `conexion.conf`, con permisos 600) |
 | Los respaldos de la base | `~/gbpublisher-respaldos/` y `~/.gbpublisher/respaldo/` |
 
-MySQL queda escuchando solo en la propia computadora (`bind-address = 127.0.0.1`). El uso compartido entre varias computadoras todavía no tiene una guía propia; lo que hoy se sabe está en [BBDD_LEEME.md](BBDD_LEEME.md), secciones 2 y 6.
+MySQL queda escuchando solo en la propia computadora (`bind-address = 127.0.0.1`). El uso compartido entre varias computadoras todavía no tiene una guía propia; lo que hoy se sabe está en [BBDD_LEEME.md](BBDD_LEEME.md), sección 3.4.
 
 ---
 
