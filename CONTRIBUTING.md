@@ -13,7 +13,7 @@ Para contribuir código es necesario contar con:
 - MySQL 8
 - TeX Live completo
 - Java
-- Las herramientas fijadas en `/opt` (Pandoc, Saxon-HE, epubcheck, veraPDF, packtools). No se instalan a mano: las instala la propia aplicación desde **Acerca de → Controlar integridad del sistema**, con un proyecto abierto.
+- Las herramientas fijadas en `/opt` (Pandoc, Saxon-HE, epubcheck, veraPDF, packtools, vnu, jing y xindy). No se instalan a mano: las instala la propia aplicación desde **Acerca de → Controlar integridad del sistema**, con un proyecto abierto.
 
 El proyecto usa `gb.qt6` como toolkit gráfico. No usar `gb.gtk` ni otras variantes: afecta el comportamiento de los acelerados de teclado y los campos de texto con acentos.
 

@@ -7,7 +7,7 @@
 
 It is a desktop application for Linux with a client-server architecture. The editorial team works on a shared MySQL database, even when each person works from home. It is meant for the people who produce the book or the journal (editing, proofreading, layout and coordination); it is not designed for authors.
 
-Texts are written in Markdown and normalized with Pandoc. Outputs are derived from the canonical XML through XSLT and typeset with LuaLaTeX. The PDF is the reference; the EPUB and HTML faithfully reproduce its structure. The critical tools in the process (Pandoc, Saxon-HE, epubcheck, veraPDF, packtools) are installed in fixed versions, so a title can be regenerated identically years later.
+Texts are written in Markdown and normalized with Pandoc. Outputs are derived from the canonical XML through XSLT and typeset with LuaLaTeX. The PDF is the reference; the EPUB and HTML faithfully reproduce its structure. The critical tools in the process (Pandoc, Saxon-HE, xindy and the validators) are installed in fixed versions, so a title can be regenerated identically years later.
 
 Each publisher installs its own copy, owns its data and manages its own credentials: there is no central server and no intermediaries. Only open standards are used.
 
@@ -81,7 +81,7 @@ This approach ensures reproducibility, traceability and full portability of the 
 - Full TeX Live
 - xmllint
 
-The tools that determine the result of an output are not taken from the system: they are installed in fixed versions under `/opt` from the application itself (menu **Acerca de → Controlar integridad del sistema**, with a project open). They are Pandoc 3.1.3, Saxon-HE 12.9, epubcheck 4.2.6, veraPDF 1.30.1, packtools 4.18.2 and the HTML validator vnu 26.7.3. Without vnu, the HTML output is not generated.
+The tools that determine the result of an output are not taken from the system: they are installed in fixed versions under `/opt` from the application itself (menu **Acerca de → Controlar integridad del sistema**, with a project open). They are Pandoc 3.1.3, Saxon-HE 12.9, epubcheck 4.2.6, veraPDF 1.30.1, packtools 4.18.2, the HTML validator vnu 26.7.3, the DocBook validator jing 20220510 and xindy 2.5.1, which typesets the indexes of book PDFs. Without vnu, the HTML output is not generated; without xindy, book PDFs are not generated; without jing, book canonical files are generated but not validated against the DocBook schema.
 
 The application interface is in Spanish.
 

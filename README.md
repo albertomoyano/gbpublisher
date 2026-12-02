@@ -7,7 +7,7 @@
 
 Es una aplicación de escritorio para Linux con arquitectura cliente-servidor. El equipo editorial trabaja sobre una base MySQL compartida, aunque cada persona esté en su casa. La usan quienes producen el libro o la revista (edición, corrección, maquetación y coordinación), no está pensada para autores.
 
-Los textos se escriben en Markdown y se normalizan con Pandoc. Las salidas salen del XML canónico por XSLT y se componen con LuaLaTeX. El PDF es la referencia, el EPUB y el HTML reproducen fielmente su estructura. Las herramientas críticas del proceso (Pandoc, Saxon-HE, epubcheck, veraPDF, packtools) se instalan en versiones fijas, así que un título puede regenerarse idéntico años después.
+Los textos se escriben en Markdown y se normalizan con Pandoc. Las salidas salen del XML canónico por XSLT y se componen con LuaLaTeX. El PDF es la referencia, el EPUB y el HTML reproducen fielmente su estructura. Las herramientas críticas del proceso (Pandoc, Saxon-HE, xindy y los validadores) se instalan en versiones fijas, así que un título puede regenerarse idéntico años después.
 
 Cada editorial instala su propia copia, es dueña de sus datos y maneja sus propias credenciales: no hay servidor central ni intermediarios. Solo se usan estándares abiertos.
 
@@ -81,7 +81,7 @@ Este enfoque garantiza reproducibilidad, trazabilidad y portabilidad total de lo
 - TeX Live completo
 - xmllint
 
-Las herramientas que deciden el resultado de una salida no se toman del sistema: se instalan en versiones fijas en `/opt` desde la propia aplicación (menú **Acerca de → Controlar integridad del sistema**, con un proyecto abierto). Son Pandoc 3.1.3, Saxon-HE 12.9, epubcheck 4.2.6, veraPDF 1.30.1, packtools 4.18.2 y el validador de HTML vnu 26.7.3. Sin vnu, el HTML no se genera.
+Las herramientas que deciden el resultado de una salida no se toman del sistema: se instalan en versiones fijas en `/opt` desde la propia aplicación (menú **Acerca de → Controlar integridad del sistema**, con un proyecto abierto). Son Pandoc 3.1.3, Saxon-HE 12.9, epubcheck 4.2.6, veraPDF 1.30.1, packtools 4.18.2, el validador de HTML vnu 26.7.3, el validador de DocBook jing 20220510 y xindy 2.5.1, que compone los índices del PDF de libros. Sin vnu, el HTML no se genera; sin xindy, no se genera el PDF de libros; sin jing, los canónicos de libros se generan pero no se validan contra el esquema DocBook.
 
 ---
 

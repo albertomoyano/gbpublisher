@@ -66,10 +66,14 @@ gbpublisher no reimplementa las herramientas de procesamiento que utiliza: las i
 - `veraPDF` 1.30.1 — validación de PDF/A
 - `packtools` 4.18.2 — validación de paquetes SciELO
 - `vnu` 26.7.3 (Nu Html Checker) — validación de HTML5; sin él, el HTML no se genera
+- `jing` 20220510 — validación de los canónicos DocBook contra su RNG; sin él, los canónicos de libros se generan pero no se validan contra el esquema
+- `xindy` 2.5.1 — composición de los índices del PDF de libros; sin él, el PDF de libros no se genera
 
 El canónico se regenera muchas veces durante la edición, y una versión distinta de una de estas herramientas puede producir otro XML u otro veredicto. Fijarlas es lo que permite regenerar un título idéntico años después.
 
 **Herramientas del sistema.** Las que mantienen compatibilidad hacia atrás se toman de la distribución: `LuaLaTeX` y TeX Live, `xmllint`, Java. Fijarlas no aportaría reproducibilidad y sí un costo de mantenimiento.
+
+xindy es la excepción dentro de TeX Live: decide el orden y la agrupación de las entradas de los índices, es decir, el contenido de una salida, y no solo su composición. Por eso se fija aparte, con el binario autónomo del archivo de TeX Live 2023, aunque el resto de TeX Live se tome del sistema.
 
 ### Scripts del sistema y scripts del usuario
 

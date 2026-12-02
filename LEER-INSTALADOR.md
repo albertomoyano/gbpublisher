@@ -87,7 +87,9 @@ El paso de TeX Live es el más largo, y es normal que la barra siga yendo y vini
    - epubcheck 4.2.6;
    - veraPDF 1.30.1;
    - packtools 4.18.2;
-   - el validador de HTML vnu 26.7.3.
+   - el validador de HTML vnu 26.7.3;
+   - el validador de DocBook jing 20220510;
+   - xindy 2.5.1, que compone los índices del PDF de los libros.
 
    Las versiones fijas son las que permiten regenerar un libro o un artículo idéntico años después: una actualización del sistema no las cambia.
 5. **Instala MySQL,** si no está, y crea la base de datos de gbpublisher. La base solo acepta conexiones desde esta misma computadora.
@@ -135,7 +137,7 @@ El paso de TeX Live es el más largo, y es normal que la barra siga yendo y vini
 - dónde quedó el registro de esa ejecución;
 - un enlace al formulario de reporte de problemas, ya completado con la versión, el sistema y el paso donde falló.
 
-Abra ese enlace, adjunte el archivo de registro y envíe el reporte. Para usar el formulario necesita una cuenta de GitHub. Cómo crearla y cómo reportar un problema lo explica [el artículo del blog de Estudio 2A](@ENLACE_ARTICULO_GITHUB@).
+Abra ese enlace, adjunte el archivo de registro y envíe el reporte. Para usar el formulario necesita una cuenta de GitHub. Cómo crearla y cómo reportar un problema lo explica [el artículo del blog de Estudio 2A](https://estudio2a.ar/apuntes/41-git/).
 
 ---
 
@@ -145,10 +147,11 @@ Abra ese enlace, adjunte el archivo de registro y envíe el reporte. Para usar e
 
 | Sitio | Para qué |
 |---|---|
-| `github.com`, `release-assets.githubusercontent.com`, `raw.githubusercontent.com`, `codeload.github.com` | gbpublisher, su instalador, Pandoc, Saxon-HE, epubcheck y packtools |
+| `github.com`, `release-assets.githubusercontent.com`, `raw.githubusercontent.com`, `codeload.github.com` | gbpublisher, su instalador, Pandoc, Saxon-HE, epubcheck, packtools y jing |
 | `download.opensuse.org` (y los espejos a los que redirige) | El repositorio de Gambas |
 | `registry.npmjs.org` | vnu |
 | `software.verapdf.org` | veraPDF |
+| `ftp.math.utah.edu` | xindy (archivo histórico de TeX Live 2023) |
 | `pypi.org`, `files.pythonhosted.org` | Las dependencias de packtools |
 | Los repositorios de Ubuntu y Linux Mint configurados en el sistema | MySQL, TeX Live, Java, Python, Qt |
 
@@ -165,7 +168,7 @@ Abra ese enlace, adjunte el archivo de registro y envíe el reporte. Para usar e
 | Los datos del usuario | `~/.gbpublisher/` (preferencias y `conexion.conf`, con permisos 600) |
 | Los respaldos de la base | `~/gbpublisher-respaldos/` y `~/.gbpublisher/respaldo/` |
 
-MySQL queda escuchando solo en la propia computadora (`bind-address = 127.0.0.1`). Para el uso compartido entre varias computadoras, vea `BBDD_LEEME.md`.
+MySQL queda escuchando solo en la propia computadora (`bind-address = 127.0.0.1`). El uso compartido entre varias computadoras todavía no tiene una guía propia; lo que hoy se sabe está en [BBDD_LEEME.md](BBDD_LEEME.md), secciones 2 y 6.
 
 ---
 
