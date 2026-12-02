@@ -16,7 +16,7 @@
 #   En /opt, con versión y huella fijas, lo que define el contenido de una
 #   salida o el veredicto de una validación, cuando una versión nueva no
 #   garantiza el mismo resultado y congelarlo es barato (un JAR, un binario):
-#   Saxon-HE, pandoc, epubcheck, veraPDF, packtools, vnu y jing. Lo demás lo da el
+#   Saxon-HE, pandoc, epubcheck, veraPDF, packtools, vnu, jing y xindy. Lo demás lo da el
 #   sistema por las dependencias del .deb (Java, TeX Live, xmllint, Python
 #   con venv...) y no se controla acá. MySQL tampoco: si la aplicación está
 #   abierta con un proyecto, ya se conectó a la base.
@@ -146,7 +146,39 @@ declare -A JING_LIBS_SHA=(
     [isorelax.jar]="171034ff98f1c480bc84029f7a0f5fc57a25adeaf691112a5a251345b81fc5ce"
 )
 
-COMPONENTES=(saxon pandoc epubcheck verapdf packtools vnu jing)
+# xindy 2.5.1, EL QUE COMPONE LOS ÍNDICES DEL PDF DE LIBROS
+# (compilar_latex_comun.sh). texlive-full NO LO INSTALA: SOLO LO SUGIERE. EL
+# PAQUETE DE DEBIAN ESTÁ ATADO AL clisp DE LA DISTRIBUCIÓN (DEPENDE DE
+# clisp-memfile-hash-…): OTRA BASE DE MINT ES OTRO BUILD. SE USA EL DE TeX
+# Live 2023, AUTÓNOMO: xindy.run ES UN clisp PROPIO (SOLO libc, libm,
+# libcrypt Y libdl) Y xindy.mem SU IMAGEN. DOS ARCHIVOS DEL ARCHIVO
+# HISTÓRICO DE TeX Live 2023 (tlnet-final, NO CAMBIA): EL PROGRAMA Y LOS
+# SCRIPTS CON LOS MÓDULOS. SUS HUELLAS SON LAS DEL texlive.tlpdb DE 2023 Y
+# COINCIDEN EN DOS ESPEJOS (UTAH Y TU CHEMNITZ). CON EL names.idx DE DUEK DA
+# UN .ind IDÉNTICO BYTE A BYTE AL DEL xindy DE APT (GV-238, 01/12/2026).
+# SE INSTALA CON LA ESTRUCTURA DE TeX Live: xindy.pl BUSCA LO SUYO POR RUTAS
+# RELATIVAS A SÍ MISMO (../../xindy/modules, xindy.run AL LADO) Y NO TOCA LA
+# TeX Live DEL SISTEMA. NECESITA perl, QUE ES DEPENDENCIA DEL .deb
+XINDY_DIR="/opt/xindy"
+XINDY_VERSION="xindy release: 2.5.1"
+XINDY_BASE_URL="https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2023/tlnet-final/archive"
+XINDY_BIN_URL="$XINDY_BASE_URL/xindy.x86_64-linux.tar.xz"
+XINDY_BIN_SHA="b2ac9f8f0faf26ce470cb3f8874c07c473e2d0f999d6b69884fc9b9ef6f583ec"
+XINDY_MOD_URL="$XINDY_BASE_URL/xindy.tar.xz"
+XINDY_MOD_SHA="1127c03cc97abebb655ce3a8771016766bcdfcef4382a738d3cf38aa4708776d"
+# LO INSTALADO: EL PROGRAMA, SU IMAGEN, EL LECTOR DE .idx Y LOS DOS SCRIPTS
+declare -A XINDY_ARCHIVOS_SHA=(
+    [bin/x86_64-linux/xindy.run]="aed527fff09c4756f8c564cb22d5cb7163d4da66379f7b646ea8f05b89381ad0"
+    [bin/x86_64-linux/xindy.mem]="fc7aa7d9299e4572735dc69a3333660577b29db7e1a08384f89d1ad8b7151f43"
+    [bin/x86_64-linux/tex2xindy]="6e21e7c4de540dc28a8cbb9ad7216bf613f70966b8c6d2f4580e856b32fbb388"
+    [texmf-dist/scripts/xindy/xindy.pl]="7444f3797838714a79cabd5fb378d7e883c5063d777baf69dc5ca24d6b8b69bf"
+    [texmf-dist/scripts/xindy/texindy.pl]="fc90a33a6f220cea2fb60a285c82df5b1bfdf50b7b1ef2a66d1d419b75897876"
+)
+# Y LOS 438 MÓDULOS, CON UNA SOLA HUELLA: LA DE LA LISTA ORDENADA DE SUS
+# HUELLAS (VER huella_arbol). UN MÓDULO CAMBIADO ORDENA DISTINTO SIN AVISAR
+XINDY_MODULOS_SHA="cf738f340f4eb65c02e3830c38e5265aee0c1e7e70992b2506b8325b0a169109"
+
+COMPONENTES=(saxon pandoc epubcheck verapdf packtools vnu jing xindy)
 
 # EL CORRECTOR DE prism:byteCount (SC-115): hyperxmp-add-bytecount 1.1
 # (2020-11-20), EL MISMO ARCHIVO QUE INSTALA texlive-latex-extra
@@ -172,6 +204,7 @@ declare -A NOMBRE=(
     [packtools]="packtools 4.18.2"
     [vnu]="vnu 26.7.3 (validador de HTML)"
     [jing]="jing 20220510 (validador de DocBook)"
+    [xindy]="xindy 2.5.1 (índices del PDF)"
 )
 declare -A SIN_ESTO=(
     [saxon]="sin esto no se genera ninguna salida: XML, HTML, PDF ni EPUB"
@@ -181,6 +214,7 @@ declare -A SIN_ESTO=(
     [packtools]="sin esto no se validan los paquetes para SciELO"
     [vnu]="sin esto no se genera el HTML: no se lo podría validar"
     [jing]="sin esto los canónicos de libros se generan pero no se validan contra el esquema DocBook"
+    [xindy]="sin esto no se genera el PDF de los libros: no se pueden componer los índices"
 )
 
 # ============================================================================
@@ -189,6 +223,22 @@ declare -A SIN_ESTO=(
 # ============================================================================
 huella() {
     sha256sum "$1" 2>/dev/null | cut -d ' ' -f 1
+}
+
+# ============================================================================
+# Función   : huella_arbol
+# Propósito : Una sola huella para todos los archivos de una carpeta: la de
+#             la lista de sus huellas, ordenada por ruta relativa. Cambia si
+#             cambia, falta o sobra cualquier archivo
+# Parámetros: $1 — la carpeta
+# Retorna   : la huella por stdout; vacío si la carpeta no existe
+# ============================================================================
+huella_arbol() {
+    [[ -d "$1" ]] || return 0
+    # RUTAS RELATIVAS Y ORDEN DE BYTES (LC_ALL=C): LA MISMA HUELLA EN
+    # CUALQUIER CARPETA Y CON CUALQUIER IDIOMA DEL SISTEMA
+    ( cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum ) |
+        sha256sum | cut -d ' ' -f 1
 }
 
 # ============================================================================
@@ -366,6 +416,44 @@ controlar_jing() {
     return 0
 }
 
+controlar_xindy() {
+    local xindy="$XINDY_DIR/bin/x86_64-linux/xindy" rel salida
+    if [[ ! -e "$xindy" ]]; then
+        MOTIVO="no está $xindy"
+        return 1
+    fi
+    # EL PROGRAMA, SU IMAGEN Y LOS SCRIPTS, UNO POR UNO
+    for rel in "${!XINDY_ARCHIVOS_SHA[@]}"; do
+        if [[ "$(huella "$XINDY_DIR/$rel")" != "${XINDY_ARCHIVOS_SHA[$rel]}" ]]; then
+            MOTIVO="falta o cambió $XINDY_DIR/$rel"
+            return 1
+        fi
+    done
+    if [[ "$(huella_arbol "$XINDY_DIR/texmf-dist/xindy/modules")" != "$XINDY_MODULOS_SHA" ]]; then
+        MOTIVO="los módulos de $XINDY_DIR no son los de la versión 2.5.1"
+        return 1
+    fi
+    salida="$(timeout 60 "$xindy" --version 2>&1)"
+    if [[ "$salida" != *"$XINDY_VERSION"* ]]; then
+        MOTIVO="xindy no arrancó (¿falta perl?)"
+        return 1
+    fi
+    # Y TIENE QUE ORDENAR EN ESPAÑOL CON LA INVOCACIÓN DE LA CADENA
+    # (compilar_latex_comun.sh, SIN gbindice.xdy): EL GRUPO «Ñ» SOLO APARECE
+    # SI -L spanish-modern -C utf8 CARGÓ EL MÓDULO ESPAÑOL; SIN ÉL, Ñandú
+    # QUEDA EN LA N, DESPUÉS DE Nuñez (MEDIDO, 01/12/2026; GV-158)
+    printf '%s\n' '\indexentry{Ávila|hyperpage}{3}' '\indexentry{Absalón|hyperpage}{xii}' \
+        '\indexentry{Ñandú|hyperpage}{5}' '\indexentry{Nuñez|hyperpage}{4}' > "$PRUEBAS/t.idx"
+    rm -f "$PRUEBAS/t.ind"
+    ( cd "$PRUEBAS" && timeout 60 "$xindy" -M texindy -M page-ranges -M word-order \
+        -M book-order -L spanish-modern -C utf8 -o t.ind -I latex t.idx >/dev/null 2>&1 )
+    if [[ ! -f "$PRUEBAS/t.ind" ]] || ! grep -qF '\lettergroup{Ñ}' "$PRUEBAS/t.ind"; then
+        MOTIVO="xindy no ordenó en español el índice de prueba"
+        return 1
+    fi
+    return 0
+}
+
 # ============================================================================
 # Función   : controlar_todo
 # Propósito : Controla cada componente e informa una línea por cada uno.
@@ -408,6 +496,20 @@ descargar() {
         morir "Lo que se bajó de $nombre no es el archivo esperado (la huella no coincide). No se instaló nada."
     fi
     ok "$nombre bajado y verificado"
+}
+
+# ============================================================================
+# Función   : bajar_si_falta
+# Propósito : Para --preparar: baja un archivo salvo que ya esté en la carpeta
+#             con su huella. Así el instalador retoma una preparación cortada
+# Parámetros: $1 URL  $2 destino  $3 sha256 esperado  $4 nombre legible
+# ============================================================================
+bajar_si_falta() {
+    if [[ "$(huella "$2")" == "$3" ]]; then
+        ok "$4 ya estaba bajado y verificado"
+    else
+        descargar "$@"
+    fi
 }
 
 # ============================================================================
@@ -509,6 +611,22 @@ instalar_jing() {
     ok "jing 20220510 en $JING_DIR"
 }
 
+instalar_xindy() {
+    local tmp
+    tmp="$(mktemp -d)"
+    # LOS DOS ARCHIVOS SE DESCOMPRIMEN EN LA MISMA CARPETA: JUNTOS ARMAN LA
+    # ESTRUCTURA DE TeX Live (bin/x86_64-linux, texmf-dist, tlpkg), QUE ES
+    # LA QUE xindy.pl ESPERA ALREDEDOR DE SÍ
+    tar -xJf "$DESCARGAS/xindy-programa.tar.xz" -C "$tmp" || morir "No se pudo descomprimir el programa xindy"
+    tar -xJf "$DESCARGAS/xindy-modulos.tar.xz" -C "$tmp" || morir "No se pudieron descomprimir los módulos de xindy"
+    [[ -f "$tmp/bin/x86_64-linux/xindy.run" && -d "$tmp/texmf-dist/xindy/modules" ]] ||
+        morir "Los paquetes de xindy no traen lo esperado"
+    rm -rf -- "${XINDY_DIR:?}"
+    mv "$tmp" "$XINDY_DIR"
+    dejar_de_root "$XINDY_DIR"
+    ok "xindy 2.5.1 en $XINDY_DIR"
+}
+
 instalar_packtools() {
     GBP_ANIDADO=1 bash "$DIR_ENGINE/instalar_packtools.sh" ||
         morir "No se pudo instalar packtools"
@@ -535,6 +653,8 @@ modo_root() {
             verapdf)   [[ "$(huella "$DESCARGAS/verapdf.zip")" == "$VERAPDF_ZIP_SHA" ]] ;;
             vnu)       [[ "$(huella "$DESCARGAS/vnu.tgz")" == "$VNU_TGZ_SHA" ]] ;;
             jing)      [[ "$(huella "$DESCARGAS/jing.zip")" == "$JING_ZIP_SHA" ]] ;;
+            xindy)     [[ "$(huella "$DESCARGAS/xindy-programa.tar.xz")" == "$XINDY_BIN_SHA" &&
+                          "$(huella "$DESCARGAS/xindy-modulos.tar.xz")" == "$XINDY_MOD_SHA" ]] ;;
             packtools) true ;;
             *)         morir "Componente desconocido: $c" ;;
         esac || morir "La descarga de ${NOMBRE[$c]} cambió antes de instalarse. No se instaló nada."
@@ -582,24 +702,19 @@ if [[ "${1:-}" == "--preparar" ]]; then
     paso "Descargas"
     : > "$TRABAJO/componentes"
     for c in "${FALTAN[@]}"; do
+        # UN COMPONENTE PUEDE TENER MÁS DE UN ARCHIVO (xindy: EL PROGRAMA Y
+        # LOS MÓDULOS); CADA UNO CON SU HUELLA
         case "$c" in
-            saxon)     archivo="saxon.zip";      url="$SAXON_URL";     sha="$SAXON_ZIP_SHA";     nom="Saxon-HE 12.9" ;;
-            pandoc)    archivo="pandoc.tar.gz";  url="$PANDOC_URL";    sha="$PANDOC_TGZ_SHA";    nom="pandoc 3.1.3" ;;
-            epubcheck) archivo="epubcheck.zip";  url="$EPUBCHECK_URL"; sha="$EPUBCHECK_ZIP_SHA"; nom="epubcheck 4.2.6" ;;
-            verapdf)   archivo="verapdf.zip";    url="$VERAPDF_URL";   sha="$VERAPDF_ZIP_SHA";   nom="veraPDF 1.30.1" ;;
-            vnu)       archivo="vnu.tgz";        url="$VNU_URL";       sha="$VNU_TGZ_SHA";       nom="vnu 26.7.3" ;;
-            jing)      archivo="jing.zip";       url="$JING_URL";      sha="$JING_ZIP_SHA";      nom="jing 20220510" ;;
-            packtools) archivo="" ;;
+            saxon)     bajar_si_falta "$SAXON_URL" "$TRABAJO/saxon.zip" "$SAXON_ZIP_SHA" "Saxon-HE 12.9" ;;
+            pandoc)    bajar_si_falta "$PANDOC_URL" "$TRABAJO/pandoc.tar.gz" "$PANDOC_TGZ_SHA" "pandoc 3.1.3" ;;
+            epubcheck) bajar_si_falta "$EPUBCHECK_URL" "$TRABAJO/epubcheck.zip" "$EPUBCHECK_ZIP_SHA" "epubcheck 4.2.6" ;;
+            verapdf)   bajar_si_falta "$VERAPDF_URL" "$TRABAJO/verapdf.zip" "$VERAPDF_ZIP_SHA" "veraPDF 1.30.1" ;;
+            vnu)       bajar_si_falta "$VNU_URL" "$TRABAJO/vnu.tgz" "$VNU_TGZ_SHA" "vnu 26.7.3" ;;
+            jing)      bajar_si_falta "$JING_URL" "$TRABAJO/jing.zip" "$JING_ZIP_SHA" "jing 20220510" ;;
+            xindy)     bajar_si_falta "$XINDY_BIN_URL" "$TRABAJO/xindy-programa.tar.xz" "$XINDY_BIN_SHA" "xindy 2.5.1 (programa)"
+                       bajar_si_falta "$XINDY_MOD_URL" "$TRABAJO/xindy-modulos.tar.xz" "$XINDY_MOD_SHA" "xindy 2.5.1 (módulos)" ;;
+            packtools) tenue "packtools se baja durante la instalación (GitHub y PyPI)" ;;
         esac
-        if [[ -n "$archivo" ]]; then
-            if [[ "$(huella "$TRABAJO/$archivo")" == "$sha" ]]; then
-                ok "$nom ya estaba bajado y verificado"
-            else
-                descargar "$url" "$TRABAJO/$archivo" "$sha" "$nom"
-            fi
-        else
-            tenue "packtools se baja durante la instalación (GitHub y PyPI)"
-        fi
         echo "$c" >> "$TRABAJO/componentes"
     done
     (( ${#FALTAN[@]} == 0 )) && ok "No hay nada que instalar."
@@ -655,6 +770,8 @@ for c in "${FALTAN[@]}"; do
         verapdf)   descargar "$VERAPDF_URL" "$TRABAJO/verapdf.zip" "$VERAPDF_ZIP_SHA" "veraPDF 1.30.1" ;;
         vnu)       descargar "$VNU_URL" "$TRABAJO/vnu.tgz" "$VNU_TGZ_SHA" "vnu 26.7.3" ;;
         jing)      descargar "$JING_URL" "$TRABAJO/jing.zip" "$JING_ZIP_SHA" "jing 20220510" ;;
+        xindy)     descargar "$XINDY_BIN_URL" "$TRABAJO/xindy-programa.tar.xz" "$XINDY_BIN_SHA" "xindy 2.5.1 (programa)"
+                   descargar "$XINDY_MOD_URL" "$TRABAJO/xindy-modulos.tar.xz" "$XINDY_MOD_SHA" "xindy 2.5.1 (módulos)" ;;
         packtools) tenue "packtools se baja durante la instalación (GitHub y PyPI)" ;;
     esac
 done

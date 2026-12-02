@@ -41,7 +41,8 @@ TIEMPO_XINDY=120
 # ES EL QUE CARGA -L spanish-modern -C utf8
 XINDY_IDIOMA="spanish-modern"
 XINDY_CODIFICACION="utf8"
-XINDY_MODULO_ES="/usr/share/xindy/lang/spanish/modern-utf8.xdy"
+# EL xindy ES EL CONGELADO EN /opt (SC-95, RUTA_XINDY Y DIR_XINDY DE comun.sh)
+XINDY_MODULO_ES="$DIR_XINDY/texmf-dist/xindy/modules/lang/spanish/modern-utf8.xdy"
 # LOS FORMATOS DE PÁGINA DE gbpublisher (SC-77, GV-160). VIAJA EN engine/
 # (DIR_ENGINE LO DEFINE EL LLAMADOR)
 XINDY_MODULO_GB="gbindice.xdy"
@@ -258,7 +259,7 @@ procesar_indices() {
         ind="${idx%.idx}.ind"
         # book-order (MÓDULO DE xindy): LOS ROMANOS DE LOS PRELIMINARES ANTES
         # QUE LOS ARÁBIGOS. SIN ÉL SALÍA «3, XIII» (MEDIDO, 30/10/2026)
-        salida=$( cd "$DIR_AUX" && timeout "$TIEMPO_XINDY" xindy \
+        salida=$( cd "$DIR_AUX" && timeout "$TIEMPO_XINDY" "$RUTA_XINDY" \
                 -M texindy -M page-ranges -M word-order -M book-order \
                 -M "$MODULO_GB" -L "$XINDY_IDIOMA" -C "$XINDY_CODIFICACION" \
                 -o "$ind" -I latex "$idx" 2>&1 )
@@ -294,12 +295,17 @@ procesar_indices() {
 #             LOS ÍNDICES NO SE COMPONEN Y EL PDF SALE INCOMPLETO SIN DECIRLO.
 # ============================================================================
 verificar_herramientas_latex() {
-    requerir_comandos lualatex biber xindy
+    requerir_comandos lualatex biber
+
+    # xindy ES EL DE /opt, NO EL DEL SISTEMA (SC-95): texlive-full NO LO
+    # INSTALA, Y EL DE apt ES OTRO BUILD, ATADO AL clisp DE LA DISTRIBUCIÓN
+    [[ -x "$RUTA_XINDY" ]] ||
+        morir "xindy no está en $RUTA_XINDY: sin él no se componen los índices. $COMO_REPARAR"
 
     # SIN RESPALDO A OTRO .xdy DE LA CARPETA: OTRO MÓDULO ORDENARÍA DISTINTO
     # SIN DECIRLO
     [[ -f "$XINDY_MODULO_ES" ]] ||
-        morir "Falta el módulo español de xindy: $XINDY_MODULO_ES"
+        morir "Falta el módulo español de xindy: $XINDY_MODULO_ES. $COMO_REPARAR"
 
     MODULO_GB="$DIR_ENGINE/$XINDY_MODULO_GB"
     [[ -f "$MODULO_GB" ]] ||

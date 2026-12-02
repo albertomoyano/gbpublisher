@@ -68,6 +68,14 @@ RUTA_VNU="${GBP_VNU:-/opt/vnu/vnu.jar}"
 # ESO NO ESTÁ EN m_Constantes. GBP_JING PARA PROBAR A MANO OTRA VERSIÓN
 RUTA_JING="${GBP_JING:-/opt/jing/bin/jing.jar}"
 
+# xindy CONGELADO EN /opt (SC-95): COMPONE LOS ÍNDICES DEL PDF DE LIBROS. ES
+# EL DE TeX Live 2023, CON SU ESTRUCTURA: EL MÓDULO ESPAÑOL NO ESTÁ EN
+# /usr/share/xindy COMO EN DEBIAN SINO DEBAJO DE texmf-dist. LO INSTALA
+# integridad.sh. LO USA compilar_latex_comun.sh; GAMBAS NO LO LLAMA. GBP_XINDY
+# PARA PROBAR A MANO OTRA INSTALACIÓN CON LA MISMA ESTRUCTURA
+DIR_XINDY="${GBP_XINDY:-/opt/xindy}"
+RUTA_XINDY="$DIR_XINDY/bin/x86_64-linux/xindy"
+
 # DÓNDE MANDA CADA AVISO DE HERRAMIENTA FALTANTE. ES LO ÚNICO QUE UN USUARIO
 # SIN FORMACIÓN TÉCNICA PUEDE HACER CON ESE AVISO, ASÍ QUE TODOS LO DICEN
 COMO_REPARAR="Abrí cualquier proyecto y usá «Acerca de... → Controlar integridad del sistema»: instala lo que falte."

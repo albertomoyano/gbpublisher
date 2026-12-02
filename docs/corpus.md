@@ -4702,7 +4702,7 @@ El mismo criterio en el EPUB y el HTML del número (SC-91, SC-92): solo las imá
 
 ### SC-77 — Índices onomástico y de conceptos: la marca en el .md, el canónico y el PDF
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Pandoc 3.1.3 / LuaHBTeX 1.17.0, TeX Live 2023, babel-spanish, imakeidx, esindex, biblatex + biber, hyperref / xindy (Ubuntu 24.04) / qpdf / SaxonJ-HE 12.5 / jing / contenedor Ubuntu 24.04 y Linux Mint · **Verificado:** 2026-10
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Pandoc 3.1.3 / LuaHBTeX 1.17.0, TeX Live 2023, babel-spanish, imakeidx, esindex, biblatex + biber, hyperref / xindy 2.5.1 (TeX Live 2023, en /opt) / qpdf / SaxonJ-HE 12.5 / jing / contenedor Ubuntu 24.04 y Linux Mint · **Verificado:** 2026-10
 
 DECISIÓN CERRADA (decisión de Alberto, 30/10/2026). Los dos índices que carga el editor —onomástico y de conceptos— se marcan en el .md con la orden completa de LaTeX, como en el flujo legacy, y salen solo en el PDF de los libros. El tercero, el de autores de la bibliografía (`names`), lo sigue llenando biblatex con esindex y no lleva marca.
 
@@ -4785,7 +4785,7 @@ PROBADO EN MINT
 
 Alberto, 30/10/2026, con «El Atlántico de los exilios»: el párrafo de prueba en el capítulo 1 y en la introducción (preliminares). Los dos índices en el PDF: orden español con la Ñ en su grupo, subentradas, `\emph` en una subentrada, clave `@`, `¡…!` con `\!`, rango, página principal en negrita, «véase» y «véase también», «n.» en las páginas de nota, los romanos antes que los arábigos (con `book-order`), y los enlaces. Después, el resaltado de `\index` en el editor, la inserción desde el panel, la ayuda y los casos que frenan con el marcador olvidado.
 
-**Relaciones:** vinculo:SC-62,vinculo:SC-65,vinculo:SC-54,vinculo:SC-31,vinculo:SC-55,vinculo:GV-116,vinculo:GV-124,apoya:GV-157,apoya:GV-158,apoya:GV-159,apoya:GV-160,vinculo:SC-79
+**Relaciones:** vinculo:SC-62,vinculo:SC-65,vinculo:SC-54,vinculo:SC-31,vinculo:SC-55,vinculo:GV-116,vinculo:GV-124,apoya:GV-157,apoya:GV-158,apoya:GV-159,apoya:GV-160,vinculo:SC-79,vinculo:GV-238
 
 ### SC-78 — Siglas del libro: catálogo de la editorial, la marca en el .md, el primer uso por pieza y la lista generada
 
@@ -5545,7 +5545,7 @@ DEPENDENCIAS Y ERROR DE Exec (18/11/2026). Un `Exec` de un programa que no exist
 
 ### SC-95 — Integridad del sistema: una sola lista en engine/integridad.sh, herramientas de producción congeladas en /opt y control por funcionamiento
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / engine/integridad.sh / pkexec / Saxon-HE 12.9 / pandoc 3.1.3 / epubcheck 4.2.6 / veraPDF 1.30.1 / packtools 4.18.2 / vnu 26.7.3 / jing 20220510 / Linux Mint 22 · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / engine/integridad.sh / pkexec / Saxon-HE 12.9 / pandoc 3.1.3 / epubcheck 4.2.6 / veraPDF 1.30.1 / packtools 4.18.2 / vnu 26.7.3 / jing 20220510 / xindy 2.5.1 / Linux Mint 22 · **Verificado:** 2026-12
 
 DECISIÓN CERRADA (Alberto, 18/11/2026, después de probarlo en Linux Mint con el libro de Jensen).
 
@@ -5568,6 +5568,7 @@ Se congela, con versión y huella fijas, lo que cumple las tres condiciones a la
     packtools 4.18.2  /opt/packtools (engine/instalar_packtools.sh)
     vnu 26.7.3        /opt/vnu/vnu.jar
     jing 20220510     /opt/jing/bin/jing.jar
+    xindy 2.5.1       /opt/xindy/bin/x86_64-linux/xindy
 
 La URL, la huella de la descarga y la huella de lo instalado de cada uno viven en `integridad.sh`. Para cambiar de versión se cambian las tres juntas, más la versión esperada.
 
@@ -5625,7 +5626,15 @@ JING SE CONGELA (30/11/2026). En la notebook, `validar_canonicos.sh` avisaba «j
 
 PROBADO en el contenedor (Ubuntu 24.04, OpenJDK 21): instalación desde cero con `--preparar` y `--instalar`; el control como usuario común; un `jing.jar` alterado y una biblioteca quitada, detectados y reparados; `validar_canonicos.sh` con el ✓, el error atribuido con línea y columna y la remisión IDREF en tenue. En Mint (30/11/2026): `integridad.sh` bajó e instaló jing con una sola ventana de contraseña; con el jing de apt desinstalado, Duek valida igual, pieza por pieza y como libro.
 
-**Relaciones:** apoya:GV-206,apoya:GV-207,apoya:GV-208,vinculo:GV-209,vinculo:SC-52,vinculo:SC-53,vinculo:SC-11,vinculo:GV-42,vinculo:SC-107,vinculo:GV-XML-02
+XINDY SE CONGELA (01/12/2026). xindy compone los índices del PDF de los libros, y no estaba en las dependencias del .deb: `texlive-full` solo lo sugiere (GV-238). En la máquina de trabajo se había instalado a mano. Cumple las tres condiciones: define el contenido del índice impreso; el xindy de Debian está atado al clisp de la distribución, de modo que otra base de Mint es otro build; y congelarlo es barato, porque el de TeX Live es un binario autónomo.
+
+- DE DÓNDE SE BAJA. Dos archivos del archivo histórico de TeX Live 2023 (`tlnet-final`): el programa (`xindy.x86_64-linux.tar.xz`) y los scripts con los módulos (`xindy.tar.xz`). Se descomprimen juntos en `/opt/xindy` con la estructura de TeX Live, que es la que `xindy.pl` espera alrededor de sí. Da el mismo `.ind` que el paquete de Ubuntu (GV-238). Para un componente con más de un archivo, `--preparar` usa `bajar_si_falta`, una vez por archivo.
+- EL CONTROL. La huella de `xindy.run`, `xindy.mem`, `tex2xindy`, `xindy.pl` y `texindy.pl`. Una sola huella para los 438 módulos (`huella_arbol`: la de la lista ordenada de sus huellas), porque un módulo cambiado ordena distinto sin avisar. Que `--version` diga «xindy release: 2.5.1». Y que ordene en español un `.idx` mínimo con la invocación de la cadena: el grupo `\lettergroup{Ñ}` solo aparece si el módulo español cargó.
+- LA CADENA. `DIR_XINDY` y `RUTA_XINDY` en `comun.sh` (con `GBP_XINDY` para probar a mano otra instalación); no está en `m_Constantes` porque Gambas no llama a xindy. `compilar_latex_comun.sh` corre `"$RUTA_XINDY"` y toma el módulo español de `$DIR_XINDY/texmf-dist/xindy/modules/lang/spanish/modern-utf8.xdy`. Sin xindy frena, porque sin índices el PDF del libro no está completo, y el mensaje termina con `COMO_REPARAR`.
+
+PROBADO en el contenedor (Ubuntu 24.04): instalación desde cero con `--preparar` y `--instalar`; el control como usuario común; un módulo alterado, un módulo de más, `xindy.mem` borrado y `xindy.run` alterado, detectados, y el último también reparado. En Mint (02/12/2026): con el xindy de apt desinstalado, `integridad.sh` lo detectó y lo instaló, y el índice de Duek salió bien.
+
+**Relaciones:** apoya:GV-206,apoya:GV-207,apoya:GV-208,vinculo:GV-209,vinculo:SC-52,vinculo:SC-53,vinculo:SC-11,vinculo:GV-42,vinculo:SC-107,vinculo:GV-XML-02,apoya:GV-238
 
 **PENDIENTE:** Adaptar engine/integridad.sh para que el instalador lo llame sin un proyecto abierto (SC-107). La política de polkit (GV-206).
 
@@ -12351,6 +12360,26 @@ MEDIDO:
 **Relaciones:** vinculo:SC-113,vinculo:GV-173,vinculo:GV-110
 
 **PENDIENTE:** Verificar en Mint, con gb.db2, que For Each sobre Fields da los títulos en el orden de las columnas: correr AUT-01 en FInformesBase y ver Autor, Afiliación, Participaciones.
+
+### GV-238 — xindy: el de TeX Live 2023 es autónomo y da el mismo .ind que el paquete de Ubuntu; texlive-full no instala xindy, solo lo sugiere
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** xindy 2.5.1 (TeX Live 2023, archivo histórico) y xindy del paquete de Ubuntu 24.04 / perl / contenedor Ubuntu 24.04 y Linux Mint con Duek · **Verificado:** 2026-12
+
+1. texlive-full NO INSTALA xindy. En Ubuntu 24.04, `texlive-full` y `texlive-extra-utils` lo tienen en «Suggests», no en «Depends»: una instalación nueva de gbpublisher no lo trae, y `verificar_herramientas_latex` frenaba el PDF de los libros. En la máquina de trabajo se había instalado a mano.
+
+2. EL xindy DE DEBIAN ESTÁ ATADO AL clisp DE LA DISTRIBUCIÓN. El paquete depende de `clisp-memfile-hash-…`, la huella de la imagen de memoria con la que se compiló: otra base de Mint con otro clisp es otro build de xindy, aunque la versión diga lo mismo.
+
+3. EL DE TeX Live ES AUTÓNOMO. `xindy.x86_64-linux.tar.xz` trae `xindy.run`, un clisp propio que solo depende de libc, libm, libcrypt y libdl, y `xindy.mem`, su imagen. `xindy.tar.xz` trae `xindy.pl`, `texindy.pl` y los 438 módulos. Juntos arman la estructura de TeX Live (`bin/x86_64-linux`, `texmf-dist`), y `xindy.pl` busca todo por rutas relativas a sí mismo: no toca la TeX Live del sistema. Necesita perl. `--version` da «xindy release: 2.5.1». El módulo español está en `texmf-dist/xindy/modules/lang/spanish/modern-utf8.xdy`, no en `/usr/share/xindy/lang/spanish/` como en Debian.
+
+4. ORIGEN Y HUELLAS. El archivo histórico de TeX Live 2023 (`historic/systems/texlive/2023/tlnet-final/archive/`), que no cambia. sha256 del programa `b2ac9f8f0faf26ce470cb3f8874c07c473e2d0f999d6b69884fc9b9ef6f583ec`; de los módulos (revisión 65958) `1127c03cc97abebb655ce3a8771016766bcdfcef4382a738d3cf38aa4708776d`. Sus sha512 coinciden con los `containerchecksum` del `texlive.tlpdb` de 2023, y las mismas huellas se obtienen en dos espejos (Utah y TU Chemnitz). El programa es idéntico, byte a byte, al de la TeX Live actual: xindy no cambió desde 2023. El archivo de módulos sí cambió de revisión en la TeX Live actual (79990), por eso se fija el de 2023.
+
+5. MISMO RESULTADO QUE EL PAQUETE DE UBUNTU. Con el `names.idx` de Duek (índice de autores) y la invocación de `compilar_latex_comun.sh` (`-M texindy -M page-ranges -M word-order -M book-order -M gbindice.xdy -L spanish-modern -C utf8 -I latex`), el xindy de TeX Live 2023 da un `.ind` idéntico byte a byte al que generó el xindy de apt en Mint. Las GV-158, GV-159 y GV-160, medidas con el paquete de Ubuntu, valen para el de TeX Live.
+
+6. UNA PRUEBA QUE DISCRIMINA. Con un `.idx` de cuatro entradas (Ávila, Absalón, Ñandú, Nuñez), `-L spanish-modern -C utf8` da un grupo `\lettergroup{Ñ}`; sin el idioma, Ñandú queda en la N, después de Nuñez. Es la prueba de funcionamiento del control de `integridad.sh`.
+
+7. EN MINT (Alberto, 02/12/2026). Con el xindy de apt desinstalado, «Controlar integridad del sistema» detectó la falta, bajó e instaló xindy en `/opt/xindy`, y el índice de Duek salió bien.
+
+**Relaciones:** apoya:SC-95,vinculo:SC-77,vinculo:GV-158,vinculo:GV-159,vinculo:GV-160
 
 ---
 
