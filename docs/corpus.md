@@ -3163,9 +3163,35 @@ El comportamiento de XSLT, XPath y los validadores se prueba con la versión anc
 
 Todo comportamiento comprobado de XML, XPath, XSLT, Saxon, xmllint, jing, Schematron, packtools y los esquemas JATS y DocBook entra como GV-XML-NN, con entorno y fecha. Las entradas anteriores sobre esos temas (GV-21, GV-22, GV-25, GV-26, GV-28, GV-71, GV-81, GV-82) quedan en GV con su código: están citadas en el código y en otras entradas, y renumerarlas rompería esas citas.
 
+XSLT 3.0 EN SAXON-HE (02/12/2026). La idea de que XSLT 3.0 es de la versión paga valía hasta Saxon 9.7, donde todo XSLT 3.0 pedía PE. Desde 9.8, Saxon-HE implementa XSLT 3.0 en el nivel básico de conformidad, con XPath 3.1 y la serialización; desde Saxon 10, HE suma la evaluación dinámica (`xsl:evaluate`) y las funciones de orden superior. Quedan fuera de HE la validación con esquema y el streaming (EE) y las funciones de XSLT 4.0 de Saxon 13 (PE y EE) [doc: saxonica.com, «XSLT 3.0 support», documentación 9.7, 9.8, 10 y 13]. La versión anclada, SaxonJ-HE 12.9, puede ejecutar hojas 3.0. Que el proyecto siga en 2.0 es hoy una elección, no un límite de la licencia: está abierta en el pendiente de esta entrada.
+
 **Relaciones:** vinculo:GV-21,vinculo:GV-22,vinculo:GV-25,vinculo:GV-26,vinculo:GV-28,vinculo:GV-71,vinculo:GV-81,vinculo:GV-82,vinculo:SC-50,vinculo:SC-95
 
-**PENDIENTE:** Mini-test: si SaxonJ-HE 12.9 acepta construcciones de XSLT 3.0 en una hoja declarada version="2.0". El resultado entra como GV-XML-01 y se quita este pendiente.
+**PENDIENTE:** Dos pasos, en este orden.
+
+1. Mini-test: si SaxonJ-HE 12.9 acepta construcciones de XSLT 3.0 en una hoja declarada version="2.0". El resultado entra como GV-XML-01.
+
+2. Decidir la migración de las hojas a XSLT 3.0. Ventajas y desventajas a pesar, con lo marcado [memoria] verificado con la versión anclada antes de usarlo (criterio 5):
+
+VENTAJAS
+- Hojas más cortas y legibles: plantillas de valor de texto (`expand-text`), `xsl:mode on-no-match="shallow-copy"` en lugar de la plantilla identidad, `xsl:iterate` [memoria].
+- Mapas y arreglos de XPath 3.1 para las tablas de configuración que hoy se arman con variables y nodos [memoria].
+- `xsl:try` / `xsl:catch`: un error de la hoja puede salir con su contexto en lugar de cortar sin explicación, en la línea de GV-23 [memoria].
+- Funciones de XPath 3.1 para JSON (`parse-json`, `json-to-xml`) disponibles en HE [memoria].
+
+DESVENTAJAS Y COSTOS
+- Ninguna salida actual necesita XSLT 3.0: la ganancia es de mantenimiento, no de funcionalidad.
+- Reproducibilidad (SC-95): cambiar @version puede cambiar la salida. Migrar exige comparar byte a byte, antes y después, todas las salidas de proyectos reales (libros y revistas).
+- Volumen: el corpus nombra 51 archivos .xsl. Las hojas generadas (Schematron compilado de DocBook y JATS4R) quedan como las produce su compilador y no entran.
+- Las RC, SC y GV medidas con hojas 2.0 (por ejemplo RC-DB-05) hay que revisarlas al cambiar de versión.
+- Riesgo de usar sin querer algo que HE no tiene (esquema, streaming, 4.0): tiene que fallar al compilar la hoja [memoria; se verifica en el mini-test].
+
+CAMINOS
+A. Seguir en 2.0, con el motivo escrito en esta entrada.
+B. Hojas nuevas en 3.0 y las existentes sin tocar hasta que haya que reescribirlas (convivencia de versiones en un mismo árbol de xsl:import: [memoria], a verificar).
+C. Migrar todas en un lote, con la comparación byte a byte como condición de cierre.
+
+Decidido el camino, quitar este pendiente y dejar la decisión en el cuerpo.
 
 ### SC-53 — Lanzadora de scripts de engine/: un solo camino, código de salida por archivo de estado
 
