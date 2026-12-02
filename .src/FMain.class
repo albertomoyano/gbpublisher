@@ -1,6 +1,5 @@
 ' Gambas class file
 
-Public rutaApp As String = User.Home &/ ".gbpublisher"
 ' PROCESO BASH DE LA TERMINAL EMBEBIDA. SOLO SE DETIENE VÍA DetenerBashEnCurso()
 Private $Bash As Process
 Public TipoProyectoActual As Integer
@@ -1327,18 +1326,22 @@ End
 ' Retorna   : (Sub, sin retorno)
 ' Nota      : Midnight Commander dejó de estar vinculado a la aplicación
 '             (21/11/2026): se usa por fuera para las copias grandes.
+'             EL GESTOR SE ABRE SIEMPRE POR m_FileManager, QUE FIJA EL MODO
+'             (02/12/2026)
 ' ============================================
 Public Sub btnAbrirDirectorio_Click()
 
-  ' --- 1. VALIDACIÓN: PROYECTO ABIERTO ---
-  If m_FileManager.RaizProyecto() = "" Then
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sMotivo As String
+
+  ' --- 2. GESTOR DE ARCHIVOS, EN MODO PROYECTO ---
+  ' AbrirProyecto VALIDA QUE HAYA UN PROYECTO ACCESIBLE ANTES DE ABRIR
+  sMotivo = m_FileManager.AbrirProyecto()
+  If sMotivo <> "" Then
     m_Sonido.sonar("Warning")
-    Message.Warning("No hay un proyecto abierto, o la carpeta del proyecto no está accesible.")
+    Message.Warning(sMotivo)
     Return
   Endif
-
-  ' --- 2. GESTOR DE ARCHIVOS ---
-  FFileManager.ShowModal()
 
   ' --- 3. LO QUE FMain TIENE ABIERTO SOBRE ARCHIVOS DEL PROYECTO ---
   ' SE LLAMA SIEMPRE: LAS DOS FUNCIONES COMPARAN LA FIRMA DE SU CARPETA Y NO
@@ -3641,14 +3644,32 @@ Public Sub menuInformesBase_Click()
 
 End
 
+' ============================================
+' Función   : menuCarpetaPrograma_Click
+' Propósito : Muestra la carpeta del programa (~/.gbpublisher) en el gestor
+'             de archivos, solo de consulta. No exige proyecto abierto. Al
+'             volver recarga el combo de scripts, si hay proyecto.
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
 Public Sub menuCarpetaPrograma_Click()
 
-  Dim sText As String = rutaApp
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sMotivo As String
 
-  If Exist(sText) Then
-    m_Sonido.sonar("Info")
-    Desktop.Open(sText)
+  ' --- 2. GESTOR DE ARCHIVOS, EN MODO PROGRAMA ---
+  sMotivo = m_FileManager.AbrirPrograma()
+  If sMotivo <> "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning(sMotivo)
+    Return
   Endif
+
+  ' --- 3. SCRIPTS PROPIOS ---
+  ' MIENTRAS EL GESTOR ESTUVO ABIERTO PUDO CAMBIAR scripts/ POR FUERA. EL
+  ' COMBO SE CARGA AL ABRIR UN PROYECTO (AbrirProyectoMD, APARTADO 12): SIN
+  ' PROYECTO SE DEJA COMO ESTÁ, IGUAL QUE AL ARRANCAR
+  If m_InicioCierre.RutaProyectoEnCurso <> "" Then m_InicioCierre.CargarScripts()
 
 End
 

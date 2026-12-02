@@ -21,12 +21,26 @@
 '     la pieza se corrige después en el ABM (la base no se toca desde acá).
 '   - Un .md nunca se abre: para eso está el editor.
 '   - El borrado es definitivo, con confirmación.
+'   (Estas reglas son del modo proyecto: ver MODOS.)
 '   - Los nombres siguen la lógica de origen, la del conversor de .docx
 '     (FConversorDOCX2MD y engine/convertir_docx.sh): letras sin tilde,
 '     dígitos y guion; el guion bajo queda fuera porque el conversor lo usa
 '     para separar el nombre de la pieza del de sus imágenes
 '     (NOMBRE_imagenN.ext). Una pieza se llama prefijo-NN-NOMBRE.md, con
 '     NOMBRE en mayúsculas: la regla única de m_OrdenPiezas.MotivoNombrePieza.
+'
+' MODOS (claude/filemanager.md, 02/12/2026)
+' ----------------------------------------------------------
+'   El mismo formulario sirve a dos raíces:
+'   - PROYECTO: la carpeta del proyecto en curso, con todas las reglas de
+'     arriba. Se abre con AbrirProyecto (FMain.btnAbrirDirectorio).
+'   - PROGRAMA: la carpeta de la aplicación (~/.gbpublisher), SOLO CONSULTA:
+'     se navega, se ven los detalles y se abre con el visor del sistema; no
+'     se crea, no se renombra ni se borra nada (eso se hace por fuera). No
+'     exige proyecto abierto. Se abre con AbrirPrograma (menú Herramientas).
+'   El modo se fija en AbrirProyecto o AbrirPrograma ANTES de ShowModal y el
+'   formulario lo lee (RC-GM-13); al volver queda otra vez en PROYECTO. Las
+'   funciones de este módulo trabajan contra Raiz(), no contra RaizProyecto().
 '
 ' CONTRATO
 ' ----------------------------------------------------------
@@ -41,6 +55,12 @@
 '   conteo preguntan con Stat: un enlace a una carpeta se borra como enlace
 '   y nunca se recorre.
 ' ==========================================================
+
+' --- MODO DEL GESTOR (VER CABECERA, MODOS) ---
+Public Const MODO_PROYECTO As Integer = 0
+Public Const MODO_PROGRAMA As Integer = 1
+' UN Integer DE MÓDULO ARRANCA EN 0: SIN NADA FIJADO, EL MODO ES PROYECTO
+Private $iModo As Integer
 
 ' --- PARÁMETROS Y RETORNO DE FPedirNombre ---
 ' RC-GM-13: EL RETORNO ENTRE FORMULARIOS MODALES VA EN UN MÓDULO, NO EN UNA
@@ -79,6 +99,13 @@ Private Const PREFIJO_BLOQUEO As String = ".~lock."
 ' --- TEXTO DEL AVISO PARA LOS .md ---
 Public Const AVISO_MD As String = "Los archivos .md se trabajan en el editor de gbpublisher: abrilo desde la lista de piezas del proyecto."
 
+' AVISO PARA UN .md EN LA CARPETA DEL PROGRAMA: EL EDITOR SOLO TRABAJA CON
+' LOS .md DE UN LIBRO O UNA REVISTA
+Public Const AVISO_MD_PROGRAMA As String = "Los .md no se abren desde acá: el editor de gbpublisher trabaja solo con los .md del libro o la revista."
+
+' MOTIVO ÚNICO PARA TODA ACCIÓN QUE MODIFICA, EN MODO PROGRAMA
+Private Const MOTIVO_SOLO_CONSULTA As String = "La carpeta del programa es solo de consulta: los cambios se hacen por fuera."
+
 ' --- TEXTO DEL AVISO PARA LOS XML DE jats/ ---
 Public Const AVISO_XML As String = "Los XML de jats/ se leen en el editor XML de gbpublisher: elegilo en su lista de archivos."
 
@@ -86,11 +113,152 @@ Public Const AVISO_XML As String = "Los XML de jats/ se leen en el editor XML de
 Private Const EXT_IMAGEN As String = "|png|jpg|jpeg|gif|bmp|tiff|tif|webp|"
 
 ' ============================================
+' Función   : AbrirProyecto
+' Propósito : Abre el gestor sobre la carpeta del proyecto en curso, con
+'             todas las acciones
+' Parámetros: (ninguno)
+' Retorna   : String — vacío si se abrió; si no, el motivo para mostrar
+' ============================================
+Public Function AbrirProyecto() As String
+
+  ' --- 1. MODO ---
+  ' SE FIJA SIEMPRE, AUNQUE SEA EL POR OMISIÓN: NO SE CONFÍA EN LO QUE HAYA
+  ' DEJADO UNA APERTURA ANTERIOR
+  $iModo = MODO_PROYECTO
+
+  ' --- 2. VALIDACIÓN: PROYECTO ABIERTO Y ACCESIBLE ---
+  If Raiz() = "" Then Return "No hay un proyecto abierto, o la carpeta del proyecto no está accesible."
+
+  ' --- 3. GESTOR ---
+  FFileManager.ShowModal()
+
+  Return ""
+
+End
+
+' ============================================
+' Función   : AbrirPrograma
+' Propósito : Abre el gestor sobre la carpeta del programa (~/.gbpublisher),
+'             solo de consulta. No exige proyecto abierto.
+' Parámetros: (ninguno)
+' Retorna   : String — vacío si se abrió; si no, el motivo para mostrar
+' ============================================
+Public Function AbrirPrograma() As String
+
+  ' --- 1. MODO ---
+  $iModo = MODO_PROGRAMA
+
+  ' --- 2. VALIDACIÓN: LA CARPETA EXISTE ---
+  ' LA CREA DirectorioOcultoApp AL ARRANCAR; SI FALTA, NO SE ABRE NADA Y EL
+  ' MODO VUELVE AL POR OMISIÓN
+  If Raiz() = "" Then
+    $iModo = MODO_PROYECTO
+    Return "No se encuentra la carpeta del programa:" & gb.NewLine & m_InicioCierre.RutaPrograma()
+  Endif
+
+  ' --- 3. GESTOR ---
+  FFileManager.ShowModal()
+
+  ' --- 4. DE VUELTA AL MODO POR OMISIÓN ---
+  $iModo = MODO_PROYECTO
+
+  Return ""
+
+End
+
+' ============================================
+' Función   : EsSoloConsulta
+' Propósito : Dice si el gestor está en modo programa, donde no se crea, no
+'             se renombra ni se borra nada
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True en modo programa
+' ============================================
+Public Function EsSoloConsulta() As Boolean
+
+  Return $iModo = MODO_PROGRAMA
+
+End
+
+' ============================================
+' Función   : Ambito
+' Propósito : Nombra el lugar que muestra el gestor, para armar los
+'             mensajes («fuera del proyecto», «raíz de la carpeta del
+'             programa»)
+' Parámetros: (ninguno)
+' Retorna   : String — «del proyecto» o «de la carpeta del programa»
+' ============================================
+Public Function Ambito() As String
+
+  If EsSoloConsulta() Then Return "de la carpeta del programa"
+  Return "del proyecto"
+
+End
+
+' ============================================
+' Función   : TituloVentana
+' Propósito : Título de FFileManager según el modo
+' Parámetros: (ninguno)
+' Retorna   : String — el título
+' ============================================
+Public Function TituloVentana() As String
+
+  If EsSoloConsulta() Then Return "Carpeta del programa (solo consulta)"
+  Return "Archivos del proyecto"
+
+End
+
+' ============================================
+' Función   : TextoRaiz
+' Propósito : Lo que muestra lblRaiz: el .md del proyecto, o la ruta de la
+'             carpeta del programa (que es lo que se quiere mostrar: dónde
+'             viven los scripts y la estética propios)
+' Parámetros: (ninguno)
+' Retorna   : String — el texto de la etiqueta
+' ============================================
+Public Function TextoRaiz() As String
+
+  If EsSoloConsulta() Then Return Raiz()
+
+  ' ES LO QUE MUESTRA txtProyecto EN FMain, LEÍDO DE LA GLOBAL Y NO DEL
+  ' CONTROL (RC-GM-16)
+  Return m_InicioCierre.ArchivoProyectoEnCurso
+
+End
+
+' ============================================
+' Función   : AvisoMarkdown
+' Propósito : Aviso que recibe quien intenta abrir un .md, según el modo
+' Parámetros: (ninguno)
+' Retorna   : String — AVISO_MD o AVISO_MD_PROGRAMA
+' ============================================
+Public Function AvisoMarkdown() As String
+
+  If EsSoloConsulta() Then Return AVISO_MD_PROGRAMA
+  Return AVISO_MD
+
+End
+
+' ============================================
+' Función   : Raiz
+' Propósito : Devuelve la raíz con la que trabaja el gestor según el modo.
+'             Es la que usan todas las funciones del módulo.
+' Parámetros: (ninguno)
+' Retorna   : String — la raíz sin barra final, o vacío si no es válida
+' ============================================
+Public Function Raiz() As String
+
+  If EsSoloConsulta() Then Return RaizPrograma()
+  Return RaizProyecto()
+
+End
+
+' ============================================
 ' Función   : RaizProyecto
 ' Propósito : Devuelve la raíz del proyecto en curso sin barra final, que es
 '             la forma en que DirView guarda su Root (Root_Write la recorta)
 ' Parámetros: (ninguno)
 ' Retorna   : String — la raíz, o vacío si no hay proyecto válido
+' Nota      : NO DEPENDE DEL MODO. DENTRO DEL MÓDULO SE USA Raiz()
 ' ============================================
 Public Function RaizProyecto() As String
 
@@ -102,23 +270,69 @@ Public Function RaizProyecto() As String
   If sRaiz = "" Then Return ""
 
   ' --- 3. SIN BARRA FINAL ---
+  Return SinBarraFinal(sRaiz)
+
+End
+
+' ============================================
+' Función   : RaizPrograma
+' Propósito : Devuelve la carpeta del programa (~/.gbpublisher) sin barra
+'             final, si existe y es carpeta
+' Parámetros: (ninguno)
+' Retorna   : String — la carpeta, o vacío si no es válida
+' ============================================
+Private Function RaizPrograma() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRaiz As String
+
+  sRaiz = m_InicioCierre.RutaPrograma()
+
+  ' --- 2. TIENE QUE SER UNA CARPETA ---
+  ' Exist ANTES DE IsDir, EN LÍNEAS SEPARADAS (RC-GM-17); Exist SOLO NO
+  ' ALCANZA PORQUE TAMBIÉN DA True PARA UN ARCHIVO (GV-01)
+  If Not Exist(sRaiz) Then Return ""
+  If Not IsDir(sRaiz) Then Return ""
+
+  ' --- 3. SIN BARRA FINAL ---
+  Return SinBarraFinal(sRaiz)
+
+End
+
+' ============================================
+' Función   : SinBarraFinal
+' Propósito : Quita las barras finales de una ruta, como hace DirView con
+'             su Root (Root_Write)
+' Parámetros: sRuta As String — ruta absoluta
+' Retorna   : String — la ruta sin barra final («/» queda como está)
+' ============================================
+Private Function SinBarraFinal(sRuta As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sResultado As String
+
+  sResultado = sRuta
+
+  ' --- 2. RECORTE ---
   ' SE RECORTA CARÁCTER POR CARÁCTER PORQUE PUEDE HABER MÁS DE UNA
-  While Right$(sRaiz) = "/"
-    If Len(sRaiz) = 1 Then Break
-    sRaiz = Left$(sRaiz, -1)
+  While Right$(sResultado) = "/"
+    If Len(sResultado) = 1 Then Break
+    sResultado = Left$(sResultado, -1)
   Wend
 
-  Return sRaiz
+  Return sResultado
 
 End
 
 ' ============================================
 ' Función   : DentroDelProyecto
 ' Propósito : Dice si una ruta, resuelta hasta su destino real, queda dentro
-'             del proyecto en curso (o es su raíz). Es el control para
+'             de la raíz del gestor (o es la raíz). Es el control para
 '             navegar y para abrir: un enlace que apunta afuera da False.
 ' Parámetros: sRuta As String — ruta absoluta a controlar
-' Retorna   : Boolean — True si el destino real está dentro del proyecto
+' Retorna   : Boolean — True si el destino real está dentro de la raíz
+' Nota      : EL NOMBRE ES DE ANTES DE LOS MODOS: LA RAÍZ ES LA DE Raiz(),
+'             PROYECTO O PROGRAMA
 ' ============================================
 Public Function DentroDelProyecto(sRuta As String) As Boolean
 
@@ -128,7 +342,7 @@ Public Function DentroDelProyecto(sRuta As String) As Boolean
 
   ' --- 2. LAS DOS RUTAS RESUELTAS ---
   ' File.RealPath DEVUELVE VACÍO SI LA RUTA NO EXISTE (GV-01)
-  sRaizReal = File.RealPath(RaizProyecto())
+  sRaizReal = File.RealPath(Raiz())
   If sRaizReal = "" Then Return False
   sRutaReal = File.RealPath(sRuta)
   If sRutaReal = "" Then Return False
@@ -142,12 +356,12 @@ End
 
 ' ============================================
 ' Función   : UbicacionDentroDelProyecto
-' Propósito : Dice si el LUGAR donde está un elemento queda dentro del
-'             proyecto, sin resolver el elemento mismo. Es el control para
+' Propósito : Dice si el LUGAR donde está un elemento queda dentro de la
+'             raíz del gestor, sin resolver el elemento mismo. Es el control para
 '             renombrar y borrar: un enlace dentro del proyecto que apunta
 '             afuera se puede renombrar o borrar (se opera sobre el enlace).
 ' Parámetros: sRuta As String — ruta absoluta del elemento
-' Retorna   : Boolean — True si su carpeta está dentro del proyecto
+' Retorna   : Boolean — True si su carpeta está dentro de la raíz
 ' ============================================
 Public Function UbicacionDentroDelProyecto(sRuta As String) As Boolean
 
@@ -157,7 +371,7 @@ End
 
 ' ============================================
 ' Función   : RutaRelativa
-' Propósito : Devuelve la ruta relativa a la raíz del proyecto
+' Propósito : Devuelve la ruta relativa a la raíz del gestor (Raiz())
 ' Parámetros: sRuta As String — ruta absoluta
 ' Retorna   : String — relativa («media/fig.png»); vacío para la raíz; la
 '             misma ruta si no está bajo la raíz
@@ -167,7 +381,7 @@ Public Function RutaRelativa(sRuta As String) As String
   ' --- 1. INICIALIZACIÓN ---
   Dim sRaiz As String
 
-  sRaiz = RaizProyecto()
+  sRaiz = Raiz()
   If sRaiz = "" Then Return sRuta
 
   ' --- 2. LA RAÍZ MISMA ---
@@ -213,12 +427,16 @@ Public Function EsCarpetaPredefinida(sRuta As String) As Boolean
   ' --- 1. INICIALIZACIÓN ---
   Dim sRelativa As String
 
+  ' --- 2. SOLO EN MODO PROYECTO ---
+  ' LA CARPETA DEL PROGRAMA NO TIENE ESTRUCTURA QUE PROTEGER: ES DE CONSULTA
+  If EsSoloConsulta() Then Return False
+
   sRelativa = RutaRelativa(sRuta)
 
-  ' --- 2. LA RAÍZ CUENTA COMO PREDEFINIDA ---
+  ' --- 3. LA RAÍZ CUENTA COMO PREDEFINIDA ---
   If sRelativa = "" Then Return True
 
-  ' --- 3. LISTA ÚNICA, LA MISMA QUE USA ControlarCarpetas ---
+  ' --- 4. LISTA ÚNICA, LA MISMA QUE USA ControlarCarpetas ---
   Return m_FuncionesGenericas.CarpetasPredefinidas().Exist(sRelativa)
 
 End
@@ -247,7 +465,10 @@ Public Function EsXmlDeJats(sRuta As String) As Boolean
   ' --- 1. INICIALIZACIÓN ---
   Dim sCarpeta As String
 
-  ' --- 2. EXTENSIÓN Y CARPETA ---
+  ' --- 2. jats/ ES UNA CARPETA DEL PROYECTO ---
+  If EsSoloConsulta() Then Return False
+
+  ' --- 3. EXTENSIÓN Y CARPETA ---
   If LCase(File.Ext(sRuta)) <> "xml" Then Return False
   sCarpeta = RutaRelativa(File.Dir(sRuta))
   If sCarpeta = "jats" Then Return True
@@ -289,10 +510,13 @@ Public Function EsPieza(sRuta As String) As Boolean
   ' --- 1. INICIALIZACIÓN ---
   Dim sPrefijo As String
 
-  ' --- 2. SOLO .md ---
+  ' --- 2. LAS PIEZAS SON DEL PROYECTO ---
+  If EsSoloConsulta() Then Return False
+
+  ' --- 3. SOLO .md ---
   If Not EsMarkdown(sRuta) Then Return False
 
-  ' --- 3. EL PREFIJO VALE DENTRO DE SU CARPETA (CASO 3 DEL RELEVAMIENTO) ---
+  ' --- 4. EL PREFIJO VALE DENTRO DE SU CARPETA (CASO 3 DEL RELEVAMIENTO) ---
   sPrefijo = PrefijoDeCarpeta(RutaRelativa(File.Dir(sRuta)))
   If sPrefijo = "" Then Return False
 
@@ -308,6 +532,8 @@ End
 ' ============================================
 Public Function EsMdDeLaRaiz(sRuta As String) As Boolean
 
+  ' LA IDENTIDAD POR EL .md DE LA RAÍZ ES DEL PROYECTO (SC-82)
+  If EsSoloConsulta() Then Return False
   If Not EsMarkdown(sRuta) Then Return False
   Return RutaRelativa(File.Dir(sRuta)) = ""
 
@@ -348,17 +574,21 @@ End
 ' ============================================
 Public Function MotivoNoBorrar(sRuta As String) As String
 
-  ' --- 1. DENTRO DEL PROYECTO ---
-  If Not UbicacionDentroDelProyecto(sRuta) Then Return "Está fuera del proyecto."
+  ' --- 1. MODO PROGRAMA: SOLO CONSULTA ---
+  ' VA PRIMERO: HabilitarMenu Y Borrar DECIDEN CON ESTA FUNCIÓN
+  If EsSoloConsulta() Then Return MOTIVO_SOLO_CONSULTA
 
-  ' --- 2. CARPETAS DEL PROYECTO ---
+  ' --- 2. DENTRO DEL PROYECTO ---
+  If Not UbicacionDentroDelProyecto(sRuta) Then Return "Está fuera " & Ambito() & "."
+
+  ' --- 3. CARPETAS DEL PROYECTO ---
   If EsCarpetaPredefinida(sRuta) Then Return "Es una carpeta del proyecto: no se borra."
 
-  ' --- 3. .md PROTEGIDOS (CASO 3) ---
+  ' --- 4. .md PROTEGIDOS (CASO 3) ---
   If EsMdDeLaRaiz(sRuta) Then Return "Es un .md de la raíz del proyecto: no se borra."
   If EsPieza(sRuta) Then Return "Es una pieza del proyecto: no se borra."
 
-  ' --- 4. ABIERTO EN EL EDITOR ---
+  ' --- 5. ABIERTO EN EL EDITOR ---
   If EstaAbiertoEnEditor(sRuta) Then Return "Está abierto en el editor."
 
   Return ""
@@ -373,16 +603,20 @@ End
 ' ============================================
 Public Function MotivoNoRenombrar(sRuta As String) As String
 
-  ' --- 1. DENTRO DEL PROYECTO ---
-  If Not UbicacionDentroDelProyecto(sRuta) Then Return "Está fuera del proyecto."
+  ' --- 1. MODO PROGRAMA: SOLO CONSULTA ---
+  ' VA PRIMERO: HabilitarMenu Y Renombrar DECIDEN CON ESTA FUNCIÓN
+  If EsSoloConsulta() Then Return MOTIVO_SOLO_CONSULTA
 
-  ' --- 2. CARPETAS DEL PROYECTO (CASO 5) ---
+  ' --- 2. DENTRO DEL PROYECTO ---
+  If Not UbicacionDentroDelProyecto(sRuta) Then Return "Está fuera " & Ambito() & "."
+
+  ' --- 3. CARPETAS DEL PROYECTO (CASO 5) ---
   If EsCarpetaPredefinida(sRuta) Then Return "Es una carpeta del proyecto: no se renombra."
 
-  ' --- 3. IDENTIDAD DEL PROYECTO (SC-82) ---
+  ' --- 4. IDENTIDAD DEL PROYECTO (SC-82) ---
   If EsMdDeLaRaiz(sRuta) Then Return "Es un .md de la raíz: su nombre es la identidad del proyecto y no se renombra."
 
-  ' --- 4. ABIERTO EN EL EDITOR ---
+  ' --- 5. ABIERTO EN EL EDITOR ---
   ' SI SE RENOMBRA, EL EDITOR GUARDA CON EL NOMBRE VIEJO Y DEJA UN DUPLICADO
   If EstaAbiertoEnEditor(sRuta) Then Return "Está abierto en el editor: cerralo antes de renombrarlo."
 
@@ -399,6 +633,7 @@ End
 Public Function DescripcionProteccion(sRuta As String) As String
 
   ' EL ORDEN ES EL DE MotivoNoBorrar: SE MUESTRA LA RAZÓN MÁS FUERTE
+  If EsSoloConsulta() Then Return "Solo consulta (carpeta del programa)"
   If EsCarpetaPredefinida(sRuta) Then Return "No se borra ni se renombra (carpeta del proyecto)"
   If EsMdDeLaRaiz(sRuta) Then Return "No se borra ni se renombra (identidad del proyecto)"
   If EstaAbiertoEnEditor(sRuta) Then Return "No se borra ni se renombra (abierto en el editor)"
@@ -866,7 +1101,9 @@ Public Function CrearCarpeta(sDirectorio As String, sNombre As String) As String
   Dim sRuta As String
 
   ' --- 2. VALIDACIONES ---
-  If Not DentroDelProyecto(sDirectorio) Then Return "La carpeta de destino está fuera del proyecto."
+  ' SOLO CONSULTA PRIMERO: EL MENÚ YA NO LO OFRECE, PERO LA REGLA VIVE ACÁ
+  If EsSoloConsulta() Then Return MOTIVO_SOLO_CONSULTA
+  If Not DentroDelProyecto(sDirectorio) Then Return "La carpeta de destino está fuera " & Ambito() & "."
   sMotivo = MotivoNombre(sNombre, True, sDirectorio)
   If sMotivo <> "" Then Return sMotivo
   sRuta = sDirectorio &/ sNombre
@@ -895,7 +1132,9 @@ Public Function CrearArchivo(sDirectorio As String, sNombre As String) As String
   Dim hArchivo As File
 
   ' --- 2. VALIDACIONES ---
-  If Not DentroDelProyecto(sDirectorio) Then Return "La carpeta de destino está fuera del proyecto."
+  ' SOLO CONSULTA PRIMERO: EL MENÚ YA NO LO OFRECE, PERO LA REGLA VIVE ACÁ
+  If EsSoloConsulta() Then Return MOTIVO_SOLO_CONSULTA
+  If Not DentroDelProyecto(sDirectorio) Then Return "La carpeta de destino está fuera " & Ambito() & "."
   sMotivo = MotivoNombre(sNombre, False, sDirectorio)
   If sMotivo <> "" Then Return sMotivo
   sRuta = sDirectorio &/ sNombre
@@ -916,16 +1155,19 @@ End
 '             asociada a su tipo
 ' Parámetros: sRuta As String — ruta absoluta del archivo
 ' Retorna   : String — vacío si se lanzó; si no, el motivo (para un .md,
-'             AVISO_MD)
+'             AvisoMarkdown)
+' Nota      : EN MODO PROGRAMA TAMBIÉN SE ABRE: ES CONSULTA. LO QUE EL
+'             USUARIO HAGA DESPUÉS EN EL PROGRAMA EXTERNO VA POR FUERA
 ' ============================================
 Public Function Abrir(sRuta As String) As String
 
   ' --- 1. LOS .md y los .xml NUNCA SE ABREN (CASO 4) ---
-  If EsMarkdown(sRuta) Then Return AVISO_MD
+  ' EN LOS DOS MODOS: EL EDITOR SOLO TRABAJA CON LOS .md DEL PROYECTO
+  If EsMarkdown(sRuta) Then Return AvisoMarkdown()
   If EsXmlDeJats(sRuta) Then Return AVISO_XML
 
-  ' --- 2. DESTINO REAL DENTRO DEL PROYECTO ---
-  If Not DentroDelProyecto(sRuta) Then Return "Está fuera del proyecto, o es un enlace que apunta afuera."
+  ' --- 2. DESTINO REAL DENTRO DE LA RAÍZ ---
+  If Not DentroDelProyecto(sRuta) Then Return "Está fuera " & Ambito() & ", o es un enlace que apunta afuera."
 
   ' --- 3. Exist ANTES DE LANZAR ---
   ' SIN Wait, UN FALLO DE xdg-open NO LLEGA NUNCA AL LLAMADOR: LO QUE SE
@@ -1142,7 +1384,7 @@ Public Function Detalles(sRuta As String) As String[]
   sUbicacion = RutaRelativa(File.Dir(sRuta))
   aPares.Add("Ubicación")
   If sUbicacion = "" Then
-    aPares.Add("raíz del proyecto")
+    aPares.Add("raíz " & Ambito())
   Else
     aPares.Add(sUbicacion & "/")
   Endif
@@ -1356,11 +1598,16 @@ Public Function DocumentosAbiertosEnLibreOffice() As String[]
   Dim aEncontrados As New String[]
   Dim sRaiz As String
 
-  ' --- 2. SIN PROYECTO NO HAY NADA QUE BUSCAR ---
-  sRaiz = RaizProyecto()
+  ' --- 2. SOLO EN MODO PROYECTO ---
+  ' EL AVISO ES SOBRE LOS DOCUMENTOS DEL PROYECTO; LA CARPETA DEL PROGRAMA
+  ' NO SE MODIFICA DESDE ACÁ
+  If EsSoloConsulta() Then Return aEncontrados
+
+  ' --- 3. SIN PROYECTO NO HAY NADA QUE BUSCAR ---
+  sRaiz = Raiz()
   If sRaiz = "" Then Return aEncontrados
 
-  ' --- 3. RECORRIDO ---
+  ' --- 4. RECORRIDO ---
   BuscarBloqueos(sRaiz, aEncontrados)
 
   Return aEncontrados

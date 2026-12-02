@@ -2,11 +2,16 @@
 
 ' ==========================================================
 ' FORMULARIO : FFileManager
-' PROPÓSITO  : Gestor de archivos del proyecto en curso. Se abre con
-'              ShowModal desde FMain.btnAbrirDirectorio. Navega solo hacia
-'              adentro del proyecto; las acciones están en el menú
-'              contextual menuFF y el único botón es Cerrar. Las reglas y
-'              las operaciones viven en m_FileManager (SC-70); acá solo hay
+' PROPÓSITO  : Gestor de archivos con dos modos (m_FileManager, MODOS):
+'              - PROYECTO: el proyecto en curso, con todas las acciones. Lo
+'                abre m_FileManager.AbrirProyecto (FMain.btnAbrirDirectorio).
+'              - PROGRAMA: la carpeta ~/.gbpublisher, solo de consulta: sin
+'                Git y con el menú reducido a «Abrir». Lo abre
+'                m_FileManager.AbrirPrograma (menú Herramientas).
+'              Nunca se abre con ShowModal directo: el modo lo fijan esas
+'              dos funciones. Navega solo hacia adentro de la raíz; las
+'              acciones están en el menú contextual menuFF. Las reglas y las
+'              operaciones viven en m_FileManager (SC-70); acá solo hay
 '              controles y manejadores.
 '
 ' CERRAR (claude/filemanager.md)
@@ -52,6 +57,11 @@ Public Sub Form_Open()
 
   ' --- 1. INICIALIZACIÓN ---
   Dim sRaiz As String
+  Dim bSoloConsulta As Boolean
+
+  ' EL MODO LO FIJÓ m_FileManager ANTES DE ShowModal (RC-GM-13)
+  bSoloConsulta = m_FileManager.EsSoloConsulta()
+  Me.Text = m_FileManager.TituloVentana()
 
   ' --- 2. TAMAÑO GUARDADO ---
   RestaurarTamanio()
@@ -74,30 +84,42 @@ Public Sub Form_Open()
     .Columns[1].Expand = True
   End With
 
-  ' --- 5. RAÍZ DEL PROYECTO ---
-  ' FMain YA LO CONTROLA ANTES DE ABRIR. SI IGUAL FALTA, LAS VISTAS QUEDAN
-  ' DESHABILITADAS: SIN Root, DirView ARRANCA EN User.Home (DirView.GetRoot)
-  sRaiz = m_FileManager.RaizProyecto()
+  ' --- 5. PARTES QUE SOLO TIENEN SENTIDO EN MODO PROYECTO ---
+  ' EL EMPUJE ES DEL REPOSITORIO DEL PROYECTO: VISIBLE EN MODO PROGRAMA,
+  ' EMPUJARÍA EL PROYECTO MIENTRAS SE MIRA OTRA CARPETA. EN EL MENÚ QUEDA
+  ' SOLO «Abrir»: OPCIONES QUE NUNCA FUNCIONAN SE OCULTAN EN LUGAR DE
+  ' DESHABILITARSE
+  HBoxGit.Visible = Not bSoloConsulta
+  mnuRenombrar.Visible = Not bSoloConsulta
+  mnuBorrar.Visible = Not bSoloConsulta
+  mnuSeparador1.Visible = Not bSoloConsulta
+  mnuAgregarArchivo.Visible = Not bSoloConsulta
+  mnuAgregarCarpeta.Visible = Not bSoloConsulta
+
+  ' --- 6. RAÍZ SEGÚN EL MODO ---
+  ' AbrirProyecto Y AbrirPrograma YA LA CONTROLAN ANTES DE ABRIR. SI IGUAL
+  ' FALTA, LAS VISTAS QUEDAN DESHABILITADAS: SIN Root, DirView ARRANCA EN
+  ' User.Home (DirView.GetRoot)
+  sRaiz = m_FileManager.Raiz()
   If sRaiz = "" Then
     dvProyecto.Enabled = False
     fvProyecto.Enabled = False
     Return
   Endif
 
-  ' --- 6. VISTAS ---
-  ' Root PRIMERO: ES LO QUE IMPIDE SUBIR POR ENCIMA DEL PROYECTO
+  ' --- 7. VISTAS ---
+  ' Root PRIMERO: ES LO QUE IMPIDE SUBIR POR ENCIMA DE LA RAÍZ
   $sUltimaCarpeta = sRaiz
   dvProyecto.Root = sRaiz
   fvProyecto.Dir = sRaiz
   QuitarScrollHorizontal()
 
-  ' LA RAÍZ NO SE MUESTRA EN EL ÁRBOL (HideRoot): VA EN lblRaiz. ES LO QUE
-  ' MUESTRA txtProyecto EN FMain, LEÍDO DE LA GLOBAL Y NO DEL CONTROL
-  ' (RC-GM-16)
-  lblRaiz.Text = m_InicioCierre.ArchivoProyectoEnCurso
+  ' LA RAÍZ NO SE MUESTRA EN EL ÁRBOL (HideRoot): VA EN lblRaiz. EN MODO
+  ' PROYECTO ES EL .md; EN MODO PROGRAMA, LA RUTA (m_FileManager.TextoRaiz)
+  lblRaiz.Text = m_FileManager.TextoRaiz()
 
   ' EL USUARIO DE GitHub SE RECUERDA EN gbpublisher.conf (SC-17)
-  txtUsuarioGit.Text = m_GitHub.UsuarioGitGuardado()
+  If Not bSoloConsulta Then txtUsuarioGit.Text = m_GitHub.UsuarioGitGuardado()
   HabilitarMenu("")
   MostrarDetallesCarpeta()
   sFileManager.Layout = [5, 2]
@@ -266,7 +288,7 @@ End
 ' ============================================
 ' Función   : dvProyecto_Click
 ' Propósito : Muestra en fvProyecto la carpeta elegida en el árbol, salvo
-'             que sea un enlace que apunta afuera del proyecto
+'             que sea un enlace que apunta afuera de la raíz
 ' Parámetros: (ninguno)
 ' Retorna   : (Sub, sin retorno)
 ' ============================================
@@ -277,12 +299,12 @@ Public Sub dvProyecto_Click()
 
   sCarpeta = dvProyecto.Current
 
-  ' --- 2. EL DESTINO REAL TIENE QUE ESTAR DENTRO DEL PROYECTO ---
+  ' --- 2. EL DESTINO REAL TIENE QUE ESTAR DENTRO DE LA RAÍZ ---
   ' DirView DEJA ENTRAR EN LOS ENLACES SIMBÓLICOS. ASIGNAR Current DISPARA
   ' Click OTRA VEZ, YA CON LA CARPETA VÁLIDA (DirView.Current_Write)
   If Not m_FileManager.DentroDelProyecto(sCarpeta) Then
     m_Sonido.sonar("Warning")
-    Message.Warning("«" & File.Name(sCarpeta) & "» apunta fuera del proyecto: no se puede entrar.")
+    Message.Warning("«" & File.Name(sCarpeta) & "» apunta fuera " & m_FileManager.Ambito() & ": no se puede entrar.")
     dvProyecto.Current = $sUltimaCarpeta
     Return
   Endif
@@ -578,9 +600,10 @@ Private Sub AccionAbrir(sRuta As String)
   Dim sMotivo As String
 
   ' --- 2. LOS .md y los .xml NO SE ABREN: ES UN AVISO, NO UN ERROR ---
+  ' EL TEXTO DEL AVISO DEPENDE DEL MODO
   If m_FileManager.EsMarkdown(sRuta) Then
     m_Sonido.sonar("Info")
-    Message.Info(m_FileManager.AVISO_MD)
+    Message.Info(m_FileManager.AvisoMarkdown())
     Return
   Endif
   If m_FileManager.EsXmlDeJats(sRuta) Then
@@ -647,9 +670,11 @@ End
 ' ============================================
 Private Sub HabilitarMenu(sRuta As String)
 
-  ' --- 1. AGREGAR: SIEMPRE, EN LA CARPETA ABIERTA ---
-  mnuAgregarArchivo.Enabled = True
-  mnuAgregarCarpeta.Enabled = True
+  ' --- 1. AGREGAR: EN LA CARPETA ABIERTA, SALVO EN MODO PROGRAMA ---
+  ' EN ESE MODO LAS ENTRADAS ESTÁN OCULTAS (Form_Open); SE DESHABILITAN
+  ' IGUAL PARA QUE UN ATAJO NO LAS DISPARE
+  mnuAgregarArchivo.Enabled = Not m_FileManager.EsSoloConsulta()
+  mnuAgregarCarpeta.Enabled = Not m_FileManager.EsSoloConsulta()
 
   ' --- 2. SIN SELECCIÓN ---
   If sRuta = "" Then
@@ -686,7 +711,7 @@ Private Sub MostrarDetallesCarpeta()
   sRelativa = m_FileManager.RutaRelativa(fvProyecto.Dir)
   aPares.Add("Carpeta abierta")
   If sRelativa = "" Then
-    aPares.Add("raíz del proyecto")
+    aPares.Add("raíz " & m_FileManager.Ambito())
   Else
     aPares.Add(sRelativa & "/")
   Endif
