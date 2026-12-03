@@ -1087,7 +1087,9 @@ La ruta se obtiene siempre de `m_InicioCierre.RutaConfiguracion()`; no se escrib
 
 LAS CREDENCIALES NO VAN ACÁ (18/11/2026). Las claves de los servicios externos (Azure Translator y los demás) viven cifradas en la tabla `api_credenciales` de la base, por `m_ApiCredenciales`, y se cargan en el panel de administración. `m_Traduccion` y `FTraducir` ya no usan `Settings`, y DeepL salió del código. Verificado con grep: el último uso del `Settings` global era `m_LLM` (el modo elegido y el último proveedor por modo). El mismo día pasó a `gbpublisher.conf`, secciones `[LLM]` y `[LLM/Ultimo]`, con `LeerPreferencia` y `GuardarPreferencia` privadas del módulo. Los valores guardados antes no se migran: el proveedor se vuelve a elegir una vez.
 
-**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103
+m_LLM Y LA ASISTENCIA DE IA (03/12/2026). La pestaña de asistencia de IA en la edición usa solo modelo local (SC-116): no lee claves de `api_credenciales`. El análisis de referencias con LLM sigue, por ahora, con los proveedores del catálogo y sus claves; si la decisión de «solo local» lo alcanza está abierto en el pendiente de SC-116 (punto 14).
+
+**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-116
 
 ### SC-18 — Editor principal de Markdown: TextEdit con refresco determinista
 
@@ -6919,6 +6921,66 @@ VERIFICADO EN MINT (29/11/2026). Dos libros que daban 2421, recompilados con el 
 `integridad.sh`, el del repositorio: con el corrector en su lugar da «✓ Corrector de prism:byteCount (hyperxmp-add-bytecount 1.1)». Con una copia de `engine/` en `/tmp` y una línea agregada al `.pl`, frena antes de las herramientas de producción, pide reinstalar el paquete y sale con 1. El `integridad.sh` de un .deb anterior no tiene este control: corrido sobre la misma copia, no lo nombra y da todo en orden.
 
 **Relaciones:** vinculo:SC-95,vinculo:SC-11,vinculo:SC-53,vinculo:SC-109
+
+### SC-116 — Asistencia de IA en la edición: una pestaña de tsPrincipal, solo modelo local; el modelo propone cambios al .md y el usuario decide uno por uno (en diseño)
+
+**Estado:** vigente · **Evidencia:** inferida · **Entorno:** gbpublisher / Gambas 3.22 / tsPrincipal / modelo local (sin elegir) / Linux Mint 22 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA EN LO QUE SIGUE (Alberto, 03/12/2026). El diseño detallado está abierto: ver el pendiente.
+
+LA IDEA. Una pestaña nueva de tsPrincipal: elegir el modelo, elegir una tarea predefinida, ver en un editor el mismo archivo que está en el editor principal con los cambios propuestos (rojo lo que sale, verde lo que entra) y aplicarlos uno por uno. Mientras el modelo trabaja, el editor principal queda en solo lectura. Las tareas se construyen desde un formulario de normas con la lógica de gbCorpus. Tareas previstas: corrección de estilo, ortotipografía, traducciones menores y consultas sobre dudas de redacción.
+
+LO DECIDIDO
+
+- SOLO MODELO LOCAL. Es una característica de gbpublisher, no una opción. El texto no sale de la máquina: los originales inéditos no se suben a servicios de terceros. Las capas gratuitas ya estaban excluidas; ahora quedan excluidos también los proveedores pagos para esta pestaña.
+- LA ÚLTIMA PALABRA ES DEL USUARIO. El modelo propone y la persona acepta o rechaza cada cambio. Es la práctica que exigen las políticas de la industria (responsabilidad humana sobre la versión final) y la condición para no repetir los casos de producción automatizada que borraron párrafos o rompieron la matemática.
+- EL VALIDADOR SE DEFINE SEGÚN EL EQUIPO. No todas las máquinas pueden correr un modelo útil: la habilitación de la pestaña depende de una validación del equipo, a diseñar (pendiente, punto 7).
+
+LÍMITES DEL MODELO (consecuencia de lo decidido y de SC-16)
+
+- El modelo trabaja antes del .md, en el lugar de un corrector humano. Lo aceptado es texto fuente y desde ahí todo sigue determinista. El modelo no toca el canónico, la base ni las salidas.
+- Lo que el modelo sabe de memoria no es fuente de datos: no completa ni confirma autores, revistas, fechas ni referencias. Para eso están la base y Crossref (criterio ya fijado en el análisis de referencias con LLM).
+- Aplicar un cambio aceptado busca el texto en el editor en ese momento, no usa posiciones guardadas (SC-48).
+
+EQUIPO DE REFERENCIA. La máquina de Alberto: 64 GB de RAM y disco NVMe de 2 TB (comprados), placa con 16 GB de VRAM prevista en uno o dos meses. Con esa memoria la clase razonable de modelo es un MoE de unos 30B parámetros (unos 3B activos por token), con parte de los pesos en la RAM si no entra entero en la VRAM [fuente secundaria: mediciones publicadas con Ollama en placas de 16 GB; a medir en la máquina]. El trabajo es por lotes, no un chat: importa el tiempo por capítulo, no la fluidez de la respuesta.
+
+EN LINUX, NVIDIA (CUDA) es el camino con menos fricción para Ollama y llama.cpp; AMD con ROCm en Mint suele dar más trabajo [memoria, sin verificar para un modelo puntual].
+
+LO QUE YA EXISTE Y SE REUTILIZA: el cliente de `m_LLM` (cuerpo compatible con OpenAI, HttpClient asíncrono), `m_Hunspell` para la ortografía y `m_AnalizarProyecto` (variantes y tildes) para la coherencia léxica del libro.
+
+**Relaciones:** vinculo:SC-16,vinculo:SC-17,vinculo:SC-48,vinculo:SC-11,vinculo:SC-95,vinculo:GV-46,vinculo:GV-61
+
+**PENDIENTE:** Se retoma con el equipo nuevo instalado. Decisiones abiertas, en este orden de dependencia:
+
+1. CONTRATO DE SALIDA. Propuesta: el modelo no devuelve el texto reescrito sino una lista de cambios, cada uno con el texto original exacto (ancla), el reemplazo, el motivo y el código de la norma aplicada. La aplicación descarta el cambio cuyo ancla no aparezca una sola vez en el párrafo y arma el diff rojo/verde localmente. Alternativa descartada en el debate: texto completo reescrito y diff calculado (ruido, cambios no pedidos, sin motivo por cambio, salida tan cara como la entrada).
+
+2. GUARDA DEL MARCADO, determinista: si una propuesta cambia la cantidad o la forma de los elementos protegidos (shortcodes, `[@clave]`, `^[…]`, marcas de siglas, `*…*`, `[/…]`, fórmulas), se rechaza sin mostrarla.
+
+3. TRES CAPAS. Hunspell (ortografía) y LanguageTool (reglas gramaticales y ortotipográficas) primero, deterministas; el modelo encima, solo para lo que pide criterio. Propuesta: gbpublisher llama siempre a LanguageTool en orden fijo y pasa sus avisos al modelo junto con el fragmento (el modelo descarta falsos positivos, elige entre correcciones, aplica normas); los avisos que no piden criterio (comillas, espacios, signos dobles) entran directo a la lista. Descartado: que el modelo llame a LanguageTool como herramienta por su cuenta (no determinista). LanguageTool corre local como servidor HTTP en localhost; a verificar: los n-gramas para español y portugués, y cómo pasar el idioma de cada fragmento (citas en latín o griego). Retoma el debate de LanguageTool en el editor principal (nov. 2026): el mismo servidor serviría a los dos.
+
+4. TIPOS DE TAREA con contrato propio: proponer cambios (mismo idioma, con diff), traducir (texto nuevo para insertar, sin diff) y consultar (respuesta, sin cambio). El combo de tareas elige también el tipo de resultado.
+
+5. NORMAS. Propuesta: el andamiaje del prompt (formato de salida, intervención mínima, marcado protegido) lo fija el sistema y viaja en el .deb; la editorial escribe normas con código y texto, no prompts. Las normas van en la base MySQL (compartidas por el equipo) y cada una lleva idioma. Cada cambio propuesto cita su norma; el registro de rechazos muestra qué normas generan ruido. Coherente con SC-113 (catálogo cerrado del sistema).
+
+6. FRAGMENTACIÓN. Un .md de libro (300 a 500 KB, unos 75 a 125 mil tokens) no entra en la ventana de un modelo local: se trabaja por fragmentos (sección o grupo de párrafos) y el contexto que viaja son las normas, las siglas del catálogo y las decisiones del libro, no el resto del texto.
+
+7. VALIDACIÓN DEL EQUIPO. Propuesta: un banco de calibración fijo en el paquete (unos 20 párrafos reales por idioma, con las propuestas esperadas y las prohibidas), corrido desde el menú de integridad con el modelo fijado. Mide JSON válido, respeto del marcado y tiempo. Resultado: habilitado, habilitado lento (aviso de tiempo) o no habilitado (pestaña desactivada con la explicación). Sirve también para comparar modelos candidatos antes de elegir cuál fijar.
+
+8. MOTOR Y MODELO FIJADOS. Ollama (más simple; sus etiquetas pueden cambiar de archivo, hay que fijar por huella) o llama-server de llama.cpp (carga un GGUF concreto verificable por suma de control, más cercano a SC-95). Los dos dan un endpoint compatible con OpenAI. Temperatura 0 y semilla fija. Mini-test: el mismo fragmento dos veces debe dar la misma salida; en GPU puede haber diferencias, medirlo.
+
+9. DISTRIBUCIÓN. El modelo (15 a 20 GB) no entra en el .deb ni el motor es dependencia obligatoria: paso opcional de instalador.sh, con texto explicativo, descarga verificada por suma de control y la posibilidad de no instalar.
+
+10. EDITOR EN SOLO LECTURA. Huella del archivo al empezar la sesión; si cambió por fuera (flujo de la notebook), se aborta. Decidir si aplicar un cambio entra en la pila de deshacer (GV-46) o si el deshacer es «rechazar» dentro de la sesión.
+
+11. CANSANCIO DE APROBACIÓN. Propuesta: sin «aceptar todo»; con «rechazar todo lo de la norma X»; instrucción de intervención mínima; porcentaje de aceptación de la sesión a la vista.
+
+12. TRAZABILIDAD. Propuesta: al cerrar la sesión, un commit de git del proyecto con modelo, tarea, normas y aceptadas sobre propuestas. Sin tablas nuevas; el .md sigue autosuficiente (SC-16). Le da a la editorial el dato si quiere declarar el uso de IA.
+
+13. IDIOMA. Nada fijo en español: Hunspell, LanguageTool, normas y banco de calibración toman el idioma del libro de la base. Dato (03/12/2026): por Thoth, contacto con SciELO Livros (Brasil); posible mercado en portugués, nada seguro. El modelo elegido tiene que rendir en español y portugués.
+
+14. ALCANCE DE «SOLO LOCAL». Decidir si alcanza también al análisis de referencias de `m_LLM` (hoy con proveedores externos; su modo «Consultar» estaba pensado con búsqueda web). Ver SC-17.
+
+Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
 
 ---
 
