@@ -6982,6 +6982,46 @@ LO QUE YA EXISTE Y SE REUTILIZA: el cliente de `m_LLM` (cuerpo compatible con Op
 
 Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
 
+### SC-117 — Retocador de figuras: una figura en CMYK, de más de 8 bits o con un perfil que no es sRGB se abre solo para ver
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Gambas 3.22 / gb.qt6 / ImageMagick 6.9.12-98 (identify) / Linux Mint 22 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 06/12/2026).
+
+EL PROBLEMA (AR-02). El retocador abre con `Image.Load` y guarda con `Image.Save`. Con una figura en CMYK, los colores cambian al abrirla y guardarla pisa el original con un RGB sin perfil (la piel corrida 15 en el verde). Con un perfil que no es sRGB (Adobe RGB), guardar lo descarta y la copia para pantalla de SC-76 la trata como sRGB. Con 16 bits, queda en 8. Nada de eso avisa.
+
+LO QUE HACE
+
+- Al cargar, `m_GestionImagenes.MotivoSoloLectura` pregunta a identify, con `Exec … To` (GV-20), `%[colorspace]|%[depth]|%[profile:icc]` del primer cuadro.
+- Es solo para ver si el espacio es CMYK, si la profundidad pasa de 8 o si hay un perfil cuyo nombre no contiene «srgb». Sin perfil se toma como sRGB, como `receta_color_srgb` (SC-76): el sRGB estándar de un PNG no se expone como perfil (GV-156). Sin respuesta de identify, también solo para ver: se protege el original.
+- La profundidad se compara por valor: un PNG de paleta da 1, 2 o 4 (medido: 4 en un PNG de 10 colores) y se edita sin pérdida.
+- La figura se carga y se muestra; avisa una vez con el motivo, y la línea de información dice «SOLO LECTURA».
+- `PuedeModificar` es el guard de toda operación que cambia la imagen o la guarda (grises, rotar, enfocar, normalizar, motas, tamaño, recorte, guardar) y de los botones de FMain que abren balance, tamaño y recorte. Avisa con el mismo motivo. Deshacer y borrar del disco no cambian.
+- El aviso remite a gbArte (AR-01).
+
+LO QUE NO CAMBIA. Los 96 ppp con que `Image.Save` escribe no afectan el PDF: todas las figuras entran con width. La conversión a grises sigue dejando RGB: para pantalla y EPUB alcanza; el gris para un libro en una tinta lo da gbArte (AR-02, punto 4).
+
+PROBADO (06/12/2026). Alberto aplicó el lote en Mint (Gambas 3.22, gb.qt6) sobre el proyecto l-JENSEN:
+
+    fig-tapaJENSEN-cmyk.jpg    CMYK con perfil            solo lectura: «La figura está en CMYK.»
+    figura de 16 bits                                     solo lectura
+    fig-prueba-apple.png       perfil Apple RGB           solo lectura: «La figura tiene el perfil de color «Apple RGB».»
+    fig-tapaJENSEN-rgb.png     perfil sRGB de Photoshop   se edita como siempre
+
+El aviso sale al abrir y otra vez al intentar modificar («Esta figura se abrió solo para ver.»); la línea de información dice «SOLO LECTURA».
+
+UN PNG CON EL sRGB DE PHOTOSHOP EMBEBIDO (bloque iCCP, «sRGB IEC61966-2.1» de HP) se edita: identify no lo expone como perfil (GV-156) y es sRGB. Para probar un perfil que no es sRGB hubo que asignarlo con ImageMagick: la tapa exportada desde Photoshop traía sRGB aunque el original fuera de otro perfil.
+
+IMÁGENES GRANDES (06/12/2026). DECISIÓN CERRADA (Alberto): el tope de Qt (AR-02, punto 6) se deja como está; no se agrega QT_IMAGEIO_MAXALLOC al StartupEnvironment. Una figura de libro no llega ni cerca, y una de más de 33 Mpx es una imagen especial que se prepara antes de traerla al proyecto.
+
+Lo que cambia es el aviso. Cuando `Image.Load` falla, `MotivoNoCarga` pregunta a identify las medidas del primer cuadro (`Exec … To`, GV-20); si pasan de `m_Constantes.TOPE_PIXELES_IMAGEN` (33 554 432 píxeles), el mensaje da las medidas, los megapíxeles, el tope y el ancho que alcanza para una figura (`RES_PX_VERDE`, 1300 px), y remite a gbArte. Si no pasa el tope o no se pudo medir, sale el error de Qt como antes. El texto de Qt se guarda antes de llamar a `MotivoNoCarga`, que hace su propio Try.
+
+PROBADO (06/12/2026). En l-JENSEN, fig-45908.jpg da: «La figura mide 7760 × 4751 px (36,9 megapíxeles) y el retocador abre hasta 33,6 megapíxeles.» con la sugerencia de 1300 px de ancho.
+
+AVISO AL ABRIR EL PROYECTO. DECISIÓN CERRADA (Alberto, 06/12/2026). Al llenar la lista, `PoblarComboImagenes` carga la primera figura (apartado 4); si esa figura no abre o se abre solo para ver, el aviso sale con el proyecto recién abierto, sin que nadie la haya elegido. Se deja así a propósito: las figuras pueden haber llegado a `media/` desde afuera de la aplicación, y conviene enterarse en ese momento. No se pasa a un aviso silencioso en la línea de información.
+
+**Relaciones:** vinculo:SC-27,vinculo:SC-76,vinculo:GV-20,vinculo:GV-156,vinculo:AR-01,vinculo:AR-02
+
 ---
 
 ## RF — Referencia de API
@@ -10951,7 +10991,7 @@ Medido con ImageMagick 6.9.12-98 Q16, sobre imágenes reales de Califa y Duek y 
 6. `identify -format '%[colorspace]'` devuelve `sRGB`, `CMYK` o `Gray`; es lo que decide la conversión.
 7. La tapa web en JPEG (SC-81), sobre la tapa de Duek: `-resize '800x>' -strip -quality 85` da 800×1187 y 229 KB; `-resize '600x>' -strip -quality 80`, 600×890 y 117 KB (en PNG a 800 px, 1,1 MB). Dos corridas separadas por `sleep 2` dan el mismo sha256: no hay fecha guardada, tampoco con segundos de diferencia. En pantalla, Alberto no distingue la de 600 de la de 800 (02/11/2026).
 
-**Relaciones:** apoya:SC-76,apoya:SC-81
+**Relaciones:** apoya:SC-76,apoya:SC-81,vinculo:AR-03
 
 ### GV-157 — Pandoc: \index[…]{…} en el .md es LaTeX en línea entero; solo lo rompen un % y una llave sin cerrar
 
@@ -12589,3 +12629,179 @@ El formato es el mismo: `<ruta>:<línea>:<columna>: error: …`, con la ruta tal
 5. EN MINT, CON UN LIBRO REAL (Alberto, 30/11/2026). Con jing desinstalado del sistema y el de `/opt/jing` puesto por `integridad.sh`, los 9 canónicos de Duek dan «✓ válido contra el RNG», y también el canónico del libro ensamblado: el mismo resultado que con el jing de apt.
 
 **Relaciones:** apoya:SC-95,vinculo:GV-XML-02,vinculo:SC-53
+
+---
+
+## AR — gbArte
+
+gbArte: la app de código abierto para las imágenes de tapas y folletos de libros (recorte, rotación, balance, CMYK y gris para imprenta, RGB para pantalla). Decisiones y comportamientos medidos de sus herramientas (Gambas, ImageMagick, Ghostscript, perfiles ICC).
+
+### AR-01 — gbArte: retocador de imágenes para tapas y folletos, con destinos de impresión FOGRA y la conversión de color fuera de Gambas
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbArte (en diseño) / Gambas 3.22 / gb.qt6 / ImageMagick 6.9.12-98 / Ghostscript 10.02.1 / Linux Mint 22 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 06/12/2026). El diseño de módulos y formularios sigue en debate: ver el pendiente.
+
+PROPÓSITO. Dejar Photoshop, que hoy corre en una máquina virtual de VirtualBox, para el trabajo con las imágenes de tapas y folletos de libros. gbArte trata imágenes; no compone tapas. Es una app independiente de gbpublisher (sin proyecto ni base) y de código abierto.
+
+LO QUE HACE
+
+- Las operaciones del retocador de gbpublisher (recortar, rotar, cambiar el tamaño, balance, normalizar, enfocar, quitar motas, deshacer). Balance y Normalizar alcanzan también para las fotos malas en gris: sin Niveles ni Curvas.
+- Abrir un PDF y rasterizar la página elegida.
+- Guardar en el destino elegido: CMYK o gris para imprenta, RGB para pantalla.
+- Un cuentagotas que da los valores CMYK (o K) del archivo que se va a entregar, en un panel de información a la derecha. El panel es general: muestra lo de la herramienta activa. El cuentagotas actúa por clic.
+- Nombres de archivo: `[0-9a-zA-Z-]`, sin raya al principio (ImageMagick y Ghostscript la leerían como una opción). Se abre cualquier nombre; guardar uno que no cumple pasa a «Guardar como».
+
+LOS DESTINOS. Nombres comunes, no nombres de perfil. El destino es parte del documento: lo usan el cuentagotas y el guardado. Todos de la edición ISO 12647-2:2004 («hagamos las cosas bien, según el estándar»: FOGRA y no el SWOP v2 que Alberto usaba en Photoshop).
+
+    CMYK para papel ilustración brillante o mate   ISO Coated v2 (ECI), FOGRA39
+    CMYK para cartulina                            ISO Coated v2 (ECI), FOGRA39
+    CMYK para papel obra blanco                    PSO Uncoated ISO12647 (ECI), FOGRA47
+    CMYK para papel obra ahuesado (libros)         ISO Uncoated Yellowish (ECI), FOGRA30
+    Gris para interior (una tinta)                 perfil de gris propio, curva de Dot Gain 20 %
+    RGB para pantalla                              sRGB
+
+- La cartulina de las tapas va casi siempre laminada en polipropileno mate: el laminado no cambia la separación. El perfil de laminado mate (FOGRA56) es de la edición 2013 y queda para cuando una imprenta lo pida.
+- La correspondencia vive en `destinos.conf`, no en el código: pasar a la edición 2013 (FOGRA51/52) es cambiar ese archivo.
+
+LA RECETA DE COLOR (AR-03, AR-04)
+
+- Perfil de origen siempre explícito, después el de destino.
+- Colorimétrico relativo con compensación de punto negro, siempre explícito. Es el de Photoshop; ImageMagick sin -intent usa perceptual.
+- Perfil embebido en la salida; ppp del documento declarados; transparencia conservada solo en un PNG RGB cuyo original la tenía; CMYK, gris y JPG aplanados sobre blanco.
+
+LA ARQUITECTURA (AR-02)
+
+- Gambas carga solo una copia de trabajo PNG sRGB de 8 bits. Nunca abre un CMYK, un perfil ni una imagen de 16 bits: `gb.image` los convierte mal o los pierde.
+- Lo que guarda Gambas no sale nunca tal cual. La conversión la hacen scripts de engine/ con ImageMagick y Ghostscript, lanzados con una consola que se muestra y oculta (el modelo de gbpublisher, SC-13): `abrir.sh` (copia de trabajo, ppp y transparencia del original; el crudo CMYK si el original es CMYK), `exportar.sh` (la receta), `medir.sh` (la misma conversión a un crudo de 8 bits; sin consola) y `rasterizar_pdf.sh`.
+- El cuentagotas lee el píxel del crudo con Seek: es instantáneo, y como el crudo sale del mismo comando que el archivo, el número es el del archivo.
+- Un CMYK abierto: si solo se recortó o rotó, `exportar.sh` aplica esas operaciones con ImageMagick sobre el original, sin pérdida; un ajuste tonal avisa que se reconvierte.
+- Destino gris: el visor muestra la copia desaturada (solo pantalla); la conversión real es la del perfil.
+- Ghostscript y no poppler para rasterizar un PDF: conserva el negro puro (AR-05).
+
+LOS PERFILES (AR-06)
+
+- Ninguno de Adobe: su licencia no es libre.
+- Los tres CMYK de la ECI los baja el instalador de `eci_offset_2009.zip`, verifica su huella sha256 y los extrae (camino A, Alberto, 06/12/2026). Así gbArte no redistribuye los dos que no traen permiso.
+- El sRGB libre (ArgyllCMS, el de TeX Live) va dentro de gbArte con su aviso de copyright: gbArte no depende de TeX Live.
+
+DEPENDENCIAS DEL .deb: ghostscript e imagemagick, declaradas; gbArte no hereda nada de gbpublisher.
+
+**Relaciones:** vinculo:AR-02,vinculo:AR-03,vinculo:AR-04,vinculo:AR-05,vinculo:AR-06,vinculo:SC-13,vinculo:SC-76,vinculo:SC-117,vinculo:GV-156
+
+**PENDIENTE:** 1. DISEÑO DE MÓDULOS Y FORMULARIOS, en debate (propuesta del 06/12/2026): m_Documento (original, copia de trabajo en ~/.gbarte/trabajo/, destino, ppp, cambios, deshacer, registro de operaciones geométricas), m_Operaciones (el núcleo de m_GestionImagenes), m_Destinos (destinos.conf), m_Gotero, m_PanelInfo, m_Engine (patrón m_Lanzadora), m_Nombres; FMain, FAjustesBalance, FAjustesRecortar, FAjustesTamanio (con ppp y tamaño impreso), FPaginaPDF (miniaturas con gb.poppler solo para mostrar).
+
+2. PERFIL DE GRIS PROPIO. Generar un perfil de gris libre con la curva de Dot Gain 20 % y validarlo contra la planilla de Photoshop (AR-04): tiene que dar los mismos 10 valores.
+
+3. INSTALADOR. Bajar eci_offset_2009.zip, verificar la huella (AR-06), extraer los tres perfiles; avisar si el enlace cambió.
+
+4. REPOSITORIO. .gitignore con los perfiles de Adobe que Alberto tiene en gbArte/perfiles/ para pruebas. Licencia de gbArte, sin decidir.
+
+Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
+
+### AR-02 — gb.image con gb.qt6: Image.Load abre un CMYK sin su perfil; Image.Save escribe RGB de 8 bits a 96 ppp, con alfa y sin perfil; Desaturate deja RGB
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22 / gb.image / gb.image.effect / gb.qt6 (Qt 6.4) / ImageMagick 6.9.12-98 para medir / Linux Mint 22 · **Verificado:** 2026-12
+
+MEDIDO en Mint (06/12/2026, MT1 de gbArte, script gbs3 con gb.image, gb.image.effect y gb.qt6):
+
+1. CMYK. `Image.Load` abre un JPG CMYK con perfil (Coated FOGRA39) sin error, pero no usa el perfil: el parche de piel #E0AC8A, que convertido por perfil vuelve como 225 172 136, queda 223 157 131 (el verde corrido 15). Guardado con `Image.Save` en PNG: sRGB con alfa, sin perfil, 96 ppp.
+
+2. RESOLUCIÓN. Un PNG de 300 ppp (118,11 px/cm), abierto, rotado y guardado con `Image.Save`, sale a 96 ppp (37,8 px/cm) y con un canal alfa que no tenía. La imagen de Gambas no conserva la resolución declarada.
+
+3. PERFIL. `Image.Save` no escribe el perfil de la imagen original.
+
+4. GRIS. `Desaturate` + `Save` deja un PNG RGB con alfa y los tres canales iguales, no un gris de un canal. Los valores: los grises neutros, la piel, el crema y el marrón quedan como los convierte Photoshop; los colores saturados quedan más oscuros. Medido como K después de convertir ese gris con Dot Gain 20 %, contra la conversión de Photoshop: rojo #FF0000 74 contra 58, verde #00A651 71 contra 52, azul #0000FF 89 contra 80.
+
+5. LECTURA DE UN CRUDO. Leer un píxel de un archivo CMYK crudo de 8 bits con Open, Seek y Read de Byte: 0,03 ms, y el valor es exactamente el que da ImageMagick.
+
+CONSECUENCIA: una imagen que no es sRGB de 8 bits no se guarda con `Image.Save` sin cambiarla. En gbArte, Gambas solo trabaja sobre una copia sRGB y la salida la escribe ImageMagick (AR-01). En gbpublisher, el retocador abre esas figuras solo para ver (SC-117). Los 96 ppp no afectan el PDF de gbpublisher: todas las figuras entran con width (GV-66 no se dispara).
+
+6. TOPE DE Qt. MEDIDO en Mint (06/12/2026, MT5 de gbArte, Qt 6.4): `Image.Load` no abre una imagen que ocupe más de 128 MiB en memoria, a 4 bytes por píxel: unos 33,5 megapíxeles. 5790 × 5790 (33,52 Mpx) abre; 5800 × 5800 (33,64 Mpx) da «Unable to load image». El caso real: fig-45908.jpg, 7760 × 4751 a 900 ppp (36,9 Mpx), un JPG sRGB de 8 bits sano. Con la variable de entorno QT_IMAGEIO_MAXALLOC=1024 (en MiB) abren las tres. Lo que cuenta es la imagen abierta, no el archivo: un JPG chico en disco puede pasar el tope.
+
+DATO DE REFERENCIA (Alberto, 06/12/2026): 15 figuras de un libro real llegan a 4,3 Mpx como máximo; la mayoría en gris de 8 bits, de 1299 px de ancho (300 ppp en la caja de 11 cm).
+
+**Relaciones:** apoya:AR-01,apoya:SC-117,vinculo:GV-66
+
+### AR-03 — ImageMagick 6: sin -intent convierte en perceptual, y sin un perfil de origen explícito el perfil de destino se asigna en lugar de convertir
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** ImageMagick 6.9.12-98 Q16 / lcms2 / contenedor Ubuntu 24.04 y Linux Mint 22 · **Verificado:** 2026-12
+
+MEDIDO con ImageMagick 6.9.12-98 Q16 (contenedor Ubuntu 24.04 y Mint, 06/12/2026).
+
+1. INTENT. Sin `-intent`, `-profile` convierte en perceptual: la columna «sin -intent» de la planilla del MT2 es idéntica a la de perceptual en los 10 parches. `-intent` y `-black-point-compensation` son ajustes: van antes del `-profile` que convierte.
+
+2. PERFIL DE ORIGEN. Un PNG sRGB guarda el sRGB estándar como bloque sRGB y no como perfil ICC (GV-156, punto 5): leído de vuelta, no tiene perfil. Con `convert muestrario.png -profile DotGain20.icc`, el perfil de destino se ASIGNA en lugar de convertir: el archivo quedó RGB con el perfil de gris pegado y K 50 donde Photoshop da 59. Con `-profile sRGB.icc` antes del de destino, convierte bien: gris de un canal con K 59.
+
+3. CON ORIGEN EXPLÍCITO, la conversión a un perfil de gris ya escribe un gris de un canal, con o sin `-type Grayscale`.
+
+4. `identify -format '%[profile:icc]'` devuelve vacío para ese PNG, con un aviso por stderr (GV-156).
+
+REGLA: en toda conversión, el perfil de origen va explícito y el intent también.
+
+**Relaciones:** apoya:AR-01,vinculo:GV-156,vinculo:AR-04
+
+### AR-04 — ImageMagick contra Photoshop: con el mismo perfil y relativo + BPC, el CMYK difiere 1 % o menos salvo las sombras profundas; el gris Dot Gain 20 % es idéntico
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** ImageMagick 6.9.12-98 Q16 / Photoshop en Windows 7 (VirtualBox) / perfiles de Adobe, ECI y TeX Live / Linux Mint 22 · **Verificado:** 2026-12
+
+MEDIDO (Alberto, 06/12/2026, MT2 y MT4 de gbArte). Diez parches sRGB (#808080, #404040, #C0C0C0, #000000, #E0AC8A, #FF0000, #0000FF, #00A651, #F5E6C8, #4B2E1F) leídos con el panel Info de Photoshop y calculados con ImageMagick con el mismo perfil.
+
+EL PHOTOSHOP DE REFERENCIA. Ajustes de color: RGB sRGB IEC61966-2.1, CMYK U.S. Web Coated (SWOP) v2, Gris Dot Gain 20 %. Alberto creía trabajar en Coated FOGRA39: el diálogo y el perfil.csf exportado dicen SWOP v2.
+
+CMYK, SWOP v2:
+
+- Colorimétrico relativo + BPC: 1 % o menos en 8 parches; 2 % en #404040 (C 66 contra 68) y 3 % en #000000 (72 68 67 88 contra 75 68 67 90). Los desvíos están en las sombras más profundas. Hipótesis, sin medir: la compensación de punto negro de lcms y la del motor de Adobe no son idénticas.
+- Perceptual: mejor en las sombras (1 % como máximo) pero hasta 6 % en los saturados (#00A651: 82 12 93 1 contra 83 6 96 1). Descartado.
+
+GRIS, Dot Gain 20 % (perfil extraído del perfil.csf de Photoshop): los 10 parches idénticos (59 82 31 100 35 58 80 52 12 85).
+
+sRGB: el sRGB.icc de TeX Live (ArgyllCMS) y el de Photoshop (HP) dan los mismos valores en los 10 parches, en CMYK y en gris.
+
+FOGRA39: el FOGRA39L_coated.icc de TeX Live (generado con colord) separa distinto que el Coated FOGRA39 de Adobe: #808080 da 51 41 41 17 contra 48 39 39 21; #4B2E1F, 60 79 87 59 contra 44 69 76 68. El ISO Coated v2 de la ECI y el de Adobe parten de la misma caracterización y quedan cerca (1 a 3 % en 9 parches), salvo el azul #0000FF: 95 100 0 0 contra 93 75 0 0.
+
+CONSECUENCIA: la receta de gbArte es colorimétrico relativo + BPC con origen explícito (AR-03). Lo validado es la receta, no un perfil.
+
+**Relaciones:** apoya:AR-01,vinculo:AR-03,vinculo:AR-06
+
+### AR-05 — Ghostscript rasteriza una página de PDF directo a CMYK y conserva el 100 % K; por pdftocairo y RGB el negro pasa a cuatro tintas
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Ghostscript 10.02.1 / poppler-utils (pdftocairo) / LuaLaTeX / ImageMagick 6.9.12-98 / Linux Mint 22 · **Verificado:** 2026-12
+
+MEDIDO en Mint (06/12/2026, MT3 de gbArte, Ghostscript 10.02.1). PDF de prueba de dos páginas compilado con LuaLaTeX: la 1 con texto en 100 % K (`\color[cmyk]{0,0,0,1}`), la 2 con un recuadro 60 C 40 M.
+
+1. `gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=tiff32nc -r300 -dFirstPage=1 -dLastPage=1`: máximos por canal 0 0 0 100. El negro queda puro. 0,17 s.
+2. `pdftocairo -png -r 300` y después a CMYK con perfil: máximos 70 67 60 80. El negro de texto pasa a cuatro tintas.
+3. Solo la página 2 con -dFirstPage=2 -dLastPage=2: 60 40 0 0, exacto.
+4. El crudo CMYK de 8 bits de una imagen de 6000 × 4000 con ImageMagick: 0,82 s y 92 MB.
+
+CONSECUENCIA: gbArte rasteriza los PDF con Ghostscript, y gb.poppler queda solo para mostrar las miniaturas.
+
+**Relaciones:** apoya:AR-01
+
+### AR-06 — Licencias de los perfiles ICC: los de Adobe no son libres; del paquete ECI 2009 solo PSO Uncoated ISO12647 trae permiso de redistribución; el sRGB de TeX Live es libre
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** eci_offset_2009.zip (2009-05-29) / perfiles de Adobe de Photoshop / TeX Live 2023 colorprofiles · **Verificado:** 2026-12
+
+REVISADO el 06/12/2026, en la etiqueta cprt de cada perfil, en las fichas PDF del paquete de la ECI y en la licencia publicada por Adobe.
+
+ADOBE (Coated FOGRA39, Uncoated FOGRA29, U.S. Web Coated SWOP v2, Dot Gain 20 %). La licencia permite distribuirlos solo de las formas que enumera, prohíbe modificarlos y exige que el usuario final acepte el contrato de Adobe. Debian la consideró no libre (debian-legal, noviembre de 2005). No van en un proyecto de código abierto.
+
+ECI, `eci_offset_2009.zip` (16,6 MB; sha256 e4537702b825ef14c3eb930f68df0a73550220b832bdda4bd812dcf3fe966306). La página de descargas no publica licencia.
+
+    PSO_Uncoated_ISO12647_eci.icc   sha256 e170a59fbf26e7845c62b07e95901b1ef3335a664c03e7ef48ddb84fa08337be
+        permiso explícito: puede usarse, embeberse, intercambiarse y compartirse sin restricción; no puede alterarse ni venderse sin permiso escrito de la ECI
+    ISOcoated_v2_eci.icc            sha256 128dc02f7246cc3807af0323695379f64151a8f27a587736acc59f8b6ce894b8
+        solo «(c) 2000-2006 Heidelberger Druckmaschinen AG. All Rights Reserved.»
+    ISOuncoatedyellowish.icc        sha256 1da8611a83588453251ce6486d82ed08374e749fb04953301d3beea9b130bea8
+        solo «(c) 2000-2002 Heidelberger Druckmaschinen AG, All Rights Reserved.»
+
+La edición 2013: para PSO Coated v3 el registro del ICC dice que puede usarse, embeberse e intercambiarse sin restricción.
+
+TeX LIVE (paquete colorprofiles): `sRGB.icc` viene de ArgyllCMS, con una licencia de tipo MIT (Graeme W. Gill): redistribuible con su aviso. `FOGRA39L_coated.icc` declara estar libre de restricciones conocidas, pero separa distinto que el de Adobe (AR-04).
+
+CONSECUENCIA (AR-01): el instalador de gbArte baja el paquete de la ECI y verifica su huella; el sRGB libre va dentro de gbArte.
+
+**Relaciones:** apoya:AR-01,vinculo:AR-04
+
+**PENDIENTE:** Sin pedir permiso escrito a la ECI para incluir ISO Coated v2 e ISO Uncoated Yellowish. Si llegara, el instalador deja de bajarlos.

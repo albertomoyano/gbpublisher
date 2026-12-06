@@ -8,6 +8,9 @@
 ' Depende de: gb.image, gb.image.effect, componente gráfico (gb.qt6).
 '             NO USA gb.image.io (INCOMPATIBLE CON qt5) NI gb.image.imlib.
 ' Regla usr : FIGURAS EN /media, MINÚSCULA, PREFIJO fig- OBLIGATORIO.
+' Protección: UNA FIGURA EN CMYK, CON UN PERFIL QUE NO ES sRGB O DE MÁS DE 8 BITS
+'             SE ABRE SOLO PARA VER (SC-117). gb.image LA CONVIERTE SIN PERFIL Y
+'             Image.Save DESCARTA EL PERFIL (AR-02): GUARDARLA PISARÍA EL ORIGINAL.
 ' ============================================
 
 ' --- 0. ESTADO RAÍZ (LA "RAÍZ" DE LA QUE CUELGA CADA BOTÓN) ---
@@ -18,6 +21,8 @@ Private $bModify As Boolean           ' HAY CAMBIOS SIN GUARDAR EN LA FIGURA ACT
 Private $sModo As String              ' "" (NORMAL) O "recorte" (ARRASTRE DIBUJA SELECCIÓN)
 Private $sArchivoActual As String     ' NOMBRE DEL fig-* CARGADO (SIN RUTA)
 Private $sFirmaMedia As String        ' FOTO DEL CONTENIDO DE /media PARA DETECTAR CAMBIOS
+Private $bSoloLectura As Boolean      ' LA FIGURA CARGADA NO SE PUEDE MODIFICAR NI GUARDAR (SC-117)
+Private $sMotivoSoloLectura As String ' POR QUÉ: SE MUESTRA AL INTENTAR MODIFICARLA
 
 ' ============================================
 ' Función   : ResetearEstado
@@ -34,6 +39,8 @@ Public Sub ResetearEstado()
   $bModify = False
   $sModo = ""
   $sArchivoActual = ""
+  $bSoloLectura = False
+  $sMotivoSoloLectura = ""
 
   ' --- 1.1 VACIAR ESTADO DEL REFRESCO EN CALIENTE ---
   ' SIN ESTO, EL PRIMER TICK DESPUÉS DE ABRIR OTRO PROYECTO COMPARABA CONTRA LA
@@ -71,8 +78,9 @@ Public Sub RefrescarVisor()
   FMain.pbImagen.Image = $hImage
   AjustarFitVentana()
 
-  ' --- 3. ACTUALIZAR TEXTO INFORMATIVO (NOMBRE Y DIMENSIONES) ---
+  ' --- 3. ACTUALIZAR TEXTO INFORMATIVO (NOMBRE, DIMENSIONES Y, SI CORRESPONDE, SOLO LECTURA) ---
   FMain.txtInfoImagen.Text = $sArchivoActual & "  —  " & $hImage.W & " x " & $hImage.H & " px"
+  If $bSoloLectura Then FMain.txtInfoImagen.Text = FMain.txtInfoImagen.Text & "  —  " & ("SOLO LECTURA")
 
   ' --- 4. RECALCULAR SEMÁFORO (FUNCIÓN PURA DEL ANCHO EN PX) ---
   ActualizarSemaforo()
@@ -134,6 +142,142 @@ Public Function HayImagenCargada() As Boolean
 End
 
 ' ============================================
+' Función   : PuedeModificar
+' Propósito : GUARD DE PRECONDICIÓN DE TODA OPERACIÓN QUE CAMBIA LA IMAGEN O LA GUARDA:
+'             HAY IMAGEN CARGADA Y NO ESTÁ EN SOLO LECTURA (SC-117).
+' Parámetros: (NINGUNO)
+' Retorna   : Boolean — True SI SE PUEDE MODIFICAR; False SI NO (YA AVISÓ)
+' ============================================
+Public Function PuedeModificar() As Boolean
+
+  ' --- 1. DEBE HABER IMAGEN (HayImagenCargada YA AVISA) ---
+  If Not HayImagenCargada() Then Return False
+
+  ' --- 2. SOLO LECTURA: AVISAR CON EL MOTIVO Y NEGAR ---
+  If $bSoloLectura Then
+    m_Sonido.sonar("Error")
+    Message.Warning(("Esta figura se abrió solo para ver.") & Chr(10) & Chr(10) & $sMotivoSoloLectura)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : MotivoNoCarga
+' Propósito : EXPLICAR POR QUÉ Image.Load NO ABRIÓ UNA FIGURA CUANDO EL MOTIVO ES
+'             EL TOPE DE MEMORIA DE Qt (AR-02): 128 MiB, 4 BYTES POR PÍXEL. EL TOPE
+'             SE DEJA COMO ESTÁ A PROPÓSITO: UNA FIGURA DE LIBRO NO LO NECESITA
+'             (SC-117, IMÁGENES GRANDES).
+' Parámetros: sRuta As String — RUTA COMPLETA DE LA FIGURA
+' Retorna   : String — EL MENSAJE CON LAS MEDIDAS; "" SI NO PASA EL TOPE O NO SE
+'             PUDO MEDIR (EL LLAMADOR MUESTRA ENTONCES EL ERROR DE Qt)
+' ============================================
+Private Function MotivoNoCarga(sRuta As String) As String
+
+  ' --- 0. INICIALIZACIÓN DE VARIABLES ---
+  Dim sSalida As String
+  Dim aMedidas As String[]
+  Dim fAncho As Float
+  Dim fAlto As Float
+  Dim fMegapixeles As Float
+  Dim fTope As Float
+
+  ' --- 1. MEDIDAS DEL PRIMER CUADRO CON identify (GV-20: Exec … To LEE stdout) ---
+  Try Exec ["identify", "-format", "%w %h", sRuta & "[0]"] To sSalida
+  If Error Then Return ""
+  aMedidas = Split(Trim(sSalida), " ")
+  If aMedidas.Count <> 2 Then Return ""
+  Try fAncho = CFloat(aMedidas[0])
+  If Error Then Return ""
+  Try fAlto = CFloat(aMedidas[1])
+  If Error Then Return ""
+
+  ' --- 2. ¿PASA EL TOPE? EN Float: EL PRODUCTO PUEDE NO ENTRAR EN UN Integer ---
+  If fAncho * fAlto <= m_Constantes.TOPE_PIXELES_IMAGEN Then Return ""
+
+  ' --- 3. EL MENSAJE: MEDIDAS, TOPE Y LO QUE ALCANZA PARA UNA FIGURA DE LIBRO ---
+  fMegapixeles = fAncho * fAlto / 1000000
+  fTope = m_Constantes.TOPE_PIXELES_IMAGEN / 1000000
+  Return Subst(("La figura mide &1 × &2 px (&3 megapíxeles) y el retocador abre hasta &4 megapíxeles."),
+    CStr(CInt(fAncho)), CStr(CInt(fAlto)), Format(fMegapixeles, "0.0"), Format(fTope, "0.0")) & Chr(10) & Chr(10) &
+    Subst(("Para una figura de libro alcanzan &1 px de ancho (300 ppp en una caja de 11 cm). Reducila antes de traerla al proyecto (gbArte)."),
+    CStr(m_Constantes.RES_PX_VERDE))
+
+End
+
+' ============================================
+' Función   : MotivoSoloLectura
+' Propósito : DECIDIR SI UNA FIGURA SE ABRE SOLO PARA VER, CONSULTANDO CON identify
+'             SU ESPACIO DE COLOR, SU PROFUNDIDAD Y SU PERFIL (SC-117). gb.image LA
+'             CONVIERTE SIN PERFIL AL ABRIRLA Y Image.Save ESCRIBE RGB DE 8 BITS SIN
+'             PERFIL (AR-02): GUARDAR ESTAS FIGURAS PISARÍA EL ORIGINAL CON OTROS COLORES.
+' Parámetros: sRuta As String — RUTA COMPLETA DE LA FIGURA
+' Retorna   : String — EL MOTIVO, LISTO PARA MOSTRAR; "" SI SE PUEDE EDITAR
+' ============================================
+Private Function MotivoSoloLectura(sRuta As String) As String
+
+  ' --- 0. INICIALIZACIÓN DE VARIABLES ---
+  Dim sSalida As String
+  Dim sEspacio As String
+  Dim sProfundidad As String
+  Dim sPerfil As String
+  Dim iSep1 As Integer
+  Dim iSep2 As Integer
+  Dim iProfundidad As Integer
+  Dim sAviso As String
+
+  sAviso = ("El retocador la guardaría en RGB de 8 bits y sin perfil, con los colores cambiados. Tratala con un programa que respete el color (gbArte) y volvé a abrirla.")
+
+  ' --- 1. CONSULTAR A identify: ESPACIO|PROFUNDIDAD|PERFIL, DEL PRIMER CUADRO ---
+  ' Exec ... To LEE SOLO stdout (GV-20): EL AVISO DE identify CUANDO NO HAY PERFIL
+  ' VA A stderr Y NO ENSUCIA LA SALIDA (GV-156). EL PERFIL VA ÚLTIMO PORQUE SU
+  ' DESCRIPCIÓN ES TEXTO LIBRE
+  Try Exec ["identify", "-format", "%[colorspace]|%[depth]|%[profile:icc]", sRuta & "[0]"] To sSalida
+
+  ' --- 2. SIN RESPUESTA: NO SE PUEDE SABER QUÉ ES; SE PROTEGE EL ORIGINAL ---
+  ' Error SE MIRA ENSEGUIDA DEL Try (RC-GM-02): LA SALIDA VACÍA O SIN LOS DOS
+  ' SEPARADORES TAMBIÉN CUENTA COMO SIN RESPUESTA
+  If Error Then Return ("No se pudo verificar el espacio de color de la figura con identify.") & Chr(10) & sAviso
+  sSalida = Trim(sSalida)
+  iSep1 = String.InStr(sSalida, "|")
+  If iSep1 = 0 Then Return ("No se pudo verificar el espacio de color de la figura con identify.") & Chr(10) & sAviso
+  iSep2 = String.InStr(sSalida, "|", iSep1 + 1)
+  If iSep2 = 0 Then Return ("No se pudo verificar el espacio de color de la figura con identify.") & Chr(10) & sAviso
+
+  ' --- 3. SEPARAR LOS TRES CAMPOS ---
+  sEspacio = String.Mid(sSalida, 1, iSep1 - 1)
+  sProfundidad = String.Mid(sSalida, iSep1 + 1, iSep2 - iSep1 - 1)
+  sPerfil = String.Mid(sSalida, iSep2 + 1)
+
+  ' --- 4. CMYK: gb.image LA ABRE SIN SU PERFIL (AR-02) ---
+  If sEspacio = "CMYK" Then
+    Return ("La figura está en CMYK.") & Chr(10) & sAviso
+  Endif
+
+  ' --- 5. MÁS DE 8 BITS POR CANAL: gb.image TRABAJA EN 8 ---
+  ' POR VALOR Y NO POR IGUALDAD CON "8": UN PNG DE PALETA DA 1, 2 O 4 (MEDIDO:
+  ' EL MUESTRARIO DE 10 COLORES DA 4) Y SE EDITA SIN PÉRDIDA
+  Try iProfundidad = CInt(sProfundidad)
+  If Error Then Return ("No se pudo verificar la profundidad de la figura con identify.") & Chr(10) & sAviso
+  If iProfundidad > 8 Then
+    Return Subst(("La figura tiene &1 bits por canal."), sProfundidad) & Chr(10) & sAviso
+  Endif
+
+  ' --- 6. PERFIL QUE NO ES sRGB: Image.Save LO DESCARTA ---
+  ' SIN PERFIL SE TOMA COMO sRGB, IGUAL QUE receta_color_srgb (SC-76). EL sRGB
+  ' ESTÁNDAR DE UN PNG NO SE EXPONE COMO PERFIL (GV-156): QUEDA VACÍO Y PASA
+  If sPerfil <> "" And If String.InStr(String.LCase(sPerfil), "srgb") = 0 Then
+    Return Subst(("La figura tiene el perfil de color «&1»."), sPerfil) & Chr(10) & sAviso
+  Endif
+
+  ' --- 7. NADA QUE PROTEGER ---
+  Return ""
+
+End
+
+' ============================================
 ' Función   : PushUndo
 ' Propósito : APILAR UNA COPIA DEL ESTADO ACTUAL ANTES DE UNA OPERACIÓN DESTRUCTIVA.
 ' Parámetros: (NINGUNO)
@@ -183,6 +327,8 @@ Public Function CargarImagen() As Boolean
 
   ' --- 0. INICIALIZACIÓN DE VARIABLES ---
   Dim sRuta As String
+  Dim sMensaje As String
+  Dim sErrorQt As String
 
   ' --- 1. VALIDACIÓN: DEBE HABER SELECCIÓN EN EL COMBO ---
   If FMain.cmbImagenes.Index < 0 Then Return False
@@ -196,9 +342,16 @@ Public Function CargarImagen() As Boolean
 
   Try $hImage = Image.Load(sRuta)
   If Error Then
+    ' EL TEXTO DE Qt SE GUARDA ANTES: MotivoNoCarga HACE SU PROPIO Try Y LO PISARÍA.
+    ' EL MENSAJE: EL DEL TOPE DE Qt SI LA FIGURA LO PASA (AR-02), SI NO EL DE Qt
+    sErrorQt = Error.Text
+    sMensaje = MotivoNoCarga(sRuta)
+    If sMensaje = "" Then sMensaje = ("No se pudo cargar la imagen:") & Chr(10) & sErrorQt
     m_Sonido.sonar("Error")
-    Message.Error(("No se pudo cargar la imagen:") & Chr(10) & Error.Text)
+    Message.Error(sMensaje)
     $hImage = Null
+    $bSoloLectura = False
+    $sMotivoSoloLectura = ""
     RefrescarVisor()
     Return False
   Endif
@@ -208,8 +361,19 @@ Public Function CargarImagen() As Boolean
   $hUndoStack = New Image[]
   $sModo = ""
 
-  ' --- 5. REFRESCAR VISTAS Y CONFIRMAR CARGA EXITOSA ---
+  ' --- 5. ¿SOLO PARA VER? (SC-117): CMYK, MÁS DE 8 BITS O PERFIL QUE NO ES sRGB ---
+  $sMotivoSoloLectura = MotivoSoloLectura(sRuta)
+  $bSoloLectura = ($sMotivoSoloLectura <> "")
+
+  ' --- 6. REFRESCAR VISTAS (EL TEXTO INFORMATIVO DICE SI ES SOLO LECTURA) ---
   RefrescarVisor()
+
+  ' --- 7. AVISAR UNA VEZ AL ABRIRLA EN SOLO LECTURA; LA CARGA IGUAL SE CONCRETÓ ---
+  If $bSoloLectura Then
+    m_Sonido.sonar("Warning")
+    Message.Warning(("Esta figura se abre solo para ver.") & Chr(10) & Chr(10) & $sMotivoSoloLectura)
+  Endif
+
   Return True
 
 End
@@ -223,8 +387,8 @@ End
 ' ============================================
 Public Sub ConvertirAEscalaDeGrises()
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. APILAR ESTADO PARA DESHACER ---
   PushUndo()
@@ -328,8 +492,8 @@ End
 ' ============================================
 Public Sub RotarIzquierda()
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. APILAR ESTADO PARA DESHACER ---
   PushUndo()
@@ -358,8 +522,8 @@ End
 ' ============================================
 Public Sub RotarDerecha()
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. APILAR ESTADO PARA DESHACER ---
   PushUndo()
@@ -425,6 +589,8 @@ Public Sub BorrarImagenDisco()
     $bModify = False
     $hUndoStack = New Image[]
     $sArchivoActual = ""
+    $bSoloLectura = False
+    $sMotivoSoloLectura = ""
 
     ' REPOBLAR DESDE DISCO (YA SIN EL ARCHIVO BORRADO); CARGA LA PRIMERA SI QUEDAN
     PoblarComboImagenes()
@@ -451,8 +617,8 @@ Public Sub GuardarCambios()
   Dim sRuta As String
   Dim sExt As String
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. SIN CAMBIOS: NADA QUE GUARDAR (SOLO SONIDO, SIN VENTANA) ---
   If Not $bModify Then
@@ -623,8 +789,8 @@ End
 ' ============================================
 Public Sub EnfocarImagen()
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. APILAR ESTADO PARA DESHACER ---
   PushUndo()
@@ -654,8 +820,8 @@ End
 ' ============================================
 Public Sub NormalizarImagen()
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. APILAR ESTADO PARA DESHACER ---
   PushUndo()
@@ -684,8 +850,8 @@ End
 ' ============================================
 Public Sub QuitarMotasImagen()
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. APILAR ESTADO PARA DESHACER ---
   PushUndo()
@@ -868,6 +1034,8 @@ Public Sub PoblarComboImagenes(Optional bPreservarSeleccion As Boolean = False)
     $hUndoStack = New Image[]
     $sModo = ""
     $sArchivoActual = ""
+    $bSoloLectura = False
+    $sMotivoSoloLectura = ""
     RefrescarVisor()
     Return
   Endif
@@ -1011,8 +1179,8 @@ End
 ' ============================================
 Public Sub AplicarResize(iAncho As Integer, iAlto As Integer)
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. VALIDACIÓN DE ENTRADA: DIMENSIONES ÚTILES ---
   If iAncho < 1 Or If iAlto < 1 Then Return
@@ -1046,8 +1214,8 @@ End
 ' ============================================
 Public Sub AplicarRecorte(iX As Integer, iY As Integer, iAncho As Integer, iAlto As Integer)
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  If Not HayImagenCargada() Then Return
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not PuedeModificar() Then Return
 
   ' --- 2. VALIDACIÓN DE ENTRADA: REGIÓN ÚTIL ---
   If iAncho < 1 Or If iAlto < 1 Then Return
