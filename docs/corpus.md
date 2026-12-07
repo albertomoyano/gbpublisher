@@ -12509,6 +12509,65 @@ MEDIDO:
 
 **Relaciones:** apoya:SC-95,vinculo:SC-77,vinculo:GV-158,vinculo:GV-159,vinculo:GV-160
 
+### GV-239 — gb.image: RotateLeft, RotateRight, Balance y Normalize modifican la imagen en su lugar (los giros devuelven el mismo objeto); Copy y Stretch devuelven otra. RotateLeft gira en sentido antihorario
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.image / gb.image.effect / gb.qt5 / contenedor Ubuntu 24.04 (Xvfb); Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
+
+MEDIDO con el mt7 de gbArte (`minitests/mt7.gbs`): en el contenedor, Gambas 3.19 con gb.qt5, y en Mint, Gambas 3.22.2 con gb.qt6 (Alberto, 06/12/2026). Las dos corridas dan lo mismo. Imagen de 3 × 2 gris con un píxel rojo en 0,0:
+
+    RotateLeft      original CAMBIADA (2x3)  resultado 2x3, rojo en 0,2  mismo objeto: sí
+    RotateRight     original CAMBIADA (2x3)  resultado 2x3, rojo en 1,0  mismo objeto: sí
+    Copy(x,y,w,h)   original intacta         resultado 2x2               mismo objeto: no
+    Stretch         original intacta         resultado 6x4               mismo objeto: no
+    Balance         original CAMBIADA        (no devuelve imagen)
+    Normalize       original CAMBIADA        (no devuelve imagen)
+
+1. EN SU LUGAR. `RotateLeft` y `RotateRight` cambian la imagen sobre la que se llaman y devuelven esa misma imagen. `Balance` y `Normalize` (gb.image.effect) también la cambian. `Copy` y `Stretch` dejan la original intacta y devuelven otra. `Desaturate` también modifica en su lugar. `Sharpen` y `Despeckle`, NO: devuelven otra imagen (GV-241). Esta entrada decía, sin haberlo medido, que se usaban igual que `Balance`; el mt8 lo desmintió el 06/12/2026.
+
+2. SENTIDO DE LOS GIROS. `RotateLeft` es antihorario: el rojo de 0,0 pasa a 0,2, igual que con `-rotate -90` de ImageMagick. `RotateRight` es horario: pasa a 1,0, igual que `-rotate 90`.
+
+CONSECUENCIA: una pila de deshacer tiene que guardar copias. Si apila la imagen y después le aplica una de estas operaciones, el estado apilado cambia también. El retocador de gbpublisher ya lo hace bien: `PushUndo` apila `$hImage.Copy()`, y el balance apila `$hTemp.Copy()`. En gbArte, `m_Operaciones` trabaja siempre sobre una copia y asigna el resultado (`hNueva = hNueva.RotateLeft()`): vale igual si el giro devuelve el mismo objeto o uno nuevo.
+
+**Relaciones:** apoya:AR-01,vinculo:AR-02,vinculo:GV-241
+
+### GV-240 — Una propiedad que la clase no tiene, en un .form, compila y falla recién al cargar el formulario: Button no tiene Toggle; para un botón que queda apretado está ToggleButton
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.qt5 / contenedor Ubuntu 24.04 (Xvfb); ToggleButton usado en Gambas 3.22 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
+
+MEDIDO en el contenedor (Gambas 3.19, gb.qt5, 06/12/2026), al armar FMain de gbArte. El `.form` tenía un `Button` con `Toggle = True`.
+
+1. `gbc3 -a` compiló sin error ni aviso.
+2. Al arrancar, la carga de FMain dio `FMain.?.0: #11: Unknown symbol 'Toggle' in class 'Button'`. Bajo Xvfb el error quedó en un diálogo y el programa no siguió: parecía colgado.
+
+Con `ToggleButton` (sin `Toggle`, el control ya queda apretado y su `Value` dice si lo está) carga y anda: así quedó la consola de gbArte, y Alberto la usa en Mint con Gambas 3.22.
+
+REGLA: una propiedad escrita a mano en un `.form` no la controla el compilador. Se prueba arrancando el programa, no compilándolo. Lo que arma el IDE no tiene este problema: ofrece solo las propiedades que existen.
+
+**Relaciones:** vinculo:AR-01
+
+### GV-241 — gb.image.effect: Sharpen y Despeckle devuelven otra imagen y no tocan la original (llamados sin asignar no hacen nada); Desaturate modifica en su lugar; Sharpen acepta un número que regula la intensidad
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.image.effect / gb.qt5 / contenedor Ubuntu 24.04 (Xvfb); Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
+
+MEDIDO con el mt8 de gbArte (`minitests/mt8.gbs`): en el contenedor, Gambas 3.19 con gb.qt5, y en Mint, Gambas 3.22.2 con gb.qt6 (Alberto, 06/12/2026). Las dos corridas dan exactamente los mismos números.
+
+1. `Sharpen` devuelve otra imagen y la original queda intacta. Sobre un borde gradual (de 200 a 50 en 10 px, valores de x 12 a 27):
+
+    antes          200 200 200 200 185 170 155 140 125 110 95 80 65 50 50 50
+    Sharpen()      200 200 200 201 185 170 155 140 125 110 95 80 65 48 50 50
+    Sharpen(2)     200 202 206 212 191 172 155 140 125 109 94 77 58 37 43 47
+    Sharpen(4)     203 207 211 218 196 177 158 141 125 108 91 72 53 31 38 42
+
+   El valor por omisión casi no se nota; el número regula la intensidad. Qué mide ese número no está verificado en la documentación.
+
+2. `Despeckle` devuelve otra imagen y la original queda intacta. Sobre una imagen gris con 358 motas blancas: la original sigue con 358, el resultado tiene 0.
+
+3. `Desaturate` modifica en su lugar y devuelve la misma imagen (como `Balance` y `Normalize`, GV-239).
+
+CONSECUENCIA: `$hImage.Sharpen()` o `$hImage.Despeckle()` sin asignar no hacen nada. Era el error de gbArte («Enfocar y Motas no se ven», Alberto, 06/12/2026) y del retocador de gbpublisher: en `m_GestionImagenes`, `EnfocarImagen` y `QuitarMotasImagen` llamaban sin asignar. Alberto aplicó el parche el 06/12/2026: `Try $hImage = $hImage.Sharpen()` y `Try $hImage = $hImage.Despeckle()`. `PushUndo` ya apilaba una copia, así que deshacer no cambia. Asignar el resultado vale igual si alguna versión modificara en su lugar.
+
+**Relaciones:** apoya:AR-01,vinculo:GV-239,vinculo:SC-117
+
 ---
 
 ## GV-XML — Comportamientos verificados XML
@@ -12658,7 +12717,9 @@ LOS DESTINOS. Nombres comunes, no nombres de perfil. El destino es parte del doc
     CMYK para cartulina                            ISO Coated v2 (ECI), FOGRA39
     CMYK para papel obra blanco                    PSO Uncoated ISO12647 (ECI), FOGRA47
     CMYK para papel obra ahuesado (libros)         ISO Uncoated Yellowish (ECI), FOGRA30
-    Gris para interior (una tinta)                 perfil de gris propio, curva de Dot Gain 20 %
+    Gris para obra ahuesado (una tinta)            gris propio, canal negro de ISO Uncoated Yellowish
+    Gris para obra blanco (una tinta)              gris propio, canal negro de PSO Uncoated ISO12647
+    Gris para ilustración (una tinta)              gris propio, canal negro de ISO Coated v2
     RGB para pantalla                              sRGB
 
 - La cartulina de las tapas va casi siempre laminada en polipropileno mate: el laminado no cambia la separación. El perfil de laminado mate (FOGRA56) es de la edición 2013 y queda para cuando una imprenta lo pida.
@@ -12673,29 +12734,130 @@ LA RECETA DE COLOR (AR-03, AR-04)
 LA ARQUITECTURA (AR-02)
 
 - Gambas carga solo una copia de trabajo PNG sRGB de 8 bits. Nunca abre un CMYK, un perfil ni una imagen de 16 bits: `gb.image` los convierte mal o los pierde.
-- Lo que guarda Gambas no sale nunca tal cual. La conversión la hacen scripts de engine/ con ImageMagick y Ghostscript, lanzados con una consola que se muestra y oculta (el modelo de gbpublisher, SC-13): `abrir.sh` (copia de trabajo, ppp y transparencia del original; el crudo CMYK si el original es CMYK), `exportar.sh` (la receta), `medir.sh` (la misma conversión a un crudo de 8 bits; sin consola) y `rasterizar_pdf.sh`.
+- Lo que guarda Gambas no sale nunca tal cual. La conversión la hacen scripts de engine/ con ImageMagick y Ghostscript, lanzados con una consola que se muestra y oculta (el modelo de gbpublisher, SC-13): `abrir.sh` (copia de trabajo, y lo medido del original en `original.txt`), `exportar.sh` (la receta), `medir.sh` (la misma conversión a un crudo de 8 bits; sin consola) y `rasterizar_pdf.sh`.
 - El cuentagotas lee el píxel del crudo con Seek: es instantáneo, y como el crudo sale del mismo comando que el archivo, el número es el del archivo.
-- Un CMYK abierto: si solo se recortó o rotó, `exportar.sh` aplica esas operaciones con ImageMagick sobre el original, sin pérdida; un ajuste tonal avisa que se reconvierte.
+- Sin operaciones de tono, la salida sale siempre del original, en cualquier espacio de color: rotar, recortar y cambiar el tamaño no necesitan convertir el color, y `exportar.sh` las reproduce con ImageMagick sobre el original, en el mismo orden. Así un original de 16 bits conserva su profundidad hasta la conversión, y un CMYK que va a otro papel se convierte desde el CMYK original, con una sola conversión y sin pasar por RGB. (Alberto lo decidió para CMYK el 06/12/2026; el engine lo extiende a todo original.) Balance, Normalizar, Enfocar y Motas obligan a reconvertir desde la copia de trabajo, y avisan al aplicarse.
 - Destino gris: el visor muestra la copia desaturada (solo pantalla); la conversión real es la del perfil.
+- Sin la operación «Grises» del retocador de gbpublisher (Alberto, 06/12/2026). `Desaturate` oscurece los colores saturados (AR-02, punto 4: el rojo da K 74 contra 58) y obligaría a exportar desde la copia de trabajo. Para ver y entregar en gris se elige un destino de gris.
 - Ghostscript y no poppler para rasterizar un PDF: conserva el negro puro (AR-05).
 
 LOS PERFILES (AR-06)
 
 - Ninguno de Adobe: su licencia no es libre.
 - Los tres CMYK de la ECI los baja el instalador de `eci_offset_2009.zip`, verifica su huella sha256 y los extrae (camino A, Alberto, 06/12/2026). Así gbArte no redistribuye los dos que no traen permiso.
-- El sRGB libre (ArgyllCMS, el de TeX Live) va dentro de gbArte con su aviso de copyright: gbArte no depende de TeX Live.
+- El sRGB es el de Ghostscript, `/usr/share/color/icc/ghostscript/srgb.icc` (paquete libgs-common): da los mismos números que el de TeX Live y el de Photoshop (AR-06). El instalador lo copia como `sRGB.icc`. gbArte no lleva ningún perfil ni depende de TeX Live.
 
-DEPENDENCIAS DEL .deb: ghostscript e imagemagick, declaradas; gbArte no hereda nada de gbpublisher.
+DEPENDENCIAS DEL .deb: ghostscript (trae libgs-common, con el sRGB), imagemagick, python3-pil, unzip (lo usa el instalador) y fonts-ibm-plex (la fuente de la consola; gbArte no lleva las fuentes como gbpublisher: vienen en ese paquete de Ubuntu), declaradas; gbArte no hereda nada de gbpublisher. Python se llama siempre con `python3 -I` (AR-07).
 
-**Relaciones:** vinculo:AR-02,vinculo:AR-03,vinculo:AR-04,vinculo:AR-05,vinculo:AR-06,vinculo:SC-13,vinculo:SC-76,vinculo:SC-117,vinculo:GV-156
+EL GRIS (AR-07, decisión del 06/12/2026): un gris por papel, generado del canal negro del perfil CMYK de ese papel por `generar_gris.py`, en la máquina del usuario. No el Dot Gain 20 % de Photoshop.
 
-**PENDIENTE:** 1. DISEÑO DE MÓDULOS Y FORMULARIOS, en debate (propuesta del 06/12/2026): m_Documento (original, copia de trabajo en ~/.gbarte/trabajo/, destino, ppp, cambios, deshacer, registro de operaciones geométricas), m_Operaciones (el núcleo de m_GestionImagenes), m_Destinos (destinos.conf), m_Gotero, m_PanelInfo, m_Engine (patrón m_Lanzadora), m_Nombres; FMain, FAjustesBalance, FAjustesRecortar, FAjustesTamanio (con ppp y tamaño impreso), FPaginaPDF (miniaturas con gb.poppler solo para mostrar).
+EL DISEÑO (06/12/2026). DECISIÓN CERRADA (Alberto), después del debate de la propuesta.
 
-2. PERFIL DE GRIS PROPIO. Generar un perfil de gris libre con la curva de Dot Gain 20 % y validarlo contra la planilla de Photoshop (AR-04): tiene que dar los mismos 10 valores.
+UN DOCUMENTO POR VEZ, Y EL ABIERTO ES EL ORIGINAL
 
-3. INSTALADOR. Bajar eci_offset_2009.zip, verificar la huella (AR-06), extraer los tres perfiles; avisar si el enlace cambió.
+- gbArte abre una imagen por vez. Lo abierto es el original: la fuente de la copia de trabajo y del camino sin pérdida. Lo guardado es una salida, no otro documento.
+- El original no se sobrescribe nunca. El primer «Guardar» pide nombre y carpeta y propone `<original>-<destino>.<ext>`, con la regla de nombres. Los siguientes escriben esa misma salida sin preguntar. Cambiar de destino vuelve a pedir nombre: es otra conversión y no pisa la del destino anterior.
+- La barra de título muestra el original, la salida y el destino (`tapa-original.jpg → tapa-cartulina.jpg · CMYK para cartulina`).
+- Reabrir una salida es abrir un original más.
 
-4. REPOSITORIO. .gitignore con los perfiles de Adobe que Alberto tiene en gbArte/perfiles/ para pruebas. Licencia de gbArte, sin decidir.
+FORMATOS (sin TIFF)
+
+    CMYK y gris   entrada JPG, PDF        salida JPG
+    RGB           entrada JPG, PNG, PDF   salida JPG, o PNG si el original tiene transparencia
+
+El PDF es solo de entrada. Se rasteriza la página completa (MediaBox, lo que Ghostscript usa sin otra indicación), sin opción de caja; el resultado entra por `abrir.sh` como un original más.
+
+- Se rasteriza con la BASE del destino elegido (quinto campo de `destinos.conf`): en CMYK, su perfil; en gris, el perfil CMYK del papel del que sale ese gris, y de ahí a gris con la conversión de siempre (el 100 % K llega como K 100); en RGB, sRGB.
+- CAMBIAR DE DESTINO CON UN PDF ABIERTO VUELVE A RASTERIZAR la página con la base nueva (Alberto, 06/12/2026). Convertir el CMYK de un papel al de otro lleva el 100 % K a cuatro tintas (AR-05, punto 6). Se reemplaza solo el original interno: el registro sigue valiendo, porque las medidas en píxeles no cambian. Con una foto CMYK no: convertir es lo esperado, como en Photoshop.
+
+IMÁGENES QUE PASAN EL TOPE DE Qt (AR-02, punto 6). `abrir.sh` arma una copia reducida hasta entrar en el tope, con la misma proporción y el mismo tamaño impreso, y avisa al abrir con las medidas y los ppp resultantes. La reducción queda en el registro como un cambio de tamaño: un CMYK reducido sigue por el camino sin pérdida.
+
+LA CARPETA DE TRABAJO, `~/.gbarte/trabajo/`, se vacía al abrir otro documento:
+
+    trabajo.png                       copia sRGB de 8 bits que ve y edita Gambas
+    documento.conf                    original (ruta, formato, espacio, ppp, transparencia), destino, salida, registro
+    original.txt                      lo que `abrir.sh` midió del original: medidas, espacio, tipo, profundidad, perfil, ppp, transparencia, formato y la reducción, si la hubo
+    medida-<versión>-<destino>.raw    crudo del gotero
+
+Cada edición sube la versión del documento; eso invalida el crudo del gotero sin borrar nada a mano. No hay crudo del original: `medir.sh` hace la misma conversión que la exportación, desde la misma fuente, y el número del gotero es el del archivo.
+
+MÓDULOS
+
+- `m_Documento`: estado del documento, versión, destino, salida, ppp, cambios sin guardar (SC-06), deshacer, registro de operaciones.
+- `m_Operaciones`: el núcleo de `m_GestionImagenes` sin media/, sin fig- y sin el combo. Cada operación sube la versión y queda en el registro como de geometría (rotar, recortar, tamaño) o de tono (el resto). Ninguna toca la imagen del documento: trabaja sobre una copia y la entrega a `m_Documento.Registrar` con su línea; unas operaciones de gb.image modifican en su lugar y otras devuelven otra imagen (GV-239, GV-241). Normalizar y Motas van directo; Enfocar abre `FAjustesEnfocar`, con intensidad y vista previa, como Balance. `RotateLeft` se anota «rotar -90» y `RotateRight`, «rotar 90». La primera operación de tono pregunta antes de aplicarse solo si la copia de trabajo pierde algo del original (CMYK, gris, más de 8 bits o un perfil que no es sRGB).
+- `m_Destinos`: lee `destinos.conf` (id, nombre, tipo, perfil y base; los formatos de salida salen del tipo).
+- `m_Gotero` (hecho, 06/12/2026): el botón Cuentagotas lo prende; el puntero es una cruz y un clic izquierdo mide. El crudo se llama `medida-<versión>-<destino>.raw`; si no es de la versión y el destino actuales, se borra el anterior y `medir.sh` corre sin consola (`EjecutarSilencioso`). Si las medidas de `MEDIDAS` no son las de la copia de trabajo, no se muestra ningún número. El píxel se lee con Seek (posición Long). En el panel: C M Y K en porcentaje, K en gris (100 % − valor), R G B y hexadecimal en RGB. El punto queda marcado (círculo blanco con borde negro). Después de un cambio de imagen o de destino, el panel pide medir de nuevo: no mide solo. Probado en el contenedor contra ImageMagick sobre el archivo exportado, en el mismo píxel: C 22 M 100 Y 13 K 35 y K 80, iguales.
+- `m_PanelInfo`: pares propiedad/valor de la herramienta activa.
+- `m_Lanzadora`: la de gbpublisher (SC-53), mismos nombres.
+- `m_Nombres`: la regla `[0-9a-zA-Z-]`, sin raya al principio.
+- `m_InicioCierre`: rutas y control de los perfiles al arrancar. `RutaRecursos()` como en gbpublisher (SC-11): `.hidden/` desde el IDE, `/usr/share/gbarte/` instalado. `RutaPerfiles()`: `/usr/share/gbarte/perfiles/` instalado y `~/.gbarte/perfiles/` desde el IDE, armada una vez con `preparar_perfiles.sh` (Alberto, 06/12/2026). Si falta un perfil, avisa cuál y cómo prepararlo.
+
+FORMULARIOS: `FMain` (ver LA VENTANA); `FAjustesEnfocar` (Alberto, 06/12/2026: un deslizador de 1 a 50 que se divide por 10, el argumento de `Sharpen`, GV-241; abre con la vista previa a 1,0; lo que se ve es lo que se aplica; Cancelar o Escape la descartan); `FAjustesBalance`, `FAjustesRecortar` y `FAjustesTamanio`, de gbpublisher, contra `m_Documento` y `m_Operaciones`, sin íconos y sin el semáforo de las figuras de libro; `FPaginaPDF` (miniaturas con gb.poppler y resolución).
+
+- `FAjustesRecortar`: un DrawingArea con la imagen ajustada; el rótulo da las medidas en px y en cm a los ppp del documento.
+- `FAjustesTamanio`: una escala de 1 a 200 % y una casilla «Mantener el tamaño impreso (cambian los ppp)», marcada al abrir. Marcada, los ppp cambian en la misma proporción (lo que hace la reducción por el tope); sin marcar, se conservan y cambia el tamaño impreso. Sin ppp declarados, la casilla se apaga: solo cambian los píxeles.
+
+engine/ (en `.hidden/engine/`): `comun.sh` (receta de color, perfiles, registro y la conversión que comparten exportar y medir), `abrir.sh`, `rasterizar_pdf.sh`, `exportar.sh`, `medir.sh` (la misma conversión que exportar, a un crudo), `preparar_perfiles.sh` y `generar_gris.py` (los dos los usa el instalador).
+
+PERFILES en `/usr/share/gbarte/perfiles/`: todos los arma el instalador con `preparar_perfiles.sh` (los tres de la ECI, el sRGB copiado de Ghostscript y los tres grises). `destinos.conf` se lee al lado de engine/: `comun.sh` calcula `DIR_RECURSOS` con `readlink -f` sobre sí mismo, como en gbpublisher (SC-11), y sirve igual instalado y desde el IDE. La carpeta de perfiles se cambia con la variable GBARTE_PERFILES: `m_Lanzadora` la antepone a cada línea que tipea, con `m_InicioCierre.RutaPerfiles()`; el arnés la usa con su carpeta de prueba.
+
+REPOSITORIO Y LICENCIA (Alberto, 06/12/2026)
+
+- Repositorio: github.com/albertomoyano/gbArte, rama main. La copia de trabajo es ~/05_Proyectos/gbArte. El empuje lo hace Alberto.
+- Licencia: GPL-3.0 (no la BSL 1.1 de gbpublisher). El texto en LICENSE, el de /usr/share/common-licenses/GPL-3 (sha256 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986).
+- No viaja nada de terceros: los perfiles de la ECI, el sRGB y los grises los arma el instalador en cada máquina (AR-06).
+- Las carpetas del diseño, minitests/ y perfiles/ (con perfiles de Adobe, el paquete de la ECI y copias de figuras de libros), están fuera del repositorio por .gitignore y se borran cuando avance la app.
+
+EL ENGINE, PROBADO (06/12/2026). Los scripts de `.hidden/engine/` pasaron las 37 pruebas de `pruebas/arnes-engine.sh` en el contenedor (Ubuntu 24.04) y en Mint 22; con act-168 son 42, que pasan en el contenedor y en Mint; con act-169, 43 (la salida sin ppp declarados y con tono, AR-03 punto 5), que pasan en el contenedor: se agregaron el PDF para un destino gris, el motivo y la solución del cambio de papel con un PDF, y `preparar_perfiles.sh` desde `destinos.conf` (esta última, solo si está el paquete de la ECI: `GBARTE_ECI_ZIP`). El arnés genera sus propias entradas: sRGB, CMYK con y sin perfil, RGB de gama ancha, gris, 16 bits, transparencia, giro EXIF, una imagen de 7760 × 4751 y un PDF compilado con LuaLaTeX. Corre con `GBARTE_PERFILES` apuntando a una carpeta armada con `preparar_perfiles.sh`. Lo que fijó:
+
+- SALIDA = COPIA. Si el original es un JPG que ya está en el destino (mismo tipo y misma descripción de perfil), el registro está vacío, la salida es JPG y los ppp coinciden, la salida es una copia del original: no se recomprime de gusto.
+- PERFILES DE ORIGEN SUPUESTOS. Un CMYK sin perfil se toma como ISO Coated v2 (FOGRA39); un gris sin perfil, como gris sRGB; un RGB sin perfil, como sRGB.
+- GIRO EXIF. `abrir.sh` y la exportación aplican `-auto-orient`; la salida no lleva la etiqueta (`+profile '!icc,*'` deja solo el perfil ICC), así ningún visor la vuelve a girar.
+- JPG. Calidad 95, sin submuestreo de color (`-sampling-factor 1x1`, 4:4:4).
+- PPP. 0 significa los del original, no los 96 de Gambas (AR-02); si el original no los declara, 72.
+- ESCRITURA. A un temporal y después `mv`: una salida a medias no pisa la anterior.
+- FRENOS. Salida igual al original, PNG en CMYK o gris, destino inexistente, línea desconocida en el registro, página de PDF inexistente.
+- REPRODUCIBLE. Dos exportaciones iguales dan el mismo archivo.
+- GOTERO. `medir.sh` imprime `MEDIDAS <ancho>x<alto> <canales>`; el crudo da lo mismo que la conversión directa (5 32 42 5 en los dos).
+
+EL REGISTRO DE OPERACIONES, una línea por operación, en el orden en que se aplicaron:
+
+    rotar 90 | rotar -90
+    recortar <ancho> <alto> <x> <y>
+    tamano <ancho> <alto>
+    tono <nombre>
+
+Una sola línea `tono` hace que la salida salga de la copia de trabajo.
+
+`destinos.conf` (en `.hidden/`, instalado en `/usr/share/gbarte/`), una línea por destino: `id|nombre|tipo|perfil|base`, con tipo `cmyk`, `gris` o `rgb`. La base es el perfil con que se rasteriza un PDF: el mismo en CMYK, el CMYK del papel en gris, sRGB en RGB. Un destino sin base frena (`leer_destino`).
+
+LA VENTANA (06/12/2026). DECISIONES DE ALBERTO sobre la propuesta, tocadas por él en el IDE.
+
+- MENÚ «Archivo»: Abrir archivo (Ctrl+O), Guardar (Ctrl+S), Guardar como… (Ctrl+Shift+S), Deshacer (Ctrl+Z), Cerrar la aplicación (Ctrl+Q). «Acerca de… → gbArte»: versión, licencia, repositorio y carpeta de perfiles. Esas acciones no tienen botón.
+- BARRA, con íconos que eligió Alberto en `iconos/`, sin texto y sin foco por Tab: girar a la izquierda y a la derecha, Recortar, Tamaño, Balance, Normalizar, Enfocar, Motas, Ajustar a la ventana (`btnFITinWindows`), Cuentagotas (ToggleButton) y, a la derecha, el combo de destino.
+- CENTRO: un Splitter con el visor y el panel de información, con el reparto fijo 5:2 (`spTrabajo_Resize` vuelve a ponerlo, GV-171).
+- EL VISOR es un DrawingArea propio: gbArte calcula la escala y el desplazamiento (pantalla = desplazamiento + píxel × escala), y con ellos `PixelEnVista` traduce un clic a un píxel para el cuentagotas, sin depender de una API de ImageView que no está verificada.
+- ZOOM (Alberto, 06/12/2026: «hace falta para mirar detalles»). La rueda acerca y aleja de a 1,25 con centro en el puntero, desde el ajuste a la ventana hasta 3200 %; alejar más allá del ajuste vuelve a ajustar. Se desplaza arrastrando con el botón del medio, o con el izquierdo si el cuentagotas está apagado. `btnFITinWindows` vuelve a ajustar, y una imagen de otras medidas (otro documento, un giro, un recorte) se ajusta sola. Se dibuja solo la parte visible: `Paint.DrawImage(imagen, x, y, ancho, alto, 1.0, Rect(...))`, el último argumento es el rectángulo de origen. El panel muestra la vista («ajustada · 46 %», «175 %»). MEDIDO (3.19, eventos reales con xdotool): `MouseWheel` da `Mouse.Delta` +1 o -1 por paso; `Mouse.Middle` y `Mouse.Left` dicen el botón, también en `MouseMove`; con el puntero quieto, el píxel bajo él no cambia al acercar y alejar; un arrastre de 80 × 40 px de pantalla a 175 % desplaza 45,7 × 22,9 px de imagen.
+- CORRECCIÓN: la primera versión del visor no tenía zoom, y act-169 lo anotó entre las decisiones de Alberto. No lo fue: Claude lo dejó afuera por el comentario de que casi no trabajaba con la resolución visual. Alberto pidió el zoom el 06/12/2026.
+- LA CONSOLA, abajo y fuera del Splitter, con 144 px de alto fijo; al ocultarla, el Splitter ocupa el lugar. Empieza oculta; se muestra cuando la lanzadora corre un script y con el botón «Consola» (ToggleButton, GV-240) de la barra de estado. Igual a la de gbpublisher (Alberto, 06/12/2026): IBM Plex Mono 12, fondo RGB 45 30 20, letra RGB 230 220 210, y en el `.form` Blink, CursorStyle Underline y ShowLink, como TerminalViewProyecto. Fuente y colores explícitos (GV-42).
+- LA VENTANA abre maximizada y sin los botones del marco (minimizar, maximizar, cerrar): `m_Ventana.FijarBotones(Me)` en `Form_Show` (SC-20), el módulo de gbpublisher sin cambios, con gb.desktop.x11. Los tres diálogos de ajustes también: su salida es Cancelar o Escape.
+- MIENTRAS CORRE UN SCRIPT se apagan la barra (con el combo: con un PDF, cambiar de destino lanza un script) y Abrir, Guardar, Guardar como y Deshacer. «Cerrar la aplicación» queda: Salir controla el script en curso.
+- EL ENTORNO: las 17 líneas `StartupEnvironment` de gbpublisher en el `.project` (modo claro, Fusion, gb.qt6, X11, GV-172).
+
+SALIR, un solo camino, como gbWeb (SC-84). El menú llama a `Me.Close`; `Form_Close` frena el evento y llama a `Salir`, que no sale con un script en curso ni con cambios sin guardar que no se quieran descartar, mata el bash de la consola con `DetenerBashEnCurso` y termina con `Quit` (GV-174). `DetenerBashEnCurso` es el de gbpublisher: `Kill` repetido con `Wait 0.05` hasta 20 veces mientras el proceso siga corriendo. Con un solo `Kill` seguido de `Quit`, gbArte se colgaba al salir en Mint, también sin abrir ninguna imagen (Alberto, 06/12/2026); en el contenedor no se colgaba. Con `DetenerBashEnCurso`, Alberto lo probó en Mint con y sin documento abierto: sale.
+
+PROBADO EN GAMBAS (06/12/2026), en el contenedor (Gambas 3.19, gb.qt5, Xvfb), con un módulo de prueba que no se entrega y maneja la ventana por código: abrir un CMYK, girar, recortar y exportar a obra blanco; abrir un sRGB, normalizar, exportar y deshacer; pasar a un destino gris (la salida anterior no se pisa, y un PNG o un nombre que no cumple la regla se rechazan con su motivo); abrir un PDF y cambiar de destino.
+
+- La salida de la ventana es idéntica byte a byte a la de `exportar.sh` con el mismo registro.
+- La imagen que ve Gambas después de girar y recortar coincide con la de ImageMagick con las mismas operaciones: 0 píxeles distintos.
+- Con un PDF, al cambiar de destino la página se rasteriza de nuevo, la anterior se borra y el negro sale 0 0 0 100.
+- Abrir un PDF pide por ahora la página y los ppp con `InputBox`, hasta `FPaginaPDF`.
+
+**Relaciones:** vinculo:AR-02,vinculo:AR-03,vinculo:AR-04,vinculo:AR-05,vinculo:AR-06,vinculo:SC-13,vinculo:SC-76,vinculo:SC-117,vinculo:GV-156,vinculo:AR-07,vinculo:SC-20,vinculo:SC-84,vinculo:GV-171,vinculo:GV-172,vinculo:GV-174,vinculo:GV-239,vinculo:GV-240,vinculo:GV-241
+
+**PENDIENTE:** 1. INSTALADOR. El núcleo ya está: `preparar_perfiles.sh <zip> <carpeta>` verifica la huella del paquete y de cada perfil (AR-06), extrae los tres de la ECI, copia el sRGB de Ghostscript y genera los tres grises (AR-07); antes comprueba Pillow ImageCms, unzip y libgs-common. Falta: bajar eci_offset_2009.zip, avisar si el enlace cambió, llamar a `preparar_perfiles.sh` sobre /usr/share/gbarte/perfiles/, y la desinstalación (dpkg no conoce esos archivos: el instalador la ofrece o el .deb los borra en postrm).
+
+2. `FPaginaPDF`: miniaturas con gb.poppler, página y resolución. Reemplaza al `InputBox` provisorio.
 
 Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
 
@@ -12721,7 +12883,9 @@ CONSECUENCIA: una imagen que no es sRGB de 8 bits no se guarda con `Image.Save` 
 
 DATO DE REFERENCIA (Alberto, 06/12/2026): 15 figuras de un libro real llegan a 4,3 Mpx como máximo; la mayoría en gris de 8 bits, de 1299 px de ancho (300 ppp en la caja de 11 cm).
 
-**Relaciones:** apoya:AR-01,apoya:SC-117,vinculo:GV-66
+7. LAS OPERACIONES. Los giros, `Balance` y `Normalize` modifican la imagen en su lugar; `Copy` y `Stretch` devuelven otra. `RotateLeft` es `-rotate -90` de ImageMagick y `RotateRight`, `-rotate 90`. Medido en 3.19 y en 3.22.2 con gb.qt6: GV-239.
+
+**Relaciones:** apoya:AR-01,apoya:SC-117,vinculo:GV-66,vinculo:GV-239
 
 ### AR-03 — ImageMagick 6: sin -intent convierte en perceptual, y sin un perfil de origen explícito el perfil de destino se asigna en lugar de convertir
 
@@ -12737,7 +12901,9 @@ MEDIDO con ImageMagick 6.9.12-98 Q16 (contenedor Ubuntu 24.04 y Mint, 06/12/2026
 
 4. `identify -format '%[profile:icc]'` devuelve vacío para ese PNG, con un aviso por stderr (GV-156).
 
-REGLA: en toda conversión, el perfil de origen va explícito y el intent también.
+5. LA UNIDAD DE LA RESOLUCIÓN (06/12/2026, contenedor). Desde un PNG en píxeles por centímetro, como el que escribe Gambas (37,79 px/cm), `-units Undefined -density 72` deja la salida a 72 PÍXELES POR CENTÍMETRO: unos 183 ppp. Tampoco la borran `-density 72 -units Undefined`, `-strip`, `+density` ni `+set units`. La borra `-set units Undefined -density 72`: 72 sin unidad. Pasaba en gbArte cuando el original no declaraba resolución y había un ajuste de tono (la salida sale de la copia de trabajo). `comun.sh` usa ahora `-set units`; el arnés lo prueba.
+
+REGLA: en toda conversión, el perfil de origen va explícito y el intent también. Para dejar la resolución sin declarar, `-set units Undefined`.
 
 **Relaciones:** apoya:AR-01,vinculo:GV-156,vinculo:AR-04
 
@@ -12777,6 +12943,14 @@ MEDIDO en Mint (06/12/2026, MT3 de gbArte, Ghostscript 10.02.1). PDF de prueba d
 
 CONSECUENCIA: gbArte rasteriza los PDF con Ghostscript, y gb.poppler queda solo para mostrar las miniaturas.
 
+5. PERFIL DE SALIDA (06/12/2026, arnés de engine, Ghostscript 10.02.1). Al darle a `tiff32nc` el perfil del destino con `-sOutputICCProfile` solo, el texto en 100 % K salió en cuatro tintas: máximos 74 69 62 76 (medido en el contenedor). El CMYK del PDF entra con el perfil CMYK por defecto de Ghostscript, que no es el de salida, y se convierte. Con `-sDefaultCMYKProfile` igual a `-sOutputICCProfile` no hay conversión: 0 0 0 100, en el contenedor y en Mint, y sigue así después de abrir, girar y exportar.
+
+REGLA: para rasterizar a CMYK, `-sDefaultCMYKProfile` y `-sOutputICCProfile` llevan el mismo perfil, el del destino. En RGB, `png16m` con `-sOutputICCProfile`.
+
+6. DE UN PAPEL A OTRO (06/12/2026, arnés de engine, contenedor). La página con texto en 100 % K rasterizada para ilustración (ISO Coated v2) y exportada a obra blanco (PSO Uncoated ISO12647), convirtiendo de CMYK a CMYK con relativo + BPC: máximos 84 65 64 90, cuatro tintas. Rasterizada de nuevo directamente para obra blanco: 0 0 0 100. Para un destino gris se rasteriza en CMYK con el perfil del papel (la base del destino) y la exportación a gris da K 100.
+
+REGLA: un PDF se rasteriza para el destino; al cambiar de destino se rasteriza otra vez (AR-01).
+
 **Relaciones:** apoya:AR-01
 
 ### AR-06 — Licencias de los perfiles ICC: los de Adobe no son libres; del paquete ECI 2009 solo PSO Uncoated ISO12647 trae permiso de redistribución; el sRGB de TeX Live es libre
@@ -12800,8 +12974,58 @@ La edición 2013: para PSO Coated v3 el registro del ICC dice que puede usarse, 
 
 TeX LIVE (paquete colorprofiles): `sRGB.icc` viene de ArgyllCMS, con una licencia de tipo MIT (Graeme W. Gill): redistribuible con su aviso. `FOGRA39L_coated.icc` declara estar libre de restricciones conocidas, pero separa distinto que el de Adobe (AR-04).
 
-CONSECUENCIA (AR-01): el instalador de gbArte baja el paquete de la ECI y verifica su huella; el sRGB libre va dentro de gbArte.
+CONSECUENCIA (AR-01): el instalador de gbArte baja el paquete de la ECI y verifica su huella. El sRGB tampoco viaja: se toma el de Ghostscript (abajo).
 
-**Relaciones:** apoya:AR-01,vinculo:AR-04
+LOS PERFILES DE GRIS (AR-07, 06/12/2026). Se derivan de los perfiles CMYK de la ECI, y dos de ellos no traen permiso. Por eso no van en gbArte: el instalador los genera en la máquina del usuario, con los perfiles que acaba de bajar. Tampoco se usa el Dot Gain 20 % de Adobe.
+
+EL sRGB DE GHOSTSCRIPT (06/12/2026). `/usr/share/color/icc/ghostscript/srgb.icc`, del paquete libgs-common (10.02.1 en Ubuntu 24.04 y Mint 22). Descripción «Artifex Software sRGB ICC Profile», cprt «Copyright Artifex Software 2011». El archivo copyright de Debian no le da una licencia aparte: lo cubre la general del paquete, AGPL-3+. gbArte no lo redistribuye: el instalador lo copia en la máquina del usuario, desde el paquete que ya está instalado, así que su licencia no condiciona a gbArte. Da los mismos números que el sRGB de TeX Live: el arnés pasa las 37 pruebas con uno y con otro. El de TeX Live deja de usarse.
+
+**Relaciones:** apoya:AR-01,vinculo:AR-04,vinculo:AR-07
 
 **PENDIENTE:** Sin pedir permiso escrito a la ECI para incluir ISO Coated v2 e ISO Uncoated Yellowish. Si llegara, el instalador deja de bajarlos.
+
+### AR-07 — El gris de una tinta sale del canal negro del perfil CMYK del papel: generar_gris.py lo mide con lcms, el resultado es reproducible y se genera en la máquina del usuario
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Pillow 10.2.0 (Mint 22) y 13.0.0 (contenedor) / lcms2 / ImageMagick 6.9.12-98 / perfiles de la ECI 2009 / Linux Mint 22 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 06/12/2026): un gris por papel, camino (a). Descartado: un solo gris que imite el Dot Gain 20 % de Photoshop, que es una curva genérica y no un estándar.
+
+CÓMO SE ARMA. `generar_gris.py` abre el perfil CMYK del papel con lcms (Pillow ImageCms), mide en colorimétrico absoluto la luminosidad Y de cada K solo (0 a 100 %, 256 pasos) sobre ese papel, la lleva a relativa al papel (el blanco del archivo es el papel) y la escribe como kTRC de un perfil ICC v2.1 de gris (clase prtr, GRAY, PCS XYZ, con wtpt y bkpt). No copia ninguna curva de otro perfil. El encabezado lleva una fecha fija para que el archivo salga igual cada vez.
+
+LA GANANCIA DEL NEGRO, MEDIDA. Cobertura impresa para cada K pedido (relativa al papel y al K 100):
+
+    K pedido                          10    30    50    70    90
+    Dot Gain 20 % (Photoshop)         16    46    70    88    98
+    PSO Uncoated ISO12647 (FOGRA47)   19    49    72    88    97
+    ISO Uncoated Yellowish (FOGRA30)  20    50    72    88    97
+    ISO Coated v2 (FOGRA39)           16    44    67    85    97
+
+Papel L* 94,9 en los dos no estucados de la tabla (96,1 el ahuesado) y K 100 en L* 31,0 / 29,8; en estucado, K 100 en L* 16,1.
+
+LOS 10 PARCHES (K % en el archivo, relativo + BPC, origen sRGB):
+
+    parche     Photoshop  obra blanco  obra ahuesado  ilustración
+    #808080        59          57            57            62
+    #404040        82          85            84            86
+    #C0C0C0        31          28            28            33
+    #000000       100         100           100           100
+    #E0AC8A        35          32            32            37
+    #FF0000        58          56            56            61
+    #0000FF        80          82            82            84
+    #00A651        52          50            49            55
+    #F5E6C8        12          11            10            13
+    #4B2E1F        85          88            88            90
+
+En papel obra, los medios tonos y las luces quedan 2 o 3 puntos más claros que con el Dot Gain 20 % (el papel gana algo más) y las sombras 2 o 3 más cargadas (el negro sobre obra no es negro absoluto, L* 30, y la compensación de punto negro lo tiene en cuenta). En ilustración, menos ganancia: más K.
+
+MEDIDO TAMBIÉN (contenedor con Pillow 13.0 y Mint con Pillow 10.2, 06/12/2026):
+
+- La salida con el perfil propio es gris de un canal con el perfil embebido.
+- Dos corridas dan el mismo archivo, y los tres perfiles generados en Mint y en el contenedor son idénticos byte a byte (sha256 25bb7513… obra blanco, bb5bf00e… obra ahuesado, 0a8281a5… ilustración).
+- PYTHON SIEMPRE CON `python3 -I`. En la máquina de Alberto había un Pillow 6.2.2 instalado con pip --user en ~/.local, anterior a Python 3.12 y sin `_imagingcms`: tapaba al del sistema (10.2.0). `from PIL import ImageCms` no falla; falla recién `ImageCms.createProfile`. Con `-I` Python ignora ~/.local y las variables de entorno. La verificación de un script tiene que usar ImageCms, no solo importarlo.
+
+CONSECUENCIA (AR-01, AR-06): el instalador genera los tres perfiles de gris en la máquina del usuario a partir de los perfiles de la ECI que acaba de bajar; gbArte no redistribuye nada derivado de ellos. Dependencia del .deb: python3-pil.
+
+QUÉ GRISES SE GENERAN (06/12/2026). `preparar_perfiles.sh` lee las líneas de tipo gris de `destinos.conf`: el campo perfil es el archivo que genera y el campo base, el perfil CMYK del papel del que sale. La descripción que va dentro de cada archivo sigue en el script, por perfil CMYK, porque de ella depende la huella. Medido en el contenedor: los tres grises y el sRGB salen idénticos byte a byte a los de antes del cambio.
+
+**Relaciones:** apoya:AR-01,vinculo:AR-04,vinculo:AR-06
