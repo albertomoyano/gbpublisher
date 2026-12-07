@@ -12667,7 +12667,7 @@ EN gbpublisher: la carpeta `distribucion/` es visible y entra en el ejecutable (
 
 ### GV-246 — System.Find(programa) da la ruta del programa en el PATH, o vacío si no está; Exec [programa, argumento] sin To ni Wait la lanza y sigue, aunque no se guarde el proceso; un argumento con espacios llega entero
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.qt5 / contenedor Ubuntu 24.04 (Xvfb) · **Verificado:** 2026-12
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.qt5 / contenedor Ubuntu 24.04 (Xvfb); Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
 
 MEDIDO el 06/12/2026 en el contenedor (Gambas 3.19).
 
@@ -12679,9 +12679,9 @@ MEDIDO el 06/12/2026 en el contenedor (Gambas 3.19).
 
 USO: el botón gbArte de gbpublisher (SC-117).
 
-**Relaciones:** apoya:SC-117,apoya:AR-01,vinculo:GV-06,vinculo:GV-43
+CONFIRMADO EN MINT (Alberto, 07/12/2026, Gambas 3.22.2 con gb.qt6, gbArte instalado desde su .deb): con el proyecto l-JENSEN abierto, el botón gbArte de gbpublisher abrió gbArte con el diálogo Abrir ya parado en `/home/alberto/Dropbox/01_Final-Git/Jensen/media`. El proceso lanzado corre como `gbr3 /usr/bin/gbarte <carpeta>` (el enlace en minúsculas, el que devuelve `System.Find("gbarte")`). Un proceso hijo hereda la carpeta de trabajo de quien lo lanza: abierto desde el menú de Mint, gbArte corría en `/usr/bin`.
 
-**PENDIENTE:** Confirmar en Mint (Gambas 3.22.2, gb.qt6) con el botón gbArte de gbpublisher y gbArte instalado.
+**Relaciones:** apoya:SC-117,apoya:AR-01,vinculo:GV-06,vinculo:GV-43
 
 ---
 
@@ -12978,7 +12978,7 @@ EL PDF, ABIERTO (06/12/2026). `FPaginaPDF`, con el diseño que aprobó Alberto:
 
 LAS CONSTANTES `As Float` de gbArte van con decimal (GV-242): con `= 33554432` el tope de `FPaginaPDF` daba 0. Están así `PLAZO_ABRIR = 120.0`, `PLAZO_EXPORTAR = 300.0`, `ZOOM_MAXIMO = 32.0` y `TOPE_PIXELES = 33554432.0`.
 
-DESDE gbpublisher (Alberto, 06/12/2026). gbArte acepta una carpeta como argumento (`gbarte <carpeta>`): si existe, al mostrarse la ventana abre el diálogo Abrir parado en ella, y el diálogo vuelve ahí mientras no haya un original abierto. Sin argumento arranca vacío, como siempre. Lo usa el botón gbArte de gbpublisher (SC-117), que le pasa `/media` del proyecto (GV-246). gbArte no aprende las reglas de gbpublisher: lo que guarde en `/media` con mayúsculas, sin `fig-` o en CMYK no aparece en el combo de figuras, o aparece con su aviso.
+DESDE gbpublisher (Alberto, 06/12/2026). gbArte acepta una carpeta como argumento (`gbarte <carpeta>`): si existe, al mostrarse la ventana abre el diálogo Abrir parado en ella, y el diálogo vuelve ahí mientras no haya un original abierto. Sin argumento arranca vacío, como siempre. DÓNDE EMPIEZA EL DIÁLOGO ABRIR: en la carpeta del original abierto; sin original, en la carpeta recibida; sin ninguna de las dos, la primera vez, en la carpeta personal, y después donde quedó. Antes de esa última regla, sin referencia empezaba en la carpeta de trabajo del proceso, que abierto desde el menú de Mint es `/usr/bin` (Alberto, 07/12/2026). Probado en Mint con el .deb nuevo: solo, abre en `/home/alberto`; desde gbpublisher, en `/media` del proyecto. Lo usa el botón gbArte de gbpublisher (SC-117), que le pasa `/media` del proyecto (GV-246). gbArte no aprende las reglas de gbpublisher: lo que guarde en `/media` con mayúsculas, sin `fig-` o en CMYK no aparece en el combo de figuras, o aparece con su aviso.
 
 INSTALACIÓN Y PUBLICACIÓN (06/12/2026), el modelo de gbpublisher (SC-107), recortado. En `.hidden/distribucion/`, fuera del ejecutable (GV-245):
 
