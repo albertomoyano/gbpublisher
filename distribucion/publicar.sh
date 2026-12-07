@@ -16,7 +16,9 @@
 #                                                  con el .deb en regla)
 #
 # DE DÓNDE TOMA CADA COSA
-#   El .deb: el único que haya en ~/Dropbox/ubuntu (o en GBP_DIR_DEB).
+#   El .deb: el único que haya en ~/Dropbox/ubuntu/gbPublisher (o en
+#   GBP_DIR_DEB). Cada aplicación tiene su carpeta: la de gbArte es
+#   ~/Dropbox/ubuntu/gbArte.
 #   Las notas: distribucion/release.txt («PRERELEASE: no|si», «---» y las
 #   notas). Les agrega el esquema que exige la versión y la línea para pegar.
 #   El esquema exigido: el actualizar-esquema-*.sh más alto del repositorio.
@@ -46,7 +48,7 @@ set -uo pipefail
 
 # --- 0. CONFIGURACIÓN ---
 REPO="albertomoyano/gbpublisher"
-DIR_DEB="${GBP_DIR_DEB:-${HOME}/Dropbox/ubuntu}"
+DIR_DEB="${GBP_DIR_DEB:-${HOME}/Dropbox/ubuntu/gbPublisher}"
 DIR_DISTRIBUCION="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIR_REPO="$(dirname "$DIR_DISTRIBUCION")"
 PLANTILLA="${DIR_DISTRIBUCION}/instalador.sh.in"
@@ -88,6 +90,13 @@ for comando in git dpkg-deb sha256sum tar sed sort; do
 done
 if [ "$MODO" != "ensayo" ]; then
   command -v gh >/dev/null 2>&1 || frenar "Falta gh (GitHub CLI)."
+fi
+
+# LA CARPETA DEL ENSAYO NO PUEDE SER LA DEL .deb: EL ENSAYO COPIA AHÍ EL
+# INSTALADOR Y EL PAQUETE DE LA BASE, Y LA PRÓXIMA CORRIDA LOS ENCONTRARÍA
+if [ "$MODO" = "ensayo" ]; then
+  [ "$(readlink -m "$ENSAYO_DIR")" != "$(readlink -m "$DIR_DEB")" ] \
+    || frenar "La carpeta del ensayo no puede ser la del .deb (${DIR_DEB}): use otra, por ejemplo /tmp/ensayo-gbpublisher."
 fi
 
 TMP="$(mktemp -d /tmp/gbp-publicar.XXXXXX)" || frenar "No se pudo crear una carpeta temporal."
