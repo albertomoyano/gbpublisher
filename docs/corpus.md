@@ -7020,7 +7020,11 @@ PROBADO (06/12/2026). En l-JENSEN, fig-45908.jpg da: «La figura mide 7760 × 47
 
 AVISO AL ABRIR EL PROYECTO. DECISIÓN CERRADA (Alberto, 06/12/2026). Al llenar la lista, `PoblarComboImagenes` carga la primera figura (apartado 4); si esa figura no abre o se abre solo para ver, el aviso sale con el proyecto recién abierto, sin que nadie la haya elegido. Se deja así a propósito: las figuras pueden haber llegado a `media/` desde afuera de la aplicación, y conviene enterarse en ese momento. No se pasa a un aviso silencioso en la línea de información.
 
-**Relaciones:** vinculo:SC-27,vinculo:SC-76,vinculo:GV-20,vinculo:GV-156,vinculo:AR-01,vinculo:AR-02
+EL RECORTE (06/12/2026). Alberto encontró el mismo problema en gbArte y en gbpublisher: el marco era blanco de 1 px (no se veía sobre una figura de fondo blanco) y al volver a hacer clic se borraba, sin poder corregirlo. `FAjustesRecortar` tiene ahora el marco de gbArte (GV-244): rojo de 2 px, un cuadradito en cada esquina para ajustarla, adentro se mueve entero, afuera se empieza uno nuevo, y el cursor dice qué va a pasar. El marco se guarda en píxeles de la figura. El ScrollArea `saRecortar` pasó a DrawingArea `dwRecortar` (la figura se dibuja ajustada y nunca había desplazamiento; el nombre sigue al widget). Se conservan el rótulo `[ancho×alto] → [ancho×alto]px`, el semáforo, que ahora se pinta en vivo mientras se mueve o se ajusta el marco, y el sonido de error con Aplicar sin marco; Escape cierra. Probado con el mouse en un proyecto mínimo y por Alberto en Mint: «funciona perfecto».
+
+EL BOTÓN gbArte (`btnGBarte`, 06/12/2026, Alberto: «algo más simple y responsable»). Busca `gbarte` con `System.Find` (GV-246). Si no está, suena el error y un mensaje dice dónde bajar el .deb (`https://github.com/albertomoyano/gbArte/releases`): el instalador de gbpublisher no instala gbArte, son independientes. Si está, lo lanza sin esperar y sin `sh`, con `/media` del proyecto (o la carpeta del proyecto si no hay `/media`; sin proyecto, sin carpeta), y gbArte abre su diálogo Abrir ahí (AR-01). No hace falta que gbArte sobreviva al cierre de gbpublisher: se retoca una figura mientras se edita.
+
+**Relaciones:** vinculo:SC-27,vinculo:SC-76,vinculo:GV-20,vinculo:GV-156,vinculo:AR-01,vinculo:AR-02,vinculo:GV-244,vinculo:GV-246
 
 ---
 
@@ -12568,6 +12572,117 @@ CONSECUENCIA: `$hImage.Sharpen()` o `$hImage.Despeckle()` sin asignar no hacen n
 
 **Relaciones:** apoya:AR-01,vinculo:GV-239,vinculo:SC-117
 
+### GV-242 — Una Const As Float escrita con un literal entero grande no toma su valor (3.22.2: 8388608 da 0; 3.19: todo lo que no cabe en un byte con signo). Con decimal (33554432.0) o As Integer, sí
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / contenedor Ubuntu 24.04; Gambas 3.22.2 / Linux Mint · **Verificado:** 2026-12
+
+MEDIDO con el mt9 de gbArte (`minitests/mt9.gbs`), 06/12/2026. Cada línea es `Private Const X As Float = <literal>`:
+
+    literal        3.19 (contenedor)   3.22.2 (Mint)
+    32             32                  32
+    120            120                 120
+    300            44                  300
+    1000           -24                 1000
+    32767          -1                  32767
+    32768          0                   32768
+    65536          0                   65536
+    100000         -96                 100000
+    8388608        0                   0
+    16777216       0                   0
+    33554432       0                   0
+    33554432.0     33554432            33554432
+    1.25           1.25                1,25
+    As Integer = 33554432   33554432   33554432
+
+1. 3.19 recorta el literal a un byte con signo: solo de -128 a 127 queda bien (300 da 44 = 300 − 256; 1000 da -24 = 1000 − 1024).
+2. 3.22.2 está bien al menos hasta 100000 y mal desde 8388608. El límite exacto entre los dos no está medido.
+3. Con un literal decimal, o con la constante declarada `As Integer`, el valor es el correcto en las dos versiones.
+
+Ni el compilador ni el arranque avisan: el programa corre con otro número. En gbArte apareció así: el tope de píxeles de `FPaginaPDF` (`= 33554432`) daba 0 y el aviso salía siempre.
+
+REGLA: una `Const As Float` se escribe siempre con decimal (`300.0`, `33554432.0`).
+
+ESTADO EN gbpublisher (revisadas las 161 clases y módulos, 06/12/2026): cinco constantes `As Float` con literal entero, todas chicas y por eso correctas en 3.22.2: `PLAZO_CONSULTA = 120` (m_Crossref), `PLAZO_CONVERSION = 90` (m_EditorHTML), `PLAZO_VISTA = 120` (m_Cuadros), `PLAZO_GRAFICO = 60` (m_Graficos), `CUERPO_POR_DEFECTO = 13` (m_ResaltadoSintaxis). Las demás ya llevan decimal. En gbArte se pasaron a decimal las cuatro que había.
+
+**Relaciones:** apoya:AR-01
+
+**PENDIENTE:** Agregar `.0` a las cinco constantes de gbpublisher, por la regla y no porque fallen hoy.
+
+### GV-243 — gb.poppler: la escala la fija PdfDocument.Resolution y Render() se llama sin argumentos (con ceros da 0 × 0); una página fuera de rango da «Null object»; PdfPage es una clase oculta
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.poppler / poppler 24.02 / gb.qt5 / contenedor Ubuntu 24.04 (Xvfb); Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
+
+MEDIDO en el contenedor (Gambas 3.19, gb.poppler, poppler 24.02, gb.qt5, Xvfb), 06/12/2026, con un PDF de tres páginas de 100 × 150 mm, uno de 480 × 330 mm, uno con contraseña (qpdf, AES-256) y un archivo que no es PDF.
+
+1. `New PdfDocument(ruta)` abre; `Count` da las páginas; `documento[i]` da la página `i`, contando desde 0; `Label` da el número impreso («1»).
+2. `PdfPage` es una clase oculta (`.PdfPage` en el `.list` del componente): `Dim p As PdfPage` da «Unknown identifier». Se usa `documento[i].W`, `documento[i].Render()`, sin variable de ese tipo.
+3. LA ESCALA ES DEL DOCUMENTO: `Resolution`, 72 por omisión. Con 72, `W` y `H` dan la página en puntos (283,465 × 425,197 para 100 × 150 mm); con 36, la mitad. `Render()` sin argumentos dibuja a esa resolución: 283 × 425 px en 0,017 s.
+4. `Render(0, 0, 0, 0, 0, 20)` da una imagen de 0 × 0: los ceros se toman como tamaño. Para otra escala se cambia `Resolution` y se llama `Render()` sin argumentos.
+5. UNA PÁGINA FUERA DE RANGO (`documento[3]` con 3 páginas) da «Null object» al usarla, no un error al pedirla. Bajo Xvfb el error quedó en un diálogo: parecía colgado. Se controla siempre `0 <= i < Count`.
+6. `New PdfDocument` con un PDF con contraseña da «Document is encrypted»; con un archivo que no es PDF, «PDF document is damaged».
+
+USO EN gbArte: `FPaginaPDF` muestra la página con gb.poppler; la rasteriza Ghostscript, que conserva el negro puro (AR-05).
+
+CONFIRMADO EN MINT (Alberto, 06/12/2026, Gambas 3.22.2 con gb.qt6): `FPaginaPDF` abrió un PDF de 500 páginas y la página 312 elegida de la lista, «todo funciona ok y muy rápido».
+
+**Relaciones:** apoya:AR-01,vinculo:AR-05
+
+### GV-244 — Control.Tracking = True hace que MouseMove llegue también sin botón apretado; con eso y los cursores Mouse.SizeNWSE, SizeNESW, SizeAll y Cross, un DrawingArea dice qué va a hacer el arrastre antes de empezarlo
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.qt5 / contenedor Ubuntu 24.04 (Xvfb, xdotool); Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
+
+VERIFICADO el 06/12/2026 con el recorte de gbArte y de gbpublisher: en el contenedor (Gambas 3.19, gb.qt5, Xvfb) con el mouse de verdad (xdotool), y por Alberto en Mint (Gambas 3.22.2, gb.qt6): «el recuadro se mueve, el crop funciona, el puntero cambia».
+
+1. `Tracking` es una propiedad de `Control` en gb.qt (está en la información del componente para Control y para ScrollArea). Con `dw.Tracking = True`, `MouseMove` llega también con los botones sueltos; sin ella, solo durante un arrastre.
+2. El cursor se cambia con `dw.Mouse = Mouse.SizeNWSE` (diagonal de arriba a la izquierda a abajo a la derecha), `Mouse.SizeNESW` (la otra diagonal), `Mouse.SizeAll` (mover) y `Mouse.Cross` (mira). Las cuatro constantes están en gb.qt5.info.
+3. En `MouseDown`, `Mouse.Left` dice qué botón se apretó; `Mouse.X` y `Mouse.Y` son coordenadas del control.
+
+EL PATRÓN DEL MARCO AJUSTABLE (el de los dos recortes):
+
+- El marco se guarda en píxeles de la imagen, no de la pantalla. La pantalla se recalcula en cada dibujo con la escala y el corrimiento del centrado.
+- Al apretar, según dónde cae el puntero: sobre una esquina (a 7 px de pantalla o menos), se arrastra esa esquina y queda fija la opuesta (con las esquinas numeradas 0 a 3, la opuesta de n es 3 − n); adentro del marco, se mueve entero, sin salirse de la imagen; afuera, empieza un marco nuevo.
+- Sin botón (`MouseMove` con `Tracking`), el cursor anuncia lo que haría el arrastre.
+- Un marco de menos de 3 px de pantalla por lado no cuenta: es un clic.
+- La precisión es la de la pantalla: con la imagen reducida, un píxel de pantalla son varios de imagen (1,17 en la prueba; 399 en lugar de 400).
+
+NO VERIFICADO: `Tracking` y el cambio de cursor sobre un ScrollArea. En gbpublisher el recorte pasó de ScrollArea a DrawingArea (no había desplazamiento nunca) y no se midió.
+
+**Relaciones:** apoya:AR-01,apoya:SC-117
+
+### GV-245 — gba3 mete en el ejecutable .gambas toda carpeta visible del proyecto, con todo lo que tenga adentro; .hidden queda afuera y solo se instala lo que dice ExtraFiles. El empaquetador instala /usr/bin/<Nombre> y un enlace con el nombre del paquete en minúsculas
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gba3 / contenedor Ubuntu 24.04; Gambas 3.22.2 / empaquetador de la IDE / Linux Mint · **Verificado:** 2026-12
+
+MEDIDO el 06/12/2026.
+
+1. EL CASO. El primer .deb de gbArte pesó 67 MB: `gbArte.gambas` tenía 267 MB porque llevaba adentro las carpetas visibles `perfiles/` (perfiles de Adobe, el paquete de la ECI y los ECI sueltos, que no se pueden redistribuir, AR-06), `minitests/` y `pruebas/salida/` (unos 150 MB de TIFF y JPG del arnés). Estaban en `.gitignore`, así que no se subían al repositorio, pero el ejecutable no mira `.gitignore`. Borradas las tres, el ejecutable pesó 206 KB y el .deb 79 KB, y `dpkg -c` no mostró ningún perfil.
+2. LA PRUEBA MÍNIMA (contenedor, Gambas 3.19): un proyecto con `visible/sub/grande.bin` (100 000 bytes) y `.hidden/oculto/a.txt`. El ejecutable pesó 100 609 bytes, y su índice nombra `visible/`, `sub/` y `grande.bin`, no `.hidden` ni `oculto`.
+3. EL PAQUETE. El empaquetador de la IDE dejó en el .deb `/usr/bin/gbArte` (el ejecutable, con el nombre del proyecto) y `/usr/bin/gbarte`, un enlace a él con el nombre del paquete; `.hidden/engine` y `.hidden/destinos.conf` en `/usr/share/gbarte` por ExtraFiles; el `.desktop`, `pixmaps/gbarte.png` y las carpetas de íconos `hicolor`, vacías.
+
+REGLA. En una carpeta visible del proyecto va solo lo que la aplicación usa (código, íconos). Material de prueba, salidas de prueba, archivos de terceros y scripts de distribución van en `.hidden/` o fuera del proyecto. En gbArte, la salida del arnés pasó a `/tmp/gbarte-arnes`, el paquete de la ECI a `~/.gbarte/` y los scripts de distribución a `.hidden/distribucion/`; el publicador frena un .deb con `.icc`, `.icm` o `.zip`, o con un ejecutable de más de 1 MB.
+
+EN gbpublisher: la carpeta `distribucion/` es visible y entra en el ejecutable (texto, unas decenas de KB). No se cambió.
+
+**Relaciones:** apoya:AR-01,vinculo:AR-06
+
+### GV-246 — System.Find(programa) da la ruta del programa en el PATH, o vacío si no está; Exec [programa, argumento] sin To ni Wait la lanza y sigue, aunque no se guarde el proceso; un argumento con espacios llega entero
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.qt5 / contenedor Ubuntu 24.04 (Xvfb) · **Verificado:** 2026-12
+
+MEDIDO el 06/12/2026 en el contenedor (Gambas 3.19).
+
+1. `System.Find("bash")` dio `/usr/bin/bash`; `System.Find("noexiste-xyz")`, una cadena vacía. Sirve para saber si otra aplicación está instalada sin lanzar nada.
+2. `Exec ["sleep", "4"]` como instrucción, sin guardar el `Process`: un segundo después, `pgrep` lo encuentra corriendo. El objeto no hace falta para que el proceso siga.
+3. `Exec [ruta, "/tmp/medio prueba/media"]` le pasó la carpeta como un solo argumento, con el espacio (lo recibió un programa falso que la escribió en un archivo). Va como array, sin `sh`: no se interpreta nada (GV-06).
+4. Del otro lado, una aplicación Gambas lanzada con un argumento lo recibe en `Application.Args[1]` (`Args[0]` es el programa). Probado con `gbx3 proyecto -- "/tmp/medio prueba/media"`.
+5. Un diálogo que se abre al arrancar va en `Form_Show`, después de un `Wait`, para que la ventana termine de dibujarse antes del diálogo modal; con una bandera, porque `Form_Show` se repite al restaurar la ventana. Así el diálogo Abrir de gbArte aparece parado en la carpeta recibida (probado en el contenedor, con la ruta con espacio).
+
+USO: el botón gbArte de gbpublisher (SC-117).
+
+**Relaciones:** apoya:SC-117,apoya:AR-01,vinculo:GV-06,vinculo:GV-43
+
+**PENDIENTE:** Confirmar en Mint (Gambas 3.22.2, gb.qt6) con el botón gbArte de gbpublisher y gbArte instalado.
+
 ---
 
 ## GV-XML — Comportamientos verificados XML
@@ -12792,9 +12907,9 @@ MÓDULOS
 - `m_Nombres`: la regla `[0-9a-zA-Z-]`, sin raya al principio.
 - `m_InicioCierre`: rutas y control de los perfiles al arrancar. `RutaRecursos()` como en gbpublisher (SC-11): `.hidden/` desde el IDE, `/usr/share/gbarte/` instalado. `RutaPerfiles()`: `/usr/share/gbarte/perfiles/` instalado y `~/.gbarte/perfiles/` desde el IDE, armada una vez con `preparar_perfiles.sh` (Alberto, 06/12/2026). Si falta un perfil, avisa cuál y cómo prepararlo.
 
-FORMULARIOS: `FMain` (ver LA VENTANA); `FAjustesEnfocar` (Alberto, 06/12/2026: un deslizador de 1 a 50 que se divide por 10, el argumento de `Sharpen`, GV-241; abre con la vista previa a 1,0; lo que se ve es lo que se aplica; Cancelar o Escape la descartan); `FAjustesBalance`, `FAjustesRecortar` y `FAjustesTamanio`, de gbpublisher, contra `m_Documento` y `m_Operaciones`, sin íconos y sin el semáforo de las figuras de libro; `FPaginaPDF` (miniaturas con gb.poppler y resolución).
+FORMULARIOS: `FMain` (ver LA VENTANA); `FAjustesEnfocar` (Alberto, 06/12/2026: un deslizador de 1 a 50 que se divide por 10, el argumento de `Sharpen`, GV-241; abre con la vista previa a 1,0; lo que se ve es lo que se aplica; Cancelar o Escape la descartan); `FAjustesBalance`, `FAjustesRecortar` y `FAjustesTamanio`, de gbpublisher, contra `m_Documento` y `m_Operaciones`, sin íconos y sin el semáforo de las figuras de libro; `FPaginaPDF` (ver EL PDF, ABIERTO).
 
-- `FAjustesRecortar`: un DrawingArea con la imagen ajustada; el rótulo da las medidas en px y en cm a los ppp del documento.
+- `FAjustesRecortar`: un DrawingArea con la imagen ajustada; el rótulo da las medidas en px y en cm a los ppp del documento. El marco se corrige después de dibujarlo (Alberto, 06/12/2026: «no hay precisión al seleccionar el área»): un cuadradito en cada esquina la arrastra, adentro del marco se mueve entero, afuera se empieza uno nuevo, y el cursor dice qué va a pasar (GV-244). El marco es rojo de 2 px y las esquinas rojas con borde blanco: el blanco de antes no se veía sobre una tapa de fondo blanco. Se guarda en píxeles de la imagen.
 - `FAjustesTamanio`: una escala de 1 a 200 % y una casilla «Mantener el tamaño impreso (cambian los ppp)», marcada al abrir. Marcada, los ppp cambian en la misma proporción (lo que hace la reducción por el tope); sin marcar, se conservan y cambia el tamaño impreso. Sin ppp declarados, la casilla se apaga: solo cambian los píxeles.
 
 engine/ (en `.hidden/engine/`): `comun.sh` (receta de color, perfiles, registro y la conversión que comparten exportar y medir), `abrir.sh`, `rasterizar_pdf.sh`, `exportar.sh`, `medir.sh` (la misma conversión que exportar, a un crudo), `preparar_perfiles.sh` y `generar_gris.py` (los dos los usa el instalador).
@@ -12806,7 +12921,7 @@ REPOSITORIO Y LICENCIA (Alberto, 06/12/2026)
 - Repositorio: github.com/albertomoyano/gbArte, rama main. La copia de trabajo es ~/05_Proyectos/gbArte. El empuje lo hace Alberto.
 - Licencia: GPL-3.0 (no la BSL 1.1 de gbpublisher). El texto en LICENSE, el de /usr/share/common-licenses/GPL-3 (sha256 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986).
 - No viaja nada de terceros: los perfiles de la ECI, el sRGB y los grises los arma el instalador en cada máquina (AR-06).
-- Las carpetas del diseño, minitests/ y perfiles/ (con perfiles de Adobe, el paquete de la ECI y copias de figuras de libros), están fuera del repositorio por .gitignore y se borran cuando avance la app.
+- Las carpetas del diseño, minitests/ y perfiles/, se borraron el 06/12/2026: aunque `.gitignore` las dejaba fuera del repositorio, `gba3` las metía en el ejecutable (GV-245). El paquete de la ECI vive en `~/.gbarte/eci_offset_2009.zip` y la salida del arnés en `/tmp/gbarte-arnes`. Las líneas de `.gitignore` quedan como resguardo.
 
 EL ENGINE, PROBADO (06/12/2026). Los scripts de `.hidden/engine/` pasaron las 37 pruebas de `pruebas/arnes-engine.sh` en el contenedor (Ubuntu 24.04) y en Mint 22; con act-168 son 42, que pasan en el contenedor y en Mint; con act-169, 43 (la salida sin ppp declarados y con tono, AR-03 punto 5), que pasan en el contenedor: se agregaron el PDF para un destino gris, el motivo y la solución del cambio de papel con un PDF, y `preparar_perfiles.sh` desde `destinos.conf` (esta última, solo si está el paquete de la ECI: `GBARTE_ECI_ZIP`). El arnés genera sus propias entradas: sRGB, CMYK con y sin perfil, RGB de gama ancha, gris, 16 bits, transparencia, giro EXIF, una imagen de 7760 × 4751 y un PDF compilado con LuaLaTeX. Corre con `GBARTE_PERFILES` apuntando a una carpeta armada con `preparar_perfiles.sh`. Lo que fijó:
 
@@ -12851,13 +12966,34 @@ PROBADO EN GAMBAS (06/12/2026), en el contenedor (Gambas 3.19, gb.qt5, Xvfb), co
 - La salida de la ventana es idéntica byte a byte a la de `exportar.sh` con el mismo registro.
 - La imagen que ve Gambas después de girar y recortar coincide con la de ImageMagick con las mismas operaciones: 0 píxeles distintos.
 - Con un PDF, al cambiar de destino la página se rasteriza de nuevo, la anterior se borra y el negro sale 0 0 0 100.
-- Abrir un PDF pide por ahora la página y los ppp con `InputBox`, hasta `FPaginaPDF`.
+- Abrir un PDF pasa por `FPaginaPDF` (ver EL PDF, ABIERTO).
 
-**Relaciones:** vinculo:AR-02,vinculo:AR-03,vinculo:AR-04,vinculo:AR-05,vinculo:AR-06,vinculo:SC-13,vinculo:SC-76,vinculo:SC-117,vinculo:GV-156,vinculo:AR-07,vinculo:SC-20,vinculo:SC-84,vinculo:GV-171,vinculo:GV-172,vinculo:GV-174,vinculo:GV-239,vinculo:GV-240,vinculo:GV-241
+EL PDF, ABIERTO (06/12/2026). `FPaginaPDF`, con el diseño que aprobó Alberto:
 
-**PENDIENTE:** 1. INSTALADOR. El núcleo ya está: `preparar_perfiles.sh <zip> <carpeta>` verifica la huella del paquete y de cada perfil (AR-06), extrae los tres de la ECI, copia el sRGB de Ghostscript y genera los tres grises (AR-07); antes comprueba Pillow ImageCms, unzip y libgs-common. Falta: bajar eci_offset_2009.zip, avisar si el enlace cambió, llamar a `preparar_perfiles.sh` sobre /usr/share/gbarte/perfiles/, y la desinstalación (dpkg no conoce esos archivos: el instalador la ofrece o el .deb los borra en postrm).
+- La lista de páginas a la izquierda (el número y, si es otro, el que lleva impreso) y la página elegida grande a la derecha, ajustada al recuadro. No una grilla de miniaturas: una tapa o un folleto tienen pocas páginas, y así se usa solo lo medido (GV-243).
+- Un combo de 150, 300 y 600 ppp, 300 por omisión, con el tamaño de la página en mm y las medidas en píxeles que resultan. Si pasan el tope de abrir.sh (33,5 Mpx), una línea en rojo avisa a cuántos ppp se va a abrir (la misma reducción, en proporción).
+- Un PDF con contraseña no se abre: se avisa. Uno dañado se avisa aparte.
+- Sin botones del marco (SC-20); Escape cancela. La elección vuelve por `m_Documento.iPaginaElegida` y `m_Documento.iPppElegido` (RC-GM-13); página 0 es cancelar.
+- Probado en el contenedor: tres páginas listadas; la página 3 a 300 ppp vuelve como tal; la tapa abierta de 480 × 330 mm a 600 ppp da «11339 × 7795 px (88,4 Mpx)» y el aviso «unos 369 ppp»; abrir la página 2 a 150 ppp completa el ciclo hasta la ventana.
 
-2. `FPaginaPDF`: miniaturas con gb.poppler, página y resolución. Reemplaza al `InputBox` provisorio.
+LAS CONSTANTES `As Float` de gbArte van con decimal (GV-242): con `= 33554432` el tope de `FPaginaPDF` daba 0. Están así `PLAZO_ABRIR = 120.0`, `PLAZO_EXPORTAR = 300.0`, `ZOOM_MAXIMO = 32.0` y `TOPE_PIXELES = 33554432.0`.
+
+DESDE gbpublisher (Alberto, 06/12/2026). gbArte acepta una carpeta como argumento (`gbarte <carpeta>`): si existe, al mostrarse la ventana abre el diálogo Abrir parado en ella, y el diálogo vuelve ahí mientras no haya un original abierto. Sin argumento arranca vacío, como siempre. Lo usa el botón gbArte de gbpublisher (SC-117), que le pasa `/media` del proyecto (GV-246). gbArte no aprende las reglas de gbpublisher: lo que guarde en `/media` con mayúsculas, sin `fig-` o en CMYK no aparece en el combo de figuras, o aparece con su aviso.
+
+INSTALACIÓN Y PUBLICACIÓN (06/12/2026), el modelo de gbpublisher (SC-107), recortado. En `.hidden/distribucion/`, fuera del ejecutable (GV-245):
+
+- `instalador.sh.in`, la plantilla. Tres fases y una sola contraseña con pkexec; los pasos con `setsid` (GV-236). (1) Controles y descargas como usuario a `~/gbarte-instalacion/`: el .deb del release y `eci_offset_2009.zip` de `https://eci.org/lib/exe/eci_offset_2009.zip`, cada uno con su huella (la de la ECI es la de AR-06; Alberto verificó dirección y huella con curl el 06/12/2026). Si la huella de la ECI no coincide, el instalador frena sin instalar nada: la ECI cambió el archivo. (2) Como root: el repositorio estable de Gambas con los mismos nombres de archivo que el de gbpublisher (una máquina con las dos aplicaciones queda igual), `apt-get install` del .deb y `preparar_perfiles.sh` sobre `/usr/share/gbarte/perfiles` (siempre, también al actualizar o reparar). (3) El control final: la versión, `gbarte` en el PATH y los perfiles que piden los campos perfil y base de `destinos.conf`. Casos: nueva, actualización, reparar; nunca vuelve atrás una versión.
+- `bash instalador.sh --desinstalar`: quita el paquete y `/usr/share/gbarte/perfiles`, que dpkg no conoce. Quedan el repositorio de Gambas (lo puede usar gbpublisher) y `~/.gbarte`.
+- `publicar.sh` [`--ensayo <dir>` | `--revision <N>`]: toma el único .deb de `~/Dropbox/ubuntu/gbArte` y las notas de `release.txt` (`PRERELEASE: no|si`, `---` y lo que trae la versión). Frena si la versión no es la de `.project`, si el engine o `destinos.conf` del .deb no son los del repositorio, si el .deb trae `.icc`, `.icm` o `.zip` o un ejecutable de más de 1 MB, si el repositorio no está limpio y empujado, o si la etiqueta ya existe. Sube el .deb e `instalador.sh` con `gh release`.
+- `LEER-INSTALADOR.md`, en la raíz: la línea para pegar (`releases/latest/download/instalador.sh`), qué hace, por qué los perfiles se bajan aparte, los cuatro sitios que tienen que responder y cómo desinstalar.
+- PROBADO en el contenedor (Ubuntu 24.04, con `GBA_ENSAYO_SISTEMA=1` y un pkexec falso por sudo): el ensayo de `publicar.sh` y sus tres frenos (un `.icc`, un ejecutable de 3 MB, un `medir.sh` distinto); el instalador completo con un .deb del engine real, que bajó el paquete de eci.org, verificó la huella, agregó el repositorio, instaló y armó los siete perfiles; la segunda corrida como reparar; y la desinstalación.
+
+LA PRIMERA INSTALACIÓN EN MINT (06/12/2026) mostró el aviso de perfiles faltantes: el .deb no los trae y todavía no había instalador. Se armaron a mano con `preparar_perfiles.sh` y gbArte abrió sin errores.
+
+**Relaciones:** vinculo:AR-02,vinculo:AR-03,vinculo:AR-04,vinculo:AR-05,vinculo:AR-06,vinculo:SC-13,vinculo:SC-76,vinculo:SC-117,vinculo:GV-156,vinculo:AR-07,vinculo:SC-20,vinculo:SC-84,vinculo:GV-171,vinculo:GV-172,vinculo:GV-174,vinculo:GV-239,vinculo:GV-240,vinculo:GV-241,vinculo:GV-242,vinculo:GV-243,vinculo:GV-244,vinculo:GV-245,vinculo:GV-246,vinculo:SC-107,vinculo:SC-117
+
+**PENDIENTE:** 1. ENSAYO DEL INSTALADOR PUBLICADO en una máquina con Linux Mint 22 sin Gambas: medir lo que ocupa apt y corregir `MINIMO_GB_NUEVA` (3 GB, estimado, no medido).
+2. ÍCONOS: el paquete crea las carpetas `hicolor` vacías; el único ícono es `pixmaps/gbarte.png` (2 KB). El menú de Mint lo encuentra; revisar si conviene dar los tamaños.
 
 Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
 
