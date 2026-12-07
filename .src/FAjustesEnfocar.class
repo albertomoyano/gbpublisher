@@ -1,0 +1,135 @@
+' Gambas class file
+
+' ==========================================================
+' FORMULARIO: FAjustesEnfocar
+' PROPÓSITO : ENFOQUE CON INTENSIDAD Y VISTA PREVIA EN EL VISOR. ES EL DIÁLOGO
+'             DE gbArte (Alberto, 07/12/2026: LOS MISMOS BOTONES, LAS MISMAS
+'             CAPACIDADES), CONTRA m_GestionImagenes Y CON EL ESQUEMA DE
+'             FAjustesBalance: Form_Open LLAMA A IniciarEnfoque.
+'             LA INTENSIDAD ES EL ARGUMENTO DE Sharpen. EL DESLIZADOR VA DE 1 A 50
+'             Y SE DIVIDE POR 10: DE 0,1 A 5. MEDIDO (mt8, 3.19 Y 3.22.2): CON 2 Y
+'             CON 4 EL BORDE SE MARCA CADA VEZ MÁS; LA DOCUMENTACIÓN DEL
+'             ARGUMENTO NO ESTÁ VERIFICADA, ASÍ QUE EL RÓTULO MUESTRA EL NÚMERO,
+'             NO UNA UNIDAD.
+'             AL ABRIR SE MUESTRA YA LA VISTA PREVIA DEL VALOR INICIAL: LO QUE SE
+'             VE ES LO QUE SE APLICA. CERRAR SIN APLICAR (CANCELAR, ESCAPE)
+'             DESCARTA LA VISTA PREVIA. SIN BOTONES DEL MARCO (SC-20).
+' ==========================================================
+
+' DISTINGUE CERRAR APLICANDO DE CERRAR CANCELANDO
+Private $bAplicado As Boolean = False
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Sin los botones del marco (SC-20). La salida es Cancelar o
+'             la tecla Escape
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Toma la referencia; Escape cancela; vista previa del valor
+'             inicial
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 0. ESCAPE = CANCELAR: LA SALIDA PROPIA QUE PIDE SC-20 ---
+  btnCerrar.Cancel = True
+
+  ' --- 0 BIS. LA REFERENCIA EN EL MÓDULO (COMO FAjustesBalance). $bAplicado
+  '            EN True: SIN REFERENCIA, Form_Close NO TIENE NADA QUE CANCELAR ---
+  If Not m_GestionImagenes.IniciarEnfoque() Then
+    m_Sonido.sonar("Error")
+    Message.Warning(("No hay ninguna imagen cargada."))
+    $bAplicado = True
+    Me.Close()
+    Return
+  Endif
+
+  ' --- 1. LO QUE SE VE ES LO QUE SE APLICA ---
+  AplicarPreview()
+
+End
+
+' ============================================
+' Función   : Intensidad
+' Propósito : El argumento de Sharpen según el deslizador
+' Parámetros: (ninguno)
+' Retorna   : Float — de 0,1 a 5
+' ============================================
+Private Function Intensidad() As Float
+
+  Return SliderIntensidad.Value / 10
+
+End
+
+' ============================================
+' Función   : AplicarPreview
+' Propósito : Manda la intensidad a m_GestionImagenes y la muestra en el rótulo
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub AplicarPreview()
+
+  m_GestionImagenes.PreviewEnfoque(Intensidad())
+  lblInforme.Text = ("Intensidad: ") & Format(Intensidad(), "0.0")
+
+End
+
+' ============================================
+' Función   : SliderIntensidad_Change
+' Propósito : Vista previa al mover la intensidad
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub SliderIntensidad_Change()
+
+  AplicarPreview()
+
+End
+
+' ============================================
+' Función   : btnAplicar_Click
+' Propósito : Confirma el enfoque y cierra sin que Form_Close lo descarte
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnAplicar_Click()
+
+  m_GestionImagenes.AplicarEnfoque()
+  $bAplicado = True
+  Me.Close()
+
+End
+
+' ============================================
+' Función   : btnCerrar_Click
+' Propósito : Cierra descartando (Form_Close hace la cancelación)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnCerrar_Click()
+
+  Me.Close()
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : Sin aplicar, descarta la vista previa
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Close()
+
+  If Not $bAplicado Then m_GestionImagenes.CancelarEnfoque()
+
+End

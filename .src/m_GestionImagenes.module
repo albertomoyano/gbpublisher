@@ -15,7 +15,7 @@
 
 ' --- 0. ESTADO RAÍZ (LA "RAÍZ" DE LA QUE CUELGA CADA BOTÓN) ---
 Private $hImage As Image              ' IMAGEN ACTIVA EN MEMORIA — FUENTE DE VERDAD
-Private $hTemp As Image               ' COPIA PARA BALANCE (PATRÓN begin/apply/cancel)
+Private $hTemp As Image               ' REFERENCIA DE BALANCE Y ENFOQUE (PATRÓN begin/apply/cancel)
 Private $hUndoStack As New Image[]    ' PILA DE DESHACER — SOLO EN MEMORIA (SE PIERDE AL CERRAR)
 Private $bModify As Boolean           ' HAY CAMBIOS SIN GUARDAR EN LA FIGURA ACTUAL
 Private $sModo As String              ' "" (NORMAL) O "recorte" (ARRASTRE DIBUJA SELECCIÓN)
@@ -437,54 +437,6 @@ Public Sub AjustarFitVentana()
 End
 
 ' ============================================
-' Función   : AjustarAncho
-' Propósito : AJUSTAR EL ANCHO DE LA IMAGEN AL ANCHO DEL VISOR, SIN SUPERAR 100%.
-'             EL ALTO PUEDE DESBORDAR Y SCROLLEAR.
-' Parámetros: (NINGUNO)
-' Retorna   : (NADA)
-' ============================================
-Public Sub AjustarAncho()
-
-  ' --- 0. INICIALIZACIÓN DE VARIABLES ---
-  Dim fZoom As Float
-
-  ' --- 1. SIN IMAGEN: NADA QUE AJUSTAR ---
-  If Not $hImage Then Return
-
-  ' --- 2. FACTOR PARA QUE EL ANCHO LLENE EL VISOR, CAPADO EN 1 ---
-  fZoom = FMain.pbImagen.ClientW / $hImage.W
-  If fZoom > 1 Then fZoom = 1
-
-  ' --- 3. APLICAR ---
-  Try FMain.pbImagen.Zoom = fZoom
-
-End
-
-' ============================================
-' Función   : AjustarAlto
-' Propósito : AJUSTAR EL ALTO DE LA IMAGEN AL ALTO DEL VISOR, SIN SUPERAR 100%.
-'             EL ANCHO PUEDE DESBORDAR Y SCROLLEAR.
-' Parámetros: (NINGUNO)
-' Retorna   : (NADA)
-' ============================================
-Public Sub AjustarAlto()
-
-  ' --- 0. INICIALIZACIÓN DE VARIABLES ---
-  Dim fZoom As Float
-
-  ' --- 1. SIN IMAGEN: NADA QUE AJUSTAR ---
-  If Not $hImage Then Return
-
-  ' --- 2. FACTOR PARA QUE EL ALTO LLENE EL VISOR, CAPADO EN 1 ---
-  fZoom = FMain.pbImagen.ClientH / $hImage.H
-  If fZoom > 1 Then fZoom = 1
-
-  ' --- 3. APLICAR ---
-  Try FMain.pbImagen.Zoom = fZoom
-
-End
-
-' ============================================
 ' Función   : RotarIzquierda
 ' Propósito : ROTAR LA IMAGEN 90° A LA IZQUIERDA (ACUMULABLE). INTERCAMBIA ANCHO↔ALTO.
 ' Parámetros: (NINGUNO)
@@ -782,32 +734,94 @@ Public Sub DeshacerCambios()
 End
 
 ' ============================================
-' Función   : EnfocarImagen
-' Propósito : APLICAR ENFOQUE (Sharpen) A LA IMAGEN ACTIVA. NO CAMBIA DIMENSIONES.
+' Función   : IniciarEnfoque
+' Propósito : ABRIR EL ENFOQUE: GUARDAR LA IMAGEN ACTUAL COMO REFERENCIA EN
+'             $hTemp. Sharpen DEVUELVE OTRA IMAGEN Y NO TOCA LA REFERENCIA
+'             (GV-241): CADA VISTA PREVIA SALE DE ELLA, SIN ACUMULAR
 ' Parámetros: (NINGUNO)
+' Retorna   : Boolean — True SI SE PUDO INICIAR (HAY IMAGEN)
+' ============================================
+Public Function IniciarEnfoque() As Boolean
+
+  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
+  If Not $hImage Then Return False
+
+  ' --- 2. LA REFERENCIA ---
+  $hTemp = $hImage
+  Return True
+
+End
+
+' ============================================
+' Función   : PreviewEnfoque
+' Propósito : ENFOCAR LA REFERENCIA CON LA INTENSIDAD DADA Y MOSTRARLO. NO TOCA
+'             $bModify NI EL UNDO: ES SOLO VISTA PREVIA. PRESERVA EL ZOOM
+' Parámetros: fIntensidad As Float — EL ARGUMENTO DE Sharpen (0,1 A 5)
 ' Retorna   : (NADA)
 ' ============================================
-Public Sub EnfocarImagen()
+Public Sub PreviewEnfoque(fIntensidad As Float)
 
-  ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
-  If Not PuedeModificar() Then Return
+  ' --- 0. INICIALIZACIÓN DE VARIABLES ---
+  Dim hPrevia As Image
+  Dim fZoom As Float
 
-  ' --- 2. APILAR ESTADO PARA DESHACER ---
-  PushUndo()
+  ' --- 1. GUARD: DEBE HABER REFERENCIA ---
+  If Not $hTemp Then Return
 
-  ' --- 3. OPERAR SOBRE LA IMAGEN EN MEMORIA ---
-  ' Sharpen DEVUELVE OTRA IMAGEN Y NO TOCA LA ORIGINAL (mt8 DE gbArte)
-  Try $hImage = $hImage.Sharpen()
+  ' --- 2. SIEMPRE DESDE LA REFERENCIA (GV-241: HAY QUE ASIGNAR EL RESULTADO) ---
+  Try hPrevia = $hTemp.Sharpen(fIntensidad)
   If Error Then
     m_Sonido.sonar("Error")
     Message.Error(("No se pudo enfocar la imagen:") & Chr(10) & Error.Text)
     Return
   Endif
+  $hImage = hPrevia
 
-  ' --- 4. MARCAR CAMBIOS SIN GUARDAR ---
+  ' --- 3. REFRESCO LIVIANO PRESERVANDO EL ZOOM (NO CAMBIA DIMENSIONES) ---
+  fZoom = FMain.pbImagen.Zoom
+  FMain.pbImagen.Image = $hImage
+  Try FMain.pbImagen.Zoom = fZoom
+
+End
+
+' ============================================
+' Función   : AplicarEnfoque
+' Propósito : CONFIRMAR LA VISTA PREVIA: APILAR LA REFERENCIA PARA DESHACER,
+'             MARCAR CAMBIOS Y LIBERARLA
+' Parámetros: (NINGUNO)
+' Retorna   : (NADA)
+' ============================================
+Public Sub AplicarEnfoque()
+
+  ' --- 1. GUARD: DEBE HABER REFERENCIA ---
+  If Not $hTemp Then Return
+
+  ' --- 2. EL ESTADO PREVIO ES LA REFERENCIA, NO $hImage (YA ENFOCADA): NO SE
+  '        USA PushUndo(), QUE APILARÍA LA IMAGEN MODIFICADA (COMO EN BALANCE) ---
+  $hUndoStack.Add($hTemp)
+
+  ' --- 3. MARCAR CAMBIOS Y LIBERAR LA REFERENCIA ---
   $bModify = True
+  $hTemp = Null
 
-  ' --- 5. REFRESCAR VISTAS ---
+End
+
+' ============================================
+' Función   : CancelarEnfoque
+' Propósito : DESCARTAR LA VISTA PREVIA Y VOLVER A LA IMAGEN PREVIA AL DIÁLOGO
+' Parámetros: (NINGUNO)
+' Retorna   : (NADA)
+' ============================================
+Public Sub CancelarEnfoque()
+
+  ' --- 1. SIN REFERENCIA: NADA QUE RESTAURAR ---
+  If Not $hTemp Then Return
+
+  ' --- 2. RESTAURAR Y LIBERAR ---
+  $hImage = $hTemp
+  $hTemp = Null
+
+  ' --- 3. REFRESCAR VISTAS ---
   RefrescarVisor()
 
 End

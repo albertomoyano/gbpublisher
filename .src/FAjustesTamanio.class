@@ -1,12 +1,23 @@
 ' Gambas class file
 
-' --- 0. ESTADO LOCAL DEL DIÁLOGO ---
-Private $iAnchoOriginal As Integer
-Private $iAltoOriginal As Integer
+' ==========================================================
+' FORMULARIO: FAjustesTamanio
+' PROPÓSITO : CAMBIAR EL TAMAÑO DE LA FIGURA ACTIVA EN PORCENTAJE, DE 1 A 200 %.
+'             ES EL DIÁLOGO DE gbArte (Alberto, 07/12/2026: «EL DIÁLOGO QUE
+'             TENEMOS EN gbArte PARA CAMBIAR TAMAÑO ES EL CORRECTO»), CONTRA
+'             m_GestionImagenes. DE gbpublisher CONSERVA EL SEMÁFORO DEL ANCHO
+'             RESULTANTE. SIN «MANTENER EL TAMAÑO IMPRESO»: LA FIGURA DE
+'             gbpublisher SE MIDE EN PÍXELES (EL SEMÁFORO), NO TIENE PPP.
+'             EL DE ANTES IBA DE -10 A 100: NO AGRANDABA, Y BAJO 1 % DABA 1 px.
+'             SIN BOTONES DEL MARCO (SC-20): ESCAPE CANCELA.
+' ==========================================================
+
+Private $iAnchoImagen As Integer      ' DIMENSIONES DE LA FIGURA AL ABRIR
+Private $iAltoImagen As Integer
 
 ' ============================================
 ' Función   : Form_Show
-' Propósito : APLICAR LA CONFIGURACIÓN DE BOTONES DEL MARCO
+' Propósito : APLICAR LA CONFIGURACIÓN DE BOTONES DEL MARCO (SC-20)
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -18,79 +29,78 @@ End
 
 ' ============================================
 ' Función   : Form_Open
-' Propósito : CAPTURAR LAS DIMENSIONES ORIGINALES Y DEJAR EL SLIDER EN 100% (NEUTRO).
+' Propósito : TOMAR LAS MEDIDAS DE LA FIGURA Y MOSTRAR EL INFORME INICIAL
+' Parámetros: ninguno
+' Retorna   : nada
 ' ============================================
 Public Sub Form_Open()
 
+  ' --- 0. ESCAPE = CANCELAR: LA SALIDA PROPIA QUE PIDE SC-20 ---
+  btnCerrar.Cancel = True
+
   ' --- 1. GUARD: DEBE HABER IMAGEN CARGADA ---
-  $iAnchoOriginal = m_GestionImagenes.AnchoImagen()
-  $iAltoOriginal = m_GestionImagenes.AltoImagen()
-  If $iAnchoOriginal = 0 Then
+  $iAnchoImagen = m_GestionImagenes.AnchoImagen()
+  $iAltoImagen = m_GestionImagenes.AltoImagen()
+  If $iAnchoImagen = 0 Then
     m_Sonido.sonar("Error")
     Message.Warning(("No hay ninguna imagen cargada."))
     Me.Close()
     Return
   Endif
 
-  ' --- 2. SLIDER EN NEUTRO (100% = TAMAÑO ORIGINAL) ---
-  SliderResize.Value = 100
-
-  ' --- 3. INFORME Y SEMÁFORO INICIALES ---
+  ' --- 2. EMPIEZA EN 100 %: SIN CAMBIO ---
+  SliderTamanio.Value = 100
   ActualizarInforme()
 
 End
 
 ' ============================================
-' Función   : AnchoDestino
-' Propósito : CALCULAR EL ANCHO RESULTANTE SEGÚN EL PORCENTAJE DEL SLIDER.
-' Retorna   : Integer — ANCHO EN PX (MÍNIMO 1)
+' Función   : AnchoNuevo
+' Propósito : EL ANCHO QUE RESULTA DEL PORCENTAJE
+' Parámetros: ninguno
+' Retorna   : Integer — al menos 1
 ' ============================================
-Private Function AnchoDestino() As Integer
+Private Function AnchoNuevo() As Integer
 
-  Dim iAncho As Integer
-
-  iAncho = Round($iAnchoOriginal * SliderResize.Value / 100)
-  If iAncho < 1 Then iAncho = 1
-  Return iAncho
+  Return Max(1, CInt(Round($iAnchoImagen * SliderTamanio.Value / 100)))
 
 End
 
 ' ============================================
-' Función   : AltoDestino
-' Propósito : CALCULAR EL ALTO RESULTANTE SEGÚN EL PORCENTAJE (PRESERVA ASPECTO).
-' Retorna: Integer — ALTO EN PX (MÍNIMO 1)
+' Función   : AltoNuevo
+' Propósito : EL ALTO QUE RESULTA DEL PORCENTAJE
+' Parámetros: ninguno
+' Retorna   : Integer — al menos 1
 ' ============================================
-Private Function AltoDestino() As Integer
+Private Function AltoNuevo() As Integer
 
-  Dim iAlto As Integer
-
-  iAlto = Round($iAltoOriginal * SliderResize.Value / 100)
-  If iAlto < 1 Then iAlto = 1
-  Return iAlto
+  Return Max(1, CInt(Round($iAltoImagen * SliderTamanio.Value / 100)))
 
 End
 
 ' ============================================
 ' Función   : ActualizarInforme
-' Propósito : MOSTRAR EN lblResize EL PORCENTAJE, EL TAMAÑO ORIGINAL Y EL RESULTANTE,
-'             Y PINTAR EL SEMÁFORO CON EL ANCHO HIPOTÉTICO.
+' Propósito : EL PORCENTAJE, LAS MEDIDAS DE ANTES Y DESPUÉS, Y EL SEMÁFORO
+'             DEL ANCHO RESULTANTE (EL DE LA PESTAÑA NO SE TOCA)
+' Parámetros: ninguno
+' Retorna   : nada
 ' ============================================
 Private Sub ActualizarInforme()
 
-  ' --- 1. TEXTO: NN% [ORIG x ORIG] [NUEVO x NUEVO]px ---
-  lblResize.Text = SliderResize.Value & "% [" &
-    $iAnchoOriginal & "x" & $iAltoOriginal & "] [" &
-    AnchoDestino() & "x" & AltoDestino() & "]px"
-
-  ' --- 2. SEMÁFORO DEL ESTADO HIPOTÉTICO (EL DE LA PESTAÑA NO SE TOCA) ---
-  m_GestionImagenes.PintarSemaforoEn(pbSemaforoR, AnchoDestino())
+  lblTamanio.Text = CStr(SliderTamanio.Value) & " %" & gb.NewLine &
+    CStr($iAnchoImagen) & " × " & CStr($iAltoImagen) & " px  →  " &
+    CStr(AnchoNuevo()) & " × " & CStr(AltoNuevo()) & " px"
+  m_GestionImagenes.PintarSemaforoEn(pbSemaforoR, AnchoNuevo())
 
 End
 
 ' ============================================
-' Función   : SliderResize_Change
+' Función   : SliderTamanio_Change
+' Propósito : ACTUALIZAR EL INFORME AL MOVER EL PORCENTAJE
+' Parámetros: ninguno
+' Retorna   : nada
 ' ============================================
-Public Sub SliderResize_Change()
+Public Sub SliderTamanio_Change()
 
   ActualizarInforme()
 
@@ -98,25 +108,22 @@ End
 
 ' ============================================
 ' Función   : btnAplicar_Click
-' Propósito : EJECUTAR EL REESCALADO CON LAS DIMENSIONES CALCULADAS Y CERRAR.
+' Propósito : APLICAR EL CAMBIO (A 100 % NO HAY NADA QUE HACER) Y CERRAR
+' Parámetros: ninguno
+' Retorna   : nada
 ' ============================================
 Public Sub btnAplicar_Click()
 
-  ' --- 1. SIN CAMBIO DE TAMAÑO: NO HACER NADA ---
-  If SliderResize.Value = 100 Then
-    Me.Close()
-    Return
-  Endif
-
-  ' --- 2. APLICAR Y CERRAR ---
-  m_GestionImagenes.AplicarResize(AnchoDestino(), AltoDestino())
+  If SliderTamanio.Value <> 100 Then m_GestionImagenes.AplicarResize(AnchoNuevo(), AltoNuevo())
   Me.Close()
 
 End
 
 ' ============================================
 ' Función   : btnCerrar_Click
-' Propósito : CERRAR SIN APLICAR (NADA QUE DESHACER: NO SE TOCÓ LA IMAGEN).
+' Propósito : CERRAR SIN APLICAR (NADA QUE DESHACER: NO SE TOCÓ LA IMAGEN)
+' Parámetros: ninguno
+' Retorna   : nada
 ' ============================================
 Public Sub btnCerrar_Click()
 
