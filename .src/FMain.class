@@ -845,6 +845,22 @@ End
 Public Sub TimerHOY_Timer()
 
   m_Timer.ActualizarContador()
+  ' EL PLAZO SE RECALCULA EN MEMORIA, SIN TOCAR LA BASE (m_Plazo)
+  m_Plazo.Pintar()
+
+End
+
+' ============================================
+' Función   : AvisoPlazoNuevo
+' Propósito : Texto del aviso de plazo que acompaña al mensaje de alta de un
+'             proyecto nuevo (libro o revista)
+' Parámetros: (ninguno)
+' Retorna   : String — el aviso
+' ============================================
+Private Function AvisoPlazoNuevo() As String
+
+  Return "Se le asignó un plazo de " & CStr(m_Constantes.DIAS_PLAZO_DEFECTO) & " días a partir de hoy." & gb.NewLine &
+    "Si necesita otro, se cambia en el menú Metadatos."
 
 End
 
@@ -4987,14 +5003,17 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
     nuevoID = m_Numero.RegistrarProyectoConNumero(sNombreProyectoNuevo)
     If nuevoID = 0 Then Return False
     m_Sonido.sonar("Info")
-    Message.Info("Proyecto nuevo registrado y vinculado:" & gb.NewLine & gb.NewLine & m_Numero.DescripcionNumero(nuevoID))
+    Message.Info("Proyecto nuevo registrado y vinculado:" & gb.NewLine & gb.NewLine & m_Numero.DescripcionNumero(nuevoID) &
+      gb.NewLine & gb.NewLine & AvisoPlazoNuevo())
 
   Else
 
     ' NO EXISTE EN BD: CREAR REGISTRO NUEVO
+    ' dias_plazo EXPLÍCITO: EL VALOR LO DECIDE LA APLICACIÓN, NO EL DEFAULT DE LA
+    ' COLUMNA (QUE SOLO SIRVIÓ PARA LOS PROYECTOS ANTERIORES A LA 2.7.0)
     Try m_ConexionBD.mConn.Exec(
-      "INSERT INTO proyectos (nombre, tipo_producto, usuario_propietario, activo, ocupado) VALUES (&1, &2, &3, 1, 0)",
-      sNombreProyectoNuevo, iTipoSeleccionado, m_InicioCierre.UsuarioEnCurso)
+      "INSERT INTO proyectos (nombre, tipo_producto, usuario_propietario, activo, ocupado, dias_plazo) VALUES (&1, &2, &3, 1, 0, &4)",
+      sNombreProyectoNuevo, iTipoSeleccionado, m_InicioCierre.UsuarioEnCurso, m_Constantes.DIAS_PLAZO_DEFECTO)
     If Error Then
       m_Sonido.sonar("Error")
       Message.Error("No se pudo registrar el nuevo proyecto en la base de datos:" & gb.NewLine &
@@ -5023,7 +5042,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
     Endif
 
     m_Sonido.sonar("Info")
-    Message.Info("Proyecto nuevo registrado en la base de datos.")
+    Message.Info("Proyecto nuevo registrado en la base de datos." & gb.NewLine & gb.NewLine & AvisoPlazoNuevo())
   Endif
 
   ' --- 7. LIBERAR EN BD EL PROYECTO PREVIO, SI HABÍA UNO ---
@@ -5154,6 +5173,8 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
 
   ' --- 14. INICIAR CONTADOR Y MODO DE APERTURA COMPLETO ---
   m_Timer.IniciarContadorReloj(m_InicioCierre.IdProyectoEnCurso)
+  ' LO QUE FALTA DEL PLAZO, EN lblDuracion; DESPUÉS LO RECALCULA TimerHOY
+  m_Plazo.Actualizar(m_InicioCierre.IdProyectoEnCurso)
   FMain.ValueBoxParcial.Value = 0
 
   ' --- 15. CARGAR LISTA DE ARCHIVOS DEL PROYECTO (REVISTAS Y LIBROS) Y COMBOBOXES ---

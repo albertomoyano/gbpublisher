@@ -290,6 +290,13 @@ completo un volcado solo de las dos tablas. Si alguien había guardado
 consultas propias, el script las lista antes de borrar: quedan en ese
 volcado.
 
+**2.7.0.** Agrega a `proyectos` el plazo de producción (`dias_plazo`, 120
+días para todos los proyectos existentes). No borra nada, pero la aplicación
+nueva y la actualización **van juntas en todos los puestos**: la validación
+de arranque exige la cantidad exacta de columnas, así que la nueva no abre
+una base sin la 2.7.0 y la anterior no abre una base con ella. El plazo se
+cuenta desde el alta de cada proyecto: los más viejos aparecen vencidos.
+
 ---
 
 ## 4. Cuándo conviene rebasear

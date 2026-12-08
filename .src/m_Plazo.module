@@ -1,0 +1,241 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_Plazo
+' Propósito : PLAZO DE PRODUCCIÓN DEL PROYECTO (proyectos.dias_plazo, ESQUEMA
+'             2.7.0; DECISIÓN DE ALBERTO, 08/12/2026). EL PLAZO SE CUENTA EN
+'             DÍAS DE 24 HORAS DESDE proyectos.fecha_creacion, QUE NO SE EDITA;
+'             LOS DÍAS SÍ, EN LOS METADATOS DEL LIBRO O DEL NÚMERO.
+'             FMain.lblDuracion MUESTRA LO QUE FALTA:
+'               «-N días» EN AZUL MIENTRAS QUEDA TIEMPO (EL ÚLTIMO DÍA, «-0»)
+'               «+N días» EN ROJO UNA VEZ VENCIDO (ARRANCA EN «+1»)
+'             UN PROYECTO NUEVO RECIBE m_Constantes.DIAS_PLAZO_DEFECTO; LOS QUE
+'             YA EXISTÍAN RECIBIERON EL DEFAULT DE LA COLUMNA AL APLICAR LA
+'             2.7.0, Y MUCHOS ARRANCAN VENCIDOS: SE ACEPTA (ALBERTO, 08/12).
+'             LA FECHA SE LEE UNA VEZ AL ABRIR; EL RELOJ (TimerHOY) SOLO
+'             RECALCULA, SIN TOCAR LA BASE.
+' ============================================
+
+' SEGUNDOS DE UN DÍA: EL PLAZO SE MIDE EN DÍAS DE 24 HORAS, NO EN FECHAS
+Private Const SEGUNDOS_DIA As Integer = 86400
+' TOPE DEL CAMPO: LA COLUMNA ADMITE MÁS, PERO MÁS DE 999 ES UN ERROR DE TIPEO
+Private Const DIAS_MAXIMO As Integer = 999
+Private Const TOOLTIP_SIN_PROYECTO As String = "Tiempo restante para el proyecto"
+
+' --- PLAZO DEL PROYECTO ABIERTO, LEÍDO EN Actualizar ---
+Private $bHayPlazo As Boolean
+Private $dInicio As Date
+Private $iDias As Integer
+' ÚLTIMO TEXTO PINTADO: EL RELOJ LLAMA CADA SEGUNDO Y SOLO SE REPINTA SI CAMBIA
+Private $sUltimo As String
+
+' ============================================
+' Función   : Actualizar
+' Propósito : Lee el plazo del proyecto y lo muestra en FMain.lblDuracion.
+'             La llaman las dos aperturas (completa y parcial) y el guardado
+'             de los días. Si no se puede leer, el label queda vacío: no es
+'             crítico para trabajar
+' Parámetros: iIdProyecto As Integer — el proyecto abierto
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Actualizar(iIdProyecto As Integer)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rProyecto As Result
+
+  Limpiar()
+  If iIdProyecto <= 0 Then Return
+
+  ' --- 2. LECTURA ---
+  Try rProyecto = m_ConexionBD.mConn.Exec("SELECT fecha_creacion, dias_plazo FROM proyectos WHERE id = &1", iIdProyecto)
+  If Error Then Return
+  If Not rProyecto.Available Then Return
+  If IsNull(rProyecto["fecha_creacion"]) Then Return
+
+  ' --- 3. PLAZO EN MEMORIA Y PRIMERA PINTADA ---
+  $dInicio = rProyecto["fecha_creacion"]
+  $iDias = rProyecto["dias_plazo"]
+  $bHayPlazo = True
+  Pintar()
+
+End
+
+' ============================================
+' Función   : Pintar
+' Propósito : Recalcula lo que falta y lo pinta si cambió. La llama
+'             FMain.TimerHOY_Timer cada segundo: no toca la base
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Pintar()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iSegundos As Long
+  Dim iDiasMostrados As Long
+  Dim sTexto As String
+  Dim iColor As Integer
+
+  If Not $bHayPlazo Then Return
+
+  ' --- 2. SEGUNDOS HASTA EL VENCIMIENTO ---
+  ' DateDiff(A, B, gb.Second) ES B - A (m_Notas, CON Now Y UNA HORA FUTURA):
+  ' INICIO - AHORA ES NEGATIVO Y SE LE SUMA EL PLAZO. >= 0: QUEDA TIEMPO
+  iSegundos = DateDiff(Now, $dInicio, gb.Second) + CLong($iDias) * SEGUNDOS_DIA
+
+  ' --- 3. TEXTO Y COLOR ---
+  If iSegundos >= 0 Then
+    ' DÍAS ENTEROS QUE FALTAN: EL ÚLTIMO DÍA SE VE «-0»
+    iDiasMostrados = iSegundos \ SEGUNDOS_DIA
+    sTexto = "-" & CStr(iDiasMostrados) & UnidadDias(iDiasMostrados)
+    iColor = Color.Blue
+  Else
+    ' VENCIDO: DÍAS EMPEZADOS, REDONDEO HACIA ARRIBA; UN SEGUNDO DESPUÉS DEL
+    ' VENCIMIENTO YA ES «+1» (ALBERTO, 08/12/2026)
+    iDiasMostrados = (-iSegundos + SEGUNDOS_DIA - 1) \ SEGUNDOS_DIA
+    sTexto = "+" & CStr(iDiasMostrados) & UnidadDias(iDiasMostrados)
+    iColor = Color.Red
+  Endif
+
+  ' --- 4. SOLO SI CAMBIÓ ---
+  If sTexto = $sUltimo Then Return
+  $sUltimo = sTexto
+  FMain.lblDuracion.Text = sTexto
+  FMain.lblDuracion.Foreground = iColor
+  FMain.lblDuracion.ToolTip = "Plazo de " & CStr($iDias) & UnidadDias($iDias) & " desde el alta del proyecto (" &
+    Format($dInicio, "dd/mm/yyyy") & "). Vence el " & Format(DateAdd($dInicio, gb.Day, $iDias), "dd/mm/yyyy hh:nn") & "."
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Sin proyecto: label vacío y nada que recalcular. La llama
+'             CerrarProyecto y cada Actualizar antes de leer
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Limpiar()
+
+  $bHayPlazo = False
+  $sUltimo = ""
+  FMain.lblDuracion.Text = ""
+  FMain.lblDuracion.ToolTip = TOOLTIP_SIN_PROYECTO
+
+End
+
+' ============================================
+' Función   : DiasDelProyecto
+' Propósito : Los días de plazo de un proyecto, para cargar el campo de los
+'             formularios de metadatos
+' Parámetros: iIdProyecto As Integer — el proyecto
+' Retorna   : Integer — los días; 0 si no se pudieron leer
+' ============================================
+Public Function DiasDelProyecto(iIdProyecto As Integer) As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rProyecto As Result
+
+  ' --- 2. LECTURA ---
+  Try rProyecto = m_ConexionBD.mConn.Exec("SELECT dias_plazo FROM proyectos WHERE id = &1", iIdProyecto)
+  If Error Then Return 0
+  If Not rProyecto.Available Then Return 0
+
+  ' --- 3. RETORNO ---
+  Return rProyecto["dias_plazo"]
+
+End
+
+' ============================================
+' Función   : DiasValidos
+' Propósito : Valida el campo de días de un formulario de metadatos: entero
+'             de 1 a DIAS_MAXIMO. Avisa y devuelve el foco si no lo es
+' Parámetros: hCampo As TextBox — el campo de los días
+' Retorna   : Integer — los días; 0 si el campo no es válido (ya se avisó)
+' ============================================
+Public Function DiasValidos(hCampo As TextBox) As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTexto As String
+  Dim i As Integer
+
+  ' --- 2. SOLO DÍGITOS ---
+  ' Val ACEPTARÍA «12abc» A MEDIAS: SE EXIGE QUE TODO SEA DÍGITO (EL MISMO
+  ' CRITERIO DE FMetadatosNumero.EnteroOpcional). VACÍO NO VALE: EL PLAZO
+  ' SIEMPRE TIENE UN VALOR (LA COLUMNA ES NOT NULL)
+  sTexto = Trim(hCampo.Text)
+  If sTexto = "" Then
+    Avisar(hCampo)
+    Return 0
+  Endif
+  For i = 1 To Len(sTexto)
+    If Mid(sTexto, i, 1) < "0" Or Mid(sTexto, i, 1) > "9" Then
+      Avisar(hCampo)
+      Return 0
+    Endif
+  Next
+
+  ' --- 3. RANGO ---
+  ' LARGO ACOTADO ANTES DEL CInt: MÁS DE 3 DÍGITOS YA ESTÁ FUERA DE RANGO
+  If Len(sTexto) > 3 Then
+    Avisar(hCampo)
+    Return 0
+  Endif
+  i = CInt(sTexto)
+  If i < 1 Or i > DIAS_MAXIMO Then
+    Avisar(hCampo)
+    Return 0
+  Endif
+
+  Return i
+
+End
+
+' ============================================
+' Función   : Avisar
+' Propósito : Aviso único del campo de días mal cargado
+' Parámetros: hCampo As TextBox — el campo, que recibe el foco
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub Avisar(hCampo As TextBox)
+
+  m_Sonido.sonar("Warning")
+  Message.Warning("El plazo tiene que ser una cantidad de días entre 1 y " & CStr(DIAS_MAXIMO) & ".")
+  hCampo.SetFocus()
+
+End
+
+' ============================================
+' Función   : GuardarDias
+' Propósito : Graba los días de plazo del proyecto y, si es el abierto,
+'             actualiza FMain.lblDuracion
+' Parámetros: iIdProyecto As Integer — el proyecto
+'             iDias As Integer — los días, ya validados (DiasValidos)
+' Retorna   : Boolean — True si se grabó (ya se informó si no)
+' ============================================
+Public Function GuardarDias(iIdProyecto As Integer, iDias As Integer) As Boolean
+
+  ' --- 1. GRABACIÓN ---
+  Try m_ConexionBD.mConn.Exec("UPDATE proyectos SET dias_plazo = &1 WHERE id = &2", iDias, iIdProyecto)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo guardar el plazo del proyecto:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  ' --- 2. EL LABEL DE FMain, SI ES EL PROYECTO ABIERTO ---
+  If iIdProyecto = m_InicioCierre.IdProyectoEnCurso Then Actualizar(iIdProyecto)
+  Return True
+
+End
+
+' ============================================
+' Función   : UnidadDias
+' Propósito : « día» o « días» según la cantidad
+' Parámetros: iCantidad As Long — la cantidad
+' Retorna   : String — la unidad con su espacio delante
+' ============================================
+Private Function UnidadDias(iCantidad As Long) As String
+
+  If iCantidad = 1 Then Return " día"
+  Return " días"
+
+End
