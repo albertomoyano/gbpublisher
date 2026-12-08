@@ -1,0 +1,374 @@
+' Gambas class file
+
+' ============================================
+' Formulario : FRetocarImagenes
+' Propósito  : Retocador de las figuras fig-* de /media del proyecto abierto:
+'              control rápido de visión y ajustes menores. El trabajo pesado
+'              va a gbArte (btnGBarte). Hasta el 08/12/2026 era la pestaña
+'              «Imágenes» de FMain.tsPrincipal; ahora es modal y se abre desde
+'              menuEdicionEditor.
+'              La lógica vive en m_GestionImagenes: el formulario se le
+'              entrega al abrirse (Vincular) y se le quita al cerrarse
+'              (Desvincular), para que el módulo nunca toque los controles con
+'              el formulario cerrado (RC-GM-13).
+' Salida     : Cerrar o Escape (btnCerrar.Cancel); sin botones de marco (SC-20)
+' ============================================
+
+' SUPRIME EL _Click DE cmbImagenes MIENTRAS SE REVIERTE SU Index
+Private $bRevirtiendoCombo As Boolean
+
+' TAMAÑO DE LA VENTANA EN gbpublisher.conf (SC-17)
+Private Const SECCION_CONF As String = "RetocarImagenes"
+Private Const ANCHO_MINIMO As Integer = 640
+Private Const ALTO_MINIMO As Integer = 400
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Restaura el tamaño guardado y entrega el formulario al módulo,
+'             que puebla el combo y carga la primera figura
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. TAMAÑO GUARDADO (SC-17) ---
+  m_Ventana.RestaurarTamanio(Me, SECCION_CONF, ANCHO_MINIMO, ALTO_MINIMO)
+
+  ' --- 2. DESDE ACÁ EL MÓDULO PUEDE ESCRIBIR EN LOS CONTROLES ---
+  m_GestionImagenes.Vincular(Me)
+
+End
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Quita los botones del marco (SC-20) y ajusta la figura al visor,
+'             que recién ahora tiene su tamaño real
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+  ' LA PRIMERA FIGURA SE CARGÓ EN Form_Open, CON EL VISOR TODAVÍA SIN TAMAÑO
+  m_GestionImagenes.AjustarFitVentana()
+
+End
+
+' ============================================
+' Función   : Form_Resize
+' Propósito : Reajusta la figura al nuevo tamaño del visor. Reemplaza lo que
+'             hacía FMain.tsPrincipal_Click al entrar a la pestaña
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Resize()
+
+  m_GestionImagenes.AjustarFitVentana()
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : Cierre: pregunta por los cambios sin guardar, detiene el sondeo,
+'             guarda el tamaño y suelta el módulo
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Close()
+
+  ' --- 1. CAMBIOS SIN GUARDAR EN LA FIGURA (SC-06): CANCELAR NO CIERRA ---
+  If Not m_GestionImagenes.ConfirmarDescartarCambios() Then
+    Stop Event
+    Return
+  Endif
+
+  ' --- 2. EL SONDEO DE /media (SC-27) NO DEBE CORRER CON EL MÓDULO SUELTO ---
+  hTimerRefrescarMedia.Stop
+
+  ' --- 3. TAMAÑO DE LA VENTANA (SC-17) ---
+  m_Ventana.GuardarTamanio(Me, SECCION_CONF)
+
+  ' --- 4. EL MÓDULO DEJA DE TOCAR ESTE FORMULARIO (RC-GM-13) ---
+  m_GestionImagenes.Desvincular()
+
+End
+
+' ============================================
+' Función   : btnCerrar_Click
+' Propósito : Cierra el formulario; la pregunta y la limpieza las hace Form_Close
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnCerrar_Click()
+
+  Me.Close
+
+End
+
+' ============================================
+' Función   : cmbImagenes_Click
+' Propósito : Al cambiar la selección, carga la figura vía el módulo. Si el
+'             usuario cancela el descarte de cambios, revierte el Index sin
+'             disparar otro _Click
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub cmbImagenes_Click()
+
+  ' --- 1. SUPRESIÓN: SI SE ESTÁ REVIRTIENDO EL Index, NO REPROCESAR (ANTI-LOOP) ---
+  If $bRevirtiendoCombo Then Return
+
+  ' --- 1.1 SUPRESIÓN: REPOBLADO EN CALIENTE DE PoblarComboImagenes ---
+  ' EL Click VIENE DE REPONER EL Index (GV-53), NO DEL USUARIO: LA FIGURA EN
+  ' MEMORIA NO SE RECARGA NI SE PREGUNTA POR SUS CAMBIOS
+  If m_GestionImagenes.bPoblandoComboImagen Then Return
+
+  ' --- 2. INTENTAR CARGAR LA FIGURA SELECCIONADA ---
+  ' CargarImagen APLICA EL GUARD ConfirmarDescartarCambios INTERNAMENTE.
+  ' DEVUELVE True SOLO SI LA CARGA SE CONCRETÓ
+  If m_GestionImagenes.CargarImagen() Then
+    ' --- 2.1 ÉXITO: RECORDAR EL ÍNDICE EFECTIVAMENTE CARGADO ---
+    m_GestionImagenes.iIndiceImagenCargada = cmbImagenes.Index
+  Else
+    ' --- 2.2 CANCELADO/FALLIDO: VOLVER AL ÍNDICE DE LA FIGURA EN MEMORIA ---
+    ' LA BANDERA EVITA QUE ESTA REASIGNACIÓN VUELVA A DISPARAR EL _Click
+    $bRevirtiendoCombo = True
+    cmbImagenes.Index = m_GestionImagenes.iIndiceImagenCargada
+    $bRevirtiendoCombo = False
+  Endif
+
+End
+
+' ============================================
+' Función   : hTimerRefrescarMedia_Timer
+' Propósito : Sondeo de /media (SC-27): repuebla el combo si la carpeta cambió
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub hTimerRefrescarMedia_Timer()
+
+  m_GestionImagenes.RefrescarComboSiCambio()
+
+End
+
+' ============================================
+' Función   : btnFitInWindows_Click
+' Propósito : Ajusta la figura a la ventana con tope 100%
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnFitInWindows_Click()
+
+  ' --- 1. GUARD: DEBE HABER FIGURA ---
+  If Not m_GestionImagenes.HayImagenCargada() Then Return
+
+  ' --- 2. DELEGAR EL FIT CON TOPE ---
+  m_GestionImagenes.AjustarFitVentana()
+
+End
+
+' ============================================
+' Función   : btnScalaDeGrises_Click
+' Propósito : Convierte la figura a escala de grises (delegado al módulo)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnScalaDeGrises_Click()
+
+  m_GestionImagenes.ConvertirAEscalaDeGrises()
+
+End
+
+' ============================================
+' Función   : btnRotar90Izquierda_Click
+' Propósito : Rota la figura 90° a la izquierda
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnRotar90Izquierda_Click()
+
+  m_GestionImagenes.RotarIzquierda()
+
+End
+
+' ============================================
+' Función   : btnRotar90Derecha_Click
+' Propósito : Rota la figura 90° a la derecha
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnRotar90Derecha_Click()
+
+  m_GestionImagenes.RotarDerecha()
+
+End
+
+' ============================================
+' Función   : btnGuardarCambiosImagen_Click
+' Propósito : Sobrescribe la figura en /media con la imagen en memoria
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnGuardarCambiosImagen_Click()
+
+  m_GestionImagenes.GuardarCambios()
+
+End
+
+' ============================================
+' Función   : btnBorrarImagen_Click
+' Propósito : Borra del disco la figura seleccionada (pide confirmación)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnBorrarImagen_Click()
+
+  m_GestionImagenes.BorrarImagenDisco()
+
+End
+
+' ============================================
+' Función   : btnDeshacerCambios_Click
+' Propósito : Deshace la última operación sobre la figura
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnDeshacerCambios_Click()
+
+  m_GestionImagenes.DeshacerCambios()
+
+End
+
+' ============================================
+' Función   : btnNormalizar_Click
+' Propósito : Normaliza los niveles de la figura
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnNormalizar_Click()
+
+  m_GestionImagenes.NormalizarImagen()
+
+End
+
+' ============================================
+' Función   : btnRemoveSpeckles_Click
+' Propósito : Quita las motas de la figura
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnRemoveSpeckles_Click()
+
+  m_GestionImagenes.QuitarMotasImagen()
+
+End
+
+' ============================================
+' Función   : btnBalance_Click
+' Propósito : Abre el diálogo de balance (brillo, contraste, gamma)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnBalance_Click()
+
+  ' --- 1. GUARD: DEBE HABER FIGURA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not m_GestionImagenes.PuedeModificar() Then Return
+
+  ' --- 2. ABRIR EL DIÁLOGO MODAL ---
+  FAjustesBalance.ShowModal()
+
+End
+
+' ============================================
+' Función   : btnSharpen_Click
+' Propósito : Abre el diálogo de enfoque, con intensidad y vista previa, como en
+'             gbArte (Alberto, 07/12/2026)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnSharpen_Click()
+
+  ' --- 1. SOLO SI SE PUEDE MODIFICAR (SC-117), COMO BALANCE ---
+  If Not m_GestionImagenes.PuedeModificar() Then Return
+  FAjustesEnfocar.ShowModal()
+
+End
+
+' ============================================
+' Función   : btnResize_Click
+' Propósito : Abre el diálogo de redimensionado
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnResize_Click()
+
+  ' --- 1. GUARD: DEBE HABER FIGURA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not m_GestionImagenes.PuedeModificar() Then Return
+
+  ' --- 2. ABRIR EL DIÁLOGO MODAL ---
+  FAjustesTamanio.ShowModal()
+
+End
+
+' ============================================
+' Función   : btnRecortarImagen_Click
+' Propósito : Abre el diálogo de recorte
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnRecortarImagen_Click()
+
+  ' --- 1. GUARD: DEBE HABER FIGURA Y NO ESTAR EN SOLO LECTURA (SC-117) ---
+  If Not m_GestionImagenes.PuedeModificar() Then Return
+
+  ' --- 2. ABRIR EL DIÁLOGO MODAL ---
+  FAjustesRecortar.ShowModal()
+
+End
+
+' ============================================
+' Función   : btnGBarte_Click
+' Propósito : Abre gbArte, la aplicación externa para imágenes, con su diálogo
+'             Abrir parado en /media del proyecto. gbArte se instala aparte
+'             (su .deb, de su repositorio): si no está, se avisa dónde bajarlo
+'             (Alberto, 06/12/2026). No se espera a que termine
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnGBarte_Click()
+
+  ' --- 0. INICIALIZACIÓN DE VARIABLES ---
+  Dim sPrograma As String
+  Dim sCarpeta As String
+
+  ' --- 1. ¿ESTÁ INSTALADO? EL .deb DEJA /usr/bin/gbarte ---
+  sPrograma = System.Find("gbarte")
+  If sPrograma = "" Then
+    m_Sonido.sonar("Error")
+    Message.Warning(("gbArte no está instalado.") & "\n\n" &
+      ("Descargá el .deb del último release desde") & "\n" &
+      "https://github.com/albertomoyano/gbArte/releases" & "\n" &
+      ("e instalalo. Después este botón lo abre."))
+    Return
+  Endif
+
+  ' --- 2. LA CARPETA: /media DEL PROYECTO; SI NO EXISTE, EL PROYECTO; SIN
+  '        PROYECTO, NINGUNA (gbArte ARRANCA VACÍO) ---
+  If m_InicioCierre.RutaProyectoEnCurso <> "" Then
+    sCarpeta = m_InicioCierre.RutaProyectoEnCurso &/ "media"
+    If Not IsDir(sCarpeta) Then sCarpeta = m_InicioCierre.RutaProyectoEnCurso
+  Endif
+
+  ' --- 3. LANZAR SIN ESPERA Y SIN sh: LA RUTA VA COMO ARGUMENTO, NO SE
+  '        INTERPRETA (GV-06) ---
+  If sCarpeta = "" Then
+    Try Exec [sPrograma]
+  Else
+    Try Exec [sPrograma, sCarpeta]
+  Endif
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Warning(("No se pudo abrir gbArte:") & "\n" & Error.Text)
+  Endif
+
+End

@@ -15,11 +15,6 @@ Public sRutaArchivoAbierto As String
 ' MIENTRAS DURA LA APERTURA, PORQUE EL GUARD YA SE EVALUÓ AL INICIO DE AbrirProyecto
 Public bAbriendoProyecto As Boolean = False
 
-' --- BANDERA Y MEMORIA PARA EL COMBO DE IMÁGENES DEL RETOCADOR ---
-Public bRevirtiendoComboImagen As Boolean = False   ' SUPRIME EL _Click DURANTE UNA REVERSIÓN
-Public iIndiceImagenCargada As Integer = -1         ' ÍNDICE DE LA IMAGEN EFECTIVAMENTE EN MEMORIA
-Public bPoblandoComboImagen As Boolean = False   ' SUPRIME EL _Click DURANTE UN REPOBLADO EN CALIENTE
-
 ' LARGO DEL TÉRMINO BUSCADO, EN CARACTERES. HACE FALTA PARA SABER DÓNDE
 ' TERMINA LA SELECCIÓN, Y SE GUARDA ACÁ Y NO SE LEE DE txtBuscarPalabra
 ' PORQUE EL USUARIO PUEDE EDITARLO DESPUÉS DE BUSCAR
@@ -1320,8 +1315,9 @@ End
 ' ============================================
 ' Función   : btnAbrirDirectorio_Click
 ' Propósito : Abre el gestor de archivos del proyecto (FFileManager, modal).
-'             Al volver, refresca el retocador y el visor de PDF por si se
-'             renombró o se borró lo que tenían abierto.
+'             EL RETOCADOR Y EL VISOR DE PDF YA NO SE REFRESCAN AL VOLVER: SON
+'             FORMULARIOS MODALES (08/12/2026) Y ESTÁN CERRADOS MIENTRAS SE
+'             USA EL GESTOR; AL ABRIRSE LEEN LA CARPETA DE NUEVO
 ' Parámetros: (ninguno)
 ' Retorna   : (Sub, sin retorno)
 ' Nota      : Midnight Commander dejó de estar vinculado a la aplicación
@@ -1342,13 +1338,6 @@ Public Sub btnAbrirDirectorio_Click()
     Message.Warning(sMotivo)
     Return
   Endif
-
-  ' --- 3. LO QUE FMain TIENE ABIERTO SOBRE ARCHIVOS DEL PROYECTO ---
-  ' SE LLAMA SIEMPRE: LAS DOS FUNCIONES COMPARAN LA FIRMA DE SU CARPETA Y NO
-  ' TOCAN NADA SI NO CAMBIÓ (SC-27). ASÍ NO DEPENDE DE CÓMO SE CERRÓ EL
-  ' FORMULARIO NI DE SI LOS Timer DE FMain CORREN DURANTE ShowModal
-  m_GestionImagenes.RefrescarComboSiCambio()
-  m_RevisarPDF.RefrescarComboSiCambio()
 
 End
 
@@ -1987,6 +1976,34 @@ End
 Public Sub menuVerificarFootnote_Click()
 
   m_FuncionesGenericas.VerificarFootnotes()
+
+End
+
+' ============================================
+' Función   : menuRetocarImagenes_Click
+' Propósito : «Imágenes» de menuEdicionEditor: abre el retocador de figuras
+'             de /media (modal). Hasta el 08/12/2026 era la pestaña «Imágenes»
+'             de tsPrincipal
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub menuRetocarImagenes_Click()
+
+  FRetocarImagenes.ShowModal()
+
+End
+
+' ============================================
+' Función   : menuRevisarPDF_Click
+' Propósito : «Revisar PDF» de menuEdicionEditor: abre el visor de los PDF de
+'             salidas/pdf (modal). Hasta el 08/12/2026 era la pestaña «PDF» de
+'             tsPrincipal
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub menuRevisarPDF_Click()
+
+  FRevisarPDF.ShowModal()
 
 End
 
@@ -3261,13 +3278,27 @@ Private Function ColumnaTrasEdicion(sVieja As String, sNueva As String, iColumna
 
 End
 
-Public Sub btnMetadatosArticulos_Click()
+' ============================================
+' Función   : menuMetadatosArticulos_Click
+' Propósito : «Artículos» de menuMetadatos (solo revistas): abre el ABM de los
+'             metadatos de los artículos
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub menuMetadatosArticulos_Click()
 
   FMetadatosArticulo.ShowModal()
 
 End
 
-Public Sub btnMetadatosRevista_Click()
+' ============================================
+' Función   : menuMetadatosRevista_Click
+' Propósito : «Revista» de menuMetadatos (solo revistas): abre el ABM de los
+'             metadatos del número en curso (FMetadatosNumero)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub menuMetadatosRevista_Click()
 
   FMetadatosNumero.ShowModal()
 
@@ -3965,15 +3996,6 @@ Public Sub btnDisenarFigura_Click()
 
 End
 
-Public Sub btnAutoresVarios_Click()
-
-  Dim frmAutores As New FAutores
-
-  frmAutores.EsFormularioInicial = False
-  frmAutores.ShowModal()
-
-End
-
 Public Sub btnArreglarBIB_Click()
 
   ' SOLO A EFECTOS DE SEGUIR CON LATEX POR AFUERA (SOLO LO USA ALBERTO)
@@ -4165,16 +4187,12 @@ Public Sub AbrirProyecto(nTipoProyecto As Integer)
   Endif
 
   m_Shortcodes.InicializarTabShortcodes(cmbShortcodes, lbDefiniciones, txtAyudaShortcode)
-  m_RevisarPDF.PoblarComboPDF()
-  m_GestionImagenes.PoblarComboImagenes()
   m_BuscarRegex.InicializarTabRegex()
   m_RegexResultados.InicializarTab()
   m_BuscarReemplazar.InicializarTab()
   m_AnalizarProyecto.InicializarTabAnalizar()
   m_Validaciones.InicializarTab()
 
-  FMain.PanelRetocarImagenes.Visible = True
-  FMain.PanelRevisarPDF.Visible = True
   FMain.PanelShortCodes.Visible = True
   FMain.pREGEX.Visible = True
 
@@ -4346,13 +4364,14 @@ Public Sub cmbArticulosRevista_Click()
 End
 
 ' ============================================
-' Función   : btnMetadatosLibro_Click
-' Propósito : Abre los metadatos del libro y, al cerrarse, prepara la tapa
-'             para el portal si se guardó (SC-81)
+' Función   : menuMetadatosLibro_Click
+' Propósito : «Libro» de menuMetadatos (solo libros): abre los metadatos del
+'             libro y, al cerrarse, prepara la tapa para el portal si se
+'             guardó (SC-81)
 ' Parámetros: (ninguno)
 ' Retorna   : (Sub, sin retorno)
 ' ============================================
-Public Sub btnMetadatosLibro_Click()
+Public Sub menuMetadatosLibro_Click()
 
   ' --- 1. LA MARCA EMPIEZA BAJA: SOLO LA LEVANTA UN GUARDADO ---
   m_TapaWeb.Pendiente = False
@@ -4364,7 +4383,14 @@ Public Sub btnMetadatosLibro_Click()
 
 End
 
-Public Sub btnMetadatosCapitulos_Click()
+' ============================================
+' Función   : menuMetadatosCapitulos_Click
+' Propósito : «Capítulos» de menuMetadatos (solo libros): abre el ABM de los
+'             metadatos de los capítulos
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub menuMetadatosCapitulos_Click()
 
   FMetadatosCapitulos.ShowModal()
 
@@ -4572,7 +4598,7 @@ End
 ' ============================================
 ' ============================================
 ' Función   : menuSalidaPDFEnCurso_Click
-' Propósito : «PDF del artículo en curso» de menuSalidaRevistaMD: el PDF de
+' Propósito : «PDF del artículo en curso» de menuSalidasRevista: el PDF de
 '             prueba del artículo abierto en el editor. No escribe en la base.
 '             La lógica vive en m_GenerarSalidasRevista y el trabajo pesado en
 '             engine/generar_pdf_revista.sh (SC-13)
@@ -4587,7 +4613,7 @@ End
 
 ' ============================================
 ' Función   : menuSalidaPDFNumero_Click
-' Propósito : «PDF del número» de menuSalidaRevistaMD: e-id, composición de
+' Propósito : «PDF del número» de menuSalidasRevista: e-id, composición de
 '             todos los artículos, páginas a la base y canónicos con los
 '             rangos, todo encadenado (decisión de A1)
 ' Parámetros: (ninguno)
@@ -4601,7 +4627,7 @@ End
 
 ' ============================================
 ' Función   : menuSalidaEpubNumero_Click
-' Propósito : «EPUB completo del número en curso» de menuSalidaRevistaMD: el
+' Propósito : «EPUB completo del número en curso» de menuSalidasRevista: el
 '             EPUB del número entero (E3). La lógica vive en
 '             m_GenerarSalidasRevista y el trabajo pesado en
 '             engine/generar_epub_revista.sh (SC-13)
@@ -4616,7 +4642,7 @@ End
 
 ' ============================================
 ' Función   : menuSalidaHtmlNumero_Click
-' Propósito : «HTML completo del número en curso» de menuSalidaRevistaMD: el
+' Propósito : «HTML completo del número en curso» de menuSalidasRevista: el
 '             sitio HTML autónomo del número (H2). La lógica vive en
 '             m_GenerarSalidasRevista y el trabajo pesado en
 '             engine/generar_html_revista.sh (SC-13)
@@ -4724,324 +4750,9 @@ Public Sub menuMostrarBibTeX_Click()
 
 End
 
-Public Sub cmbVerPDF_Click()
-
-  m_RevisarPDF.SeleccionarPDF()
-
-End
-
-' ============================================
-' Función   : hTimerRefrescarPDF_Timer
-' Propósito : Detecta PDF nuevos o borrados en <raíz>/salidas/pdf y refresca
-'             cmbVerPDF. Es sondeo porque varias generaciones de PDF corren
-'             en TerminalViewProyecto y Gambas no se entera de cuándo terminan.
-' Parámetros: —
-' Retorna   : —
-' ============================================
-Public Sub hTimerRefrescarPDF_Timer()
-
-  m_RevisarPDF.RefrescarComboSiCambio()
-
-End
-
-Public Sub btnSiguiente_Click()
-
-  m_RevisarPDF.SiguientePagina()
-
-End
-
-Public Sub btnAnterior_Click()
-
-  m_RevisarPDF.AnteriorPagina()
-
-End
-
-Public Sub btnZoomMas_Click()
-
-  m_RevisarPDF.AumentarZoom()
-
-End
-
-Public Sub btnZoomMenos_Click()
-
-  m_RevisarPDF.ReducirZoom()
-
-End
-
-Public Sub btnRotar_Click()
-
-  m_RevisarPDF.RotarPagina()
-
-End
-
-Public Sub txtGotoPage_KeyPress()
-  ' RESPONDE A ENTER (RETURN) Y AL ENTER DEL TECLADO NUMÉRICO
-
-  If Key.Code = Key.Return Or Key.Code = Key.Enter Then
-    m_RevisarPDF.IrAPagina(txtGotoPage.Text)
-  Endif
-
-End
-
 Public Sub menuGenerarEpubLibro_Click()
 
   m_GenerarEpubLibro.GenerarEpubLibro()
-
-End
-
-' ============================================
-' Función   : cmbImagenes_Click
-' Propósito : AL CAMBIAR LA SELECCIÓN, CARGAR LA IMAGEN VÍA EL MÓDULO. SI EL USUARIO
-'             CANCELA EL DESCARTE DE CAMBIOS, REVERTIR EL Index SIN DISPARAR OTRO _Click.
-' Parámetros: (NINGUNO — EVENTO DE UI)
-' Retorna   : (NADA)
-' ============================================
-Public Sub cmbImagenes_Click()
-
-  ' --- 1. SUPRESIÓN: SI ESTAMOS REVIRTIENDO EL Index, NO REPROCESAR (ANTI-LOOP) ---
-  If bRevirtiendoComboImagen Then Return
-
-  ' --- 1.1 SUPRESIÓN: REPOBLADO EN CALIENTE DE PoblarComboImagenes ---
-  ' EL Click VIENE DE REPONER EL Index (GV-53), NO DEL USUARIO: LA FIGURA EN
-  ' MEMORIA NO SE RECARGA NI SE PREGUNTA POR SUS CAMBIOS
-  If bPoblandoComboImagen Then Return
-
-  ' --- 2. INTENTAR CARGAR LA IMAGEN SELECCIONADA ---
-  ' CargarImagen APLICA EL GUARD ConfirmarDescartarCambios INTERNAMENTE.
-  ' DEVUELVE True SOLO SI LA CARGA SE CONCRETÓ; False SI EL USUARIO CANCELÓ O FALLÓ.
-  If m_GestionImagenes.CargarImagen() Then
-    ' --- 2.1 ÉXITO: RECORDAR EL ÍNDICE EFECTIVAMENTE CARGADO ---
-    iIndiceImagenCargada = cmbImagenes.Index
-  Else
-    ' --- 2.2 CANCELADO/FALLIDO: REVERTIR EL Index AL DE LA IMAGEN EN MEMORIA ---
-    ' LA BANDERA EVITA QUE ESTA REASIGNACIÓN VUELVA A DISPARAR EL _Click
-    bRevirtiendoComboImagen = True
-    cmbImagenes.Index = iIndiceImagenCargada
-    bRevirtiendoComboImagen = False
-  Endif
-
-End
-
-' ============================================
-' Función   : btnScalaDeGrises_Click
-' Propósito : DELEGA LA CONVERSIÓN A ESCALA DE GRISES AL MÓDULO.
-' Parámetros: (NINGUNO — EVENTO DE UI)
-' Retorna   : (NADA)
-' ============================================
-Public Sub btnScalaDeGrises_Click()
-
-  m_GestionImagenes.ConvertirAEscalaDeGrises()
-
-End
-
-' ============================================
-' Función   : btnFitInWindows_Click
-' Propósito : AJUSTAR LA IMAGEN A LA VENTANA CON TOPE 100% (DELEGADO AL MÓDULO).
-' Parámetros: (NINGUNO — EVENTO DE UI)
-' Retorna   : (NADA)
-' ============================================
-Public Sub btnFitInWindows_Click()
-
-  ' --- 1. GUARD: DEBE HABER IMAGEN ---
-  If Not m_GestionImagenes.HayImagenCargada() Then Return
-
-  ' --- 2. DELEGAR EL FIT CON TOPE ---
-  m_GestionImagenes.AjustarFitVentana()
-
-End
-
-' ============================================
-' Función   : tsPrincipal_Click
-' Propósito : AL ENTRAR A LA PESTAÑA DEL RETOCADOR, REAJUSTAR EL FIT AHORA QUE
-'             EL VISOR YA TIENE SU TAMAÑO REAL (LA CARGA INICIAL PUDO OCURRIR
-'             CON LA PESTAÑA OCULTA Y ClientW/ClientH SIN VALOR ÚTIL).
-' Parámetros: (NINGUNO — EVENTO DE UI)
-' Retorna   : (NADA)
-' ============================================
-Public Sub tsPrincipal_Click()
-
-  ' --- 1. SI LA PESTAÑA ACTIVA ES LA DEL RETOCADOR, REAJUSTAR FIT ---
-  ' EL RETOCADOR ESTÁ EN «Imágenes». EL LITERAL ANTERIOR (2) ERA «Ref.»:
-  ' QUEDÓ VIEJO CUANDO SE MOVIERON LAS PESTAÑAS
-  If tsPrincipal.Index = m_Constantes.PESTANA_IMAGENES Then
-    m_GestionImagenes.RefrescarComboSiCambio()
-    m_GestionImagenes.AjustarFitVentana()
-  Endif
-
-End
-
-' ============================================
-' Función   : btnRotar90Izquierda_Click
-' ============================================
-Public Sub btnRotar90Izquierda_Click()
-
-  m_GestionImagenes.RotarIzquierda()
-
-End
-
-' ============================================
-' Función   : btnRotar90Derecha_Click
-' ============================================
-Public Sub btnRotar90Derecha_Click()
-
-  m_GestionImagenes.RotarDerecha()
-
-End
-
-' ============================================
-' Función   : btnGuardarCambiosImagen_Click
-' ============================================
-Public Sub btnGuardarCambiosImagen_Click()
-
-  m_GestionImagenes.GuardarCambios()
-
-End
-
-' ============================================
-' Función   : btnBorrarImagen_Click
-' ============================================
-Public Sub btnBorrarImagen_Click()
-
-  m_GestionImagenes.BorrarImagenDisco()
-
-End
-
-' ============================================
-' Función   : btnBalance_Click
-' Propósito : ABRIR EL DIÁLOGO DE BALANCE (BRILLO/CONTRASTE/GAMMA).
-' ============================================
-Public Sub btnBalance_Click()
-
-  ' --- 1. GUARD: DEBE HABER IMAGEN Y NO ESTAR EN SOLO LECTURA (SC-117) ---
-  If Not m_GestionImagenes.PuedeModificar() Then Return
-
-  ' --- 2. ABRIR EL DIÁLOGO MODAL ---
-  FAjustesBalance.ShowModal()
-
-End
-
-' ============================================
-' Función   : btnDeshacerCambios_Click
-' ============================================
-Public Sub btnDeshacerCambios_Click()
-
-  m_GestionImagenes.DeshacerCambios()
-
-End
-
-' ============================================
-' Función   : btnSharpen_Click
-' Propósito : ABRIR EL DIÁLOGO DE ENFOQUE, CON INTENSIDAD Y VISTA PREVIA, COMO
-'             EN gbArte (Alberto, 07/12/2026: LOS MISMOS BOTONES, LAS MISMAS
-'             CAPACIDADES)
-' Parámetros: ninguno
-' Retorna   : nada
-' ============================================
-Public Sub btnSharpen_Click()
-
-  ' --- 1. SOLO SI SE PUEDE MODIFICAR (SC-117), COMO BALANCE ---
-  If Not m_GestionImagenes.PuedeModificar() Then Return
-  FAjustesEnfocar.ShowModal()
-
-End
-
-' ============================================
-' Función   : btnNormalizar_Click
-' ============================================
-Public Sub btnNormalizar_Click()
-
-  m_GestionImagenes.NormalizarImagen()
-
-End
-
-' ============================================
-' Función   : btnRemoveSpeckles_Click
-' ============================================
-Public Sub btnRemoveSpeckles_Click()
-
-  m_GestionImagenes.QuitarMotasImagen()
-
-End
-
-Public Sub hTimerRefrescarMedia_Timer()
-
-  m_GestionImagenes.RefrescarComboSiCambio()
-
-End
-
-' ============================================
-' Función   : btnResize_Click
-' Propósito : ABRIR EL DIÁLOGO DE REDIMENSIONADO.
-' ============================================
-Public Sub btnResize_Click()
-
-  ' --- 1. GUARD: DEBE HABER IMAGEN Y NO ESTAR EN SOLO LECTURA (SC-117) ---
-  If Not m_GestionImagenes.PuedeModificar() Then Return
-
-  ' --- 2. ABRIR EL DIÁLOGO MODAL ---
-  FAjustesTamanio.ShowModal()
-
-End
-
-' ============================================
-' Función   : btnRecortarImagen_Click
-' Propósito : ABRIR EL DIÁLOGO DE RECORTE.
-' ============================================
-Public Sub btnRecortarImagen_Click()
-
-  ' --- 1. GUARD: DEBE HABER IMAGEN Y NO ESTAR EN SOLO LECTURA (SC-117) ---
-  If Not m_GestionImagenes.PuedeModificar() Then Return
-
-  ' --- 2. ABRIR EL DIÁLOGO MODAL ---
-  FAjustesRecortar.ShowModal()
-
-End
-
-' ============================================
-' Función   : btnGBarte_Click
-' Propósito : ABRIR gbArte, LA APLICACIÓN EXTERNA PARA IMÁGENES, CON SU
-'             DIÁLOGO ABRIR PARADO EN /media DEL PROYECTO. gbArte SE INSTALA
-'             APARTE (SU .deb, DE SU REPOSITORIO): SI NO ESTÁ, SE AVISA DÓNDE
-'             BAJARLO (Alberto, 06/12/2026). NO SE ESPERA A QUE TERMINE: SE
-'             RETOCA UNA IMAGEN MIENTRAS SE SIGUE EDITANDO
-' Parámetros: ninguno
-' Retorna   : nada
-' ============================================
-Public Sub btnGBarte_Click()
-
-  ' --- 0. INICIALIZACIÓN DE VARIABLES ---
-  Dim sPrograma As String
-  Dim sCarpeta As String
-
-  ' --- 1. ¿ESTÁ INSTALADO? EL .deb DEJA /usr/bin/gbarte ---
-  sPrograma = System.Find("gbarte")
-  If sPrograma = "" Then
-    m_Sonido.sonar("Error")
-    Message.Warning(("gbArte no está instalado.") & "\n\n" &
-      ("Descargá el .deb del último release desde") & "\n" &
-      "https://github.com/albertomoyano/gbArte/releases" & "\n" &
-      ("e instalalo. Después este botón lo abre."))
-    Return
-  Endif
-
-  ' --- 2. LA CARPETA: /media DEL PROYECTO; SI NO EXISTE, EL PROYECTO; SIN
-  '        PROYECTO, NINGUNA (gbArte ARRANCA VACÍO) ---
-  If m_InicioCierre.RutaProyectoEnCurso <> "" Then
-    sCarpeta = m_InicioCierre.RutaProyectoEnCurso &/ "media"
-    If Not IsDir(sCarpeta) Then sCarpeta = m_InicioCierre.RutaProyectoEnCurso
-  Endif
-
-  ' --- 3. LANZAR SIN ESPERA Y SIN sh: LA RUTA VA COMO ARGUMENTO, NO SE
-  '        INTERPRETA (GV-06) ---
-  If sCarpeta = "" Then
-    Try Exec [sPrograma]
-  Else
-    Try Exec [sPrograma, sCarpeta]
-  Endif
-  If Error Then
-    m_Sonido.sonar("Error")
-    Message.Warning(("No se pudo abrir gbArte:") & "\n" & Error.Text)
-  Endif
 
 End
 
@@ -5463,22 +5174,31 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   tbMostrarPanelInferior.Visible = True
   tbMostrarPanelInferior.Value = False
 
-  ' --- 19. CONFIGURAR MENÚ DE SALIDAS Y BOTONES DEL TIPO DE PROYECTO ---
-  MenuButtonSalidas.Visible = True
+  ' --- 19. CONFIGURAR MENÚES DE LA BARRA Y BOTONES DEL TIPO DE PROYECTO ---
   SpringTemporal.Visible = False
   FMain.Splitter1.Visible = True
+
+  ' MENÚES DE LA BARRA QUE SOLO TIENEN SENTIDO CON UN PROYECTO ABIERTO.
+  ' NACEN OCULTOS EN EL FORMULARIO; CerrarProyecto LOS VUELVE A OCULTAR.
+  ' EL MENÚ DE SALIDAS SE ELIGE ABAJO, SEGÚN EL TIPO
+  menuEdicionEditor.Visible = True
+  menuMetadatos.Visible = True
 
   ' EL BOTÓN «Validar» DEL VISOR XML: SIEMPRE, EN LIBROS Y EN REVISTAS. SE
   ' DECIDE CON EL TIPO YA RESUELTO EN EL APARTADO 4, NO MIRANDO OTRA VEZ EL
   ' PREFIJO
   Select Case iTipoSeleccionado
     Case m_Constantes.TIPO_REVISTA_MD
-      FMain.MenuButtonSalidas.Menu = "menuSalidaRevistaMD"
+      ' SE ASIGNAN LOS DOS: SI SE PASA DE UN LIBRO A UNA REVISTA SIN CERRAR,
+      ' EL MENÚ DEL LIBRO SIGUE VISIBLE
+      menuSalidasRevista.Visible = True
+      menuSalidasLibro.Visible = False
       m_FuncionesGenericas.BotonesLibroRevista(True)
-      ' menuJats, «Validar» Y LAS SALIDAS DEL NÚMERO
+      ' «Validar» Y LAS SALIDAS DEL NÚMERO
       m_GenerarSalidasRevista.ConfigurarControles()
     Case m_Constantes.TIPO_LIBRO_MD
-      FMain.MenuButtonSalidas.Menu = "mnuSalidaLibroMD"
+      menuSalidasLibro.Visible = True
+      menuSalidasRevista.Visible = False
       m_FuncionesGenericas.BotonesLibroRevista(False)
       m_Lanzadora.HabilitarValidacion(True)
   End Select
@@ -6835,19 +6555,6 @@ Public Sub gvTipoDePar_Click()
 End
 
 ' ============================================
-' Función   : btnVerPDFenVisor_Click
-' Propósito : Abre el PDF seleccionado en cmbVerPDF en el visor externo
-'             predeterminado del sistema.
-' Parámetros: —
-' Retorna   : —
-' ============================================
-Public Sub btnVerPDFenVisor_Click()
-
-  m_RevisarPDF.AbrirPDFEnVisorExterno()
-
-End
-
-' ============================================
 ' Función   : btnPDFenVisorExterno_Click
 ' Propósito : Abre el PDF del libro, salidas/pdf/<proyecto>.pdf, en el visor
 '             del sistema. Si no existe, lo avisa con un mensaje.
@@ -7410,5 +7117,21 @@ Public Sub menuMayInicial_Click()
   ' DELEGA EN EL HANDLER DE menuContextual1: UNA SOLA IMPLEMENTACIÓN DE LA OPERACIÓN.
   ' REQUIERE QUE EL TEXTBOX ESTÉ EN EL GRUPO AllTextBoxes (CARGA LastTextBox Y sTB_Text)
   menuNormalizarBIBTEX_Click()
+
+End
+
+' ============================================
+' Función   : menuAutores_Click
+' Propósito : «Autores» de menuMetadatos (libros y revistas): abre el ABM de
+'             autores fuera del flujo inicial
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub menuAutores_Click()
+
+  Dim frmAutores As New FAutores
+
+  frmAutores.EsFormularioInicial = False
+  frmAutores.ShowModal()
 
 End

@@ -1,0 +1,197 @@
+' Gambas class file
+
+' ============================================
+' Formulario : FRevisarPDF
+' Propósito  : Visor de los PDF de salidas/pdf del proyecto abierto, para
+'              controlar cómo se aplicaron los cambios. Hasta el 08/12/2026
+'              era la pestaña «PDF» de FMain.tsPrincipal; ahora es modal y se
+'              abre desde menuEdicionEditor (Alberto: la página sale como
+'              imagen, no se puede seleccionar texto, así que no hace falta
+'              tenerlo al lado del editor).
+'              La lógica vive en m_RevisarPDF: el formulario se le entrega al
+'              abrirse (Vincular) y se le quita al cerrarse (Desvincular), para
+'              que el módulo nunca toque los controles con el formulario
+'              cerrado (RC-GM-13).
+' Salida     : Cerrar o Escape (btnCerrar.Cancel); sin botones de marco (SC-20)
+' ============================================
+
+' TAMAÑO DE LA VENTANA EN gbpublisher.conf (SC-17)
+Private Const SECCION_CONF As String = "RevisarPDF"
+Private Const ANCHO_MINIMO As Integer = 640
+Private Const ALTO_MINIMO As Integer = 400
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Restaura el tamaño guardado y entrega el formulario al módulo,
+'             que puebla el combo con los PDF del proyecto
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. TAMAÑO GUARDADO (SC-17) ---
+  m_Ventana.RestaurarTamanio(Me, SECCION_CONF, ANCHO_MINIMO, ALTO_MINIMO)
+
+  ' --- 2. DESDE ACÁ EL MÓDULO PUEDE ESCRIBIR EN LOS CONTROLES ---
+  m_RevisarPDF.Vincular(Me)
+
+End
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Quita los botones del marco (SC-20)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : Cierre: detiene el sondeo, guarda el tamaño y suelta el módulo,
+'             que libera el documento
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Close()
+
+  ' --- 1. EL SONDEO DE salidas/pdf (SC-27) NO DEBE CORRER CON EL MÓDULO SUELTO ---
+  hTimerRefrescarPDF.Stop
+
+  ' --- 2. TAMAÑO DE LA VENTANA (SC-17) ---
+  m_Ventana.GuardarTamanio(Me, SECCION_CONF)
+
+  ' --- 3. EL MÓDULO DEJA DE TOCAR ESTE FORMULARIO (RC-GM-13) ---
+  m_RevisarPDF.Desvincular()
+
+End
+
+' ============================================
+' Función   : btnCerrar_Click
+' Propósito : Cierra el formulario; la limpieza la hace Form_Close
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnCerrar_Click()
+
+  Me.Close
+
+End
+
+' ============================================
+' Función   : cmbVerPDF_Click
+' Propósito : Carga el PDF elegido en el combo
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub cmbVerPDF_Click()
+
+  m_RevisarPDF.SeleccionarPDF()
+
+End
+
+' ============================================
+' Función   : hTimerRefrescarPDF_Timer
+' Propósito : Detecta PDF nuevos o borrados en <raíz>/salidas/pdf y refresca
+'             cmbVerPDF. Es sondeo (SC-27) porque las generaciones de PDF corren
+'             en la terminal de FMain y Gambas no se entera de cuándo terminan
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub hTimerRefrescarPDF_Timer()
+
+  m_RevisarPDF.RefrescarComboSiCambio()
+
+End
+
+' ============================================
+' Función   : btnSiguiente_Click
+' Propósito : Pasa a la página siguiente
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnSiguiente_Click()
+
+  m_RevisarPDF.SiguientePagina()
+
+End
+
+' ============================================
+' Función   : btnAnterior_Click
+' Propósito : Vuelve a la página anterior
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnAnterior_Click()
+
+  m_RevisarPDF.AnteriorPagina()
+
+End
+
+' ============================================
+' Función   : btnZoomMas_Click
+' Propósito : Aumenta el zoom
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnZoomMas_Click()
+
+  m_RevisarPDF.AumentarZoom()
+
+End
+
+' ============================================
+' Función   : btnZoomMenos_Click
+' Propósito : Reduce el zoom
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnZoomMenos_Click()
+
+  m_RevisarPDF.ReducirZoom()
+
+End
+
+' ============================================
+' Función   : btnRotar_Click
+' Propósito : Rota la página 90° a la derecha
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnRotar_Click()
+
+  m_RevisarPDF.RotarPagina()
+
+End
+
+' ============================================
+' Función   : txtGotoPage_KeyPress
+' Propósito : Con Enter (o el Enter del teclado numérico) salta a la página
+'             escrita
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub txtGotoPage_KeyPress()
+
+  ' RESPONDE A ENTER (RETURN) Y AL ENTER DEL TECLADO NUMÉRICO
+  If Key.Code = Key.Return Or Key.Code = Key.Enter Then
+    m_RevisarPDF.IrAPagina(txtGotoPage.Text)
+  Endif
+
+End
+
+' ============================================
+' Función   : btnVerPDFenVisor_Click
+' Propósito : Abre el PDF seleccionado en cmbVerPDF en el visor externo
+'             predeterminado del sistema
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnVerPDFenVisor_Click()
+
+  m_RevisarPDF.AbrirPDFEnVisorExterno()
+
+End

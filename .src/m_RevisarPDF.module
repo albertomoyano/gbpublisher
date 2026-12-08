@@ -12,6 +12,12 @@ Private $sFirmaPDF As String          ' FOTO DE LOS NOMBRES DE salidas/pdf PARA 
 Private $sArchivoCargado As String    ' NOMBRE DEL PDF EFECTIVAMENTE ABIERTO EN EL VISOR ("" SI NINGUNO)
 Private $bRepoblando As Boolean       ' SUPRIME SeleccionarPDF MIENTRAS SE REPUEBLA EL COMBO
 
+'' --- LA VISTA: FRevisarPDF, SOLO MIENTRAS ESTÁ ABIERTO ---
+' EL FORMULARIO SE ENTREGA EN Vincular Y SE QUITA EN Desvincular. TODA
+' ESCRITURA EN UN CONTROL PASA POR HayVista: TOCAR FRevisarPDF.<control> CON
+' EL FORMULARIO CERRADO CREA EN SILENCIO UNA INSTANCIA OCULTA (RC-GM-13)
+Private $hForm As FRevisarPDF
+
 ' --- PARÁMETROS DE ZOOM Y LAYOUT ---
 Private Const PASO_ZOOM As Float = 1.10       ' MULTIPLICADOR POR PULSACIÓN
 Private Const ZOOM_MIN As Float = 0.25        ' TOPE INFERIOR
@@ -19,9 +25,52 @@ Private Const ZOOM_MAX As Float = 5.0         ' TOPE SUPERIOR
 Private Const MARGEN_SCROLL As Integer = 34   ' HOLGURA PARA LA BARRA VERTICAL EN AJUSTE AL ANCHO
 
 ' ============================================
+' Función   : Vincular
+' Propósito : Recibe el visor recién abierto: desde acá el módulo puede
+'             escribir en sus controles. Puebla el combo con los PDF del
+'             proyecto; el visor queda vacío hasta que se elija uno
+' Parámetros: hForm As FRevisarPDF — el formulario, desde su Form_Open
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Vincular(hForm As FRevisarPDF)
+
+  $hForm = hForm
+  PoblarComboPDF()
+
+End
+
+' ============================================
+' Función   : Desvincular
+' Propósito : Suelta el visor al cerrarse: libera el documento y deja de tocar
+'             sus controles
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Desvincular()
+
+  ResetVisorPDF()
+  $hForm = Null
+
+End
+
+' ============================================
+' Función   : HayVista
+' Propósito : Dice si el visor está abierto y se pueden tocar sus controles
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True si hay formulario vinculado y válido
+' ============================================
+Private Function HayVista() As Boolean
+
+  ' DOS PASOS: And NO ES SHORT-CIRCUIT (RC-GM-17)
+  If Not $hForm Then Return False
+  Return Object.IsValid($hForm)
+
+End
+
+' ============================================
 ' Función   : PoblarComboPDF
 ' Propósito : Lista los .pdf de <raíz>/salidas/pdf en cmbVerPDF. Se invoca
-'             una sola vez desde el flujo de "abrir proyecto"; los cambios
+'             una sola vez, desde Vincular, al abrir FRevisarPDF; los cambios
 '             posteriores de la carpeta los recoge RefrescarComboSiCambio.
 ' Parámetros: —
 ' Retorna   : —
@@ -35,9 +84,11 @@ Public Sub PoblarComboPDF()
   ' --- 1. LIMPIAR ESTADO PREVIO DEL VISOR ---
   ResetVisorPDF()
 
-  ' --- 2. GUARDA: DEBE HABER PROYECTO ABIERTO ---
-  ' SIN ESTA GUARDA LA RUTA QUEDARÍA RELATIVA ("salidas/pdf")
+  ' --- 2. GUARDA: DEBE HABER PROYECTO Y VISOR ABIERTOS ---
+  ' SIN PROYECTO LA RUTA QUEDARÍA RELATIVA ("salidas/pdf"); SIN VISOR, EL
+  ' COMBO NO EXISTE (RC-GM-13)
   If m_InicioCierre.RutaProyectoEnCurso = "" Then Return
+  If Not HayVista() Then Return
 
   ' --- 3. RESOLVER EL DIRECTORIO <raíz>/salidas/pdf ---
   ' SE FIJA AUNQUE LA CARPETA NO EXISTA: EL REFRESCO LA VUELVE A MIRAR EN CADA TICK
@@ -52,7 +103,7 @@ Public Sub PoblarComboPDF()
   ' EN UN COMBO DE SOLO LECTURA, Add DEJA EL ÍNDICE EN 0 SIN DISPARAR Click:
   ' EL COMBO MUESTRA EL PRIMERO Y EL VISOR QUEDA VACÍO HASTA QUE SE ELIJA UNO
   For Each sArch In aArchivos
-    FMain.cmbVerPDF.Add(sArch)
+    $hForm.cmbVerPDF.Add(sArch)
   Next
 
   ' --- 6. FOTO INICIAL: EL PRIMER TICK DEL TIMER NO DEBE REPOBLAR ---
@@ -114,9 +165,10 @@ Public Sub RefrescarComboSiCambio()
   Dim bSigueEnDisco As Boolean
   Dim i As Integer
 
-  ' --- 1. SIN PROYECTO ABIERTO O SIN CARPETA RESUELTA: NADA QUE HACER ---
+  ' --- 1. SIN PROYECTO, SIN CARPETA RESUELTA O SIN VISOR (RC-GM-13): NADA QUE HACER ---
   If m_InicioCierre.RutaProyectoEnCurso = "" Then Return
   If sDirPDFActual = "" Then Return
+  If Not HayVista() Then Return
 
   ' --- 2. FOTO ACTUAL DE LA CARPETA ---
   aArchivos = ListarPDFs()
@@ -132,15 +184,15 @@ Public Sub RefrescarComboSiCambio()
   $sFirmaPDF = sFirma
 
   ' --- 4. RECORDAR LO QUE EL USUARIO TIENE ELEGIDO ---
-  If FMain.cmbVerPDF.Index >= 0 Then sSeleccionAnterior = FMain.cmbVerPDF.Text
+  If $hForm.cmbVerPDF.Index >= 0 Then sSeleccionAnterior = $hForm.cmbVerPDF.Text
 
   ' --- 5. REPOBLAR CON SeleccionarPDF SUPRIMIDO ---
   ' REPONER EL Index DISPARA Click (GV-53): SIN LA BANDERA SE RECARGARÍA EL
   ' PDF ABIERTO Y SE PERDERÍAN PÁGINA, ZOOM Y ROTACIÓN
   $bRepoblando = True
-  FMain.cmbVerPDF.Clear
+  $hForm.cmbVerPDF.Clear
   For Each sArch In aArchivos
-    FMain.cmbVerPDF.Add(sArch)
+    $hForm.cmbVerPDF.Add(sArch)
   Next
 
   ' --- 6. RESTAURAR LA SELECCIÓN POR NOMBRE ---
@@ -148,9 +200,9 @@ Public Sub RefrescarComboSiCambio()
   ' SI NO SE ENCUENTRA, QUEDA EL ÍNDICE 0 QUE PONE Add, SIN Click: EL MISMO
   ' ESTADO QUE AL ABRIR EL PROYECTO
   If sSeleccionAnterior <> "" Then
-    For i = 0 To FMain.cmbVerPDF.Count - 1
-      If FMain.cmbVerPDF[i].Text = sSeleccionAnterior Then
-        FMain.cmbVerPDF.Index = i
+    For i = 0 To $hForm.cmbVerPDF.Count - 1
+      If $hForm.cmbVerPDF[i].Text = sSeleccionAnterior Then
+        $hForm.cmbVerPDF.Index = i
         Break
       Endif
     Next
@@ -185,10 +237,11 @@ Public Sub SeleccionarPDF()
   ' NO DEL USUARIO: EL PDF ABIERTO NO SE RECARGA
   If $bRepoblando Then Return
   If sDirPDFActual = "" Then Return
-  If FMain.cmbVerPDF.Index < 0 Then Return
+  If Not HayVista() Then Return
+  If $hForm.cmbVerPDF.Index < 0 Then Return
 
   ' --- 2. CARGAR EL ARCHIVO SELECCIONADO ---
-  CargarPDF(sDirPDFActual &/ FMain.cmbVerPDF.Text)
+  CargarPDF(sDirPDFActual &/ $hForm.cmbVerPDF.Text)
 
 End
 
@@ -257,8 +310,9 @@ Public Sub RenderizarPagina()
   Dim iRecorteH As Integer
   Dim fResolucion As Float
 
-  ' --- 1. GUARDA: DEBE HABER UN DOCUMENTO ABIERTO ---
+  ' --- 1. GUARDA: DEBE HABER UN DOCUMENTO ABIERTO Y UN VISOR DONDE MOSTRARLO ---
   If hDocActual = Null Then Return
+  If Not HayVista() Then Return
 
   ' --- 2. CLAMP DE PÁGINA ACTUAL AL RANGO VÁLIDO ---
   If iPaginaActual < 0 Then iPaginaActual = 0
@@ -290,13 +344,13 @@ Public Sub RenderizarPagina()
   Endif
 
   ' --- 7. VOLCADO AL PICTUREBOX Y AJUSTE DE TAMAÑO (DISPARA EL SCROLL) ---
-  FMain.pbPDF.Picture = img.Picture
-  FMain.pbPDF.Move(0, 0, img.W, img.H)
+  $hForm.pbPDF.Picture = img.Picture
+  $hForm.pbPDF.Move(0, 0, img.W, img.H)
 
   ' --- 8. ACTUALIZAR INDICADORES DE PÁGINA ---
   ' txtGotoPage MUESTRA LA PÁGINA ACTUAL (BASE 1); lblInformacion, EL TOTAL
-  FMain.txtGotoPage.Text = CStr(iPaginaActual + 1)
-  FMain.lblInformacion.Text = " de " & CStr(hDocActual.Count)
+  $hForm.txtGotoPage.Text = CStr(iPaginaActual + 1)
+  $hForm.lblInformacion.Text = " de " & CStr(hDocActual.Count)
 
 End
 
@@ -314,8 +368,9 @@ Private Function CalcularZoomAjusteAncho() As Float
   Dim iAnchoVista As Integer
   Dim fZoomCalc As Float
 
-  ' --- 1. GUARDA: SIN DOC, ZOOM NEUTRO ---
+  ' --- 1. GUARDA: SIN DOC O SIN VISOR (RC-GM-13), ZOOM NEUTRO ---
   If hDocActual = Null Then Return 1.0
+  If Not HayVista() Then Return 1.0
 
   ' --- 2. ANCHO EFECTIVO EN PUNTOS SEGÚN ROTACIÓN ---
   If iRotacion = 90 Or iRotacion = 270 Then
@@ -325,7 +380,7 @@ Private Function CalcularZoomAjusteAncho() As Float
   Endif
 
   ' --- 3. ANCHO ÚTIL DEL VIEWPORT (MENOS HOLGURA PARA LA BARRA VERTICAL) ---
-  iAnchoVista = FMain.svViewPDF.Width - MARGEN_SCROLL
+  iAnchoVista = $hForm.svViewPDF.Width - MARGEN_SCROLL
 
   ' --- 4. GUARDA: VIEWPORT NO REALIZADO O DATO INVÁLIDO -> ZOOM NEUTRO ---
   If iAnchoVista <= 0 Or fPtsAncho <= 0 Then Return 1.0
@@ -416,21 +471,22 @@ Public Sub IrAPagina(sTexto As String)
   ' --- 0. INICIALIZACIÓN DE VARIABLES ---
   Dim iPag As Integer
 
-  ' --- 1. GUARDA: DEBE HABER DOCUMENTO ---
+  ' --- 1. GUARDA: DEBE HABER DOCUMENTO Y VISOR (RC-GM-13) ---
   If hDocActual = Null Then Return
+  If Not HayVista() Then Return
 
   ' --- 2. VALIDAR QUE SEA ENTERO (RC-GM-02) ---
   Try iPag = CInt(Trim(sTexto))
   If Error Then
     m_Sonido.sonar("Error")
-    FMain.txtGotoPage.Text = CStr(iPaginaActual + 1)
+    $hForm.txtGotoPage.Text = CStr(iPaginaActual + 1)
     Return
   Endif
 
   ' --- 3. VALIDAR RANGO 1..Count ---
   If iPag < 1 Or iPag > hDocActual.Count Then
     m_Sonido.sonar("Error")
-    FMain.txtGotoPage.Text = CStr(iPaginaActual + 1)
+    $hForm.txtGotoPage.Text = CStr(iPaginaActual + 1)
     Return
   Endif
 
@@ -443,7 +499,8 @@ End
 ' ============================================
 ' Función   : ResetVisorPDF
 ' Propósito : Libera el documento y limpia estado y controles, combo incluido.
-'             Se llama al abrir proyecto (vía PoblarComboPDF) y al hacer logout.
+'             Se llama al abrir el visor (vía PoblarComboPDF), al cerrarlo
+'             (Desvincular), al cerrar el proyecto y al hacer logout.
 ' Parámetros: —
 ' Retorna   : —
 ' ============================================
@@ -458,12 +515,15 @@ Public Sub ResetVisorPDF()
   $sFirmaPDF = ""
   $bRepoblando = False
 
+  ' --- 2.1 SIN VISOR ABIERTO NO HAY CONTROLES QUE LIMPIAR (RC-GM-13) ---
+  If Not HayVista() Then Return
+
   ' --- 3. DEFENSIVO: GARANTIZAR ARRANGEMENT NONE EN EL SCROLLVIEW ---
   ' (YA ESTÁ EN NONE EN EL DISEÑADOR; ESTO PROTEGE ANTE CAMBIOS FUTUROS)
-  FMain.svViewPDF.Arrangement = Arrange.None
+  $hForm.svViewPDF.Arrangement = Arrange.None
 
   ' --- 4. LIMPIAR EL COMBO ---
-  FMain.cmbVerPDF.Clear
+  $hForm.cmbVerPDF.Clear
 
 End
 
@@ -484,10 +544,11 @@ Private Sub LimpiarVistaPDF()
   fZoom = 1.0
   iRotacion = 0
 
-  ' --- 2. LIMPIAR CONTROLES DE LA VISTA ---
-  FMain.pbPDF.Picture = Null
-  FMain.txtGotoPage.Text = ""
-  FMain.lblInformacion.Text = ""
+  ' --- 2. LIMPIAR CONTROLES DE LA VISTA, SI EL VISOR ESTÁ ABIERTO (RC-GM-13) ---
+  If Not HayVista() Then Return
+  $hForm.pbPDF.Picture = Null
+  $hForm.txtGotoPage.Text = ""
+  $hForm.lblInformacion.Text = ""
 
 End
 
@@ -511,8 +572,9 @@ Public Sub AbrirPDFEnVisorExterno()
     Return
   Endif
 
-  ' --- 2. GUARDA: DEBE HABER UN ÍTEM SELECCIONADO EN EL COMBO ---
-  If FMain.cmbVerPDF.Index < 0 Then
+  ' --- 2. GUARDA: VISOR ABIERTO (RC-GM-13) Y UN ÍTEM SELECCIONADO EN EL COMBO ---
+  If Not HayVista() Then Return
+  If $hForm.cmbVerPDF.Index < 0 Then
     m_Sonido.sonar("Error")
     Message.Warning("Seleccionar primero un PDF de la lista.")
     Return
@@ -520,7 +582,7 @@ Public Sub AbrirPDFEnVisorExterno()
 
   ' --- 3. RESOLVER LA RUTA ABSOLUTA DEL ÍTEM SELECCIONADO ---
   ' MISMO CRITERIO QUE SeleccionarPDF: CON Index >= 0, Text ES EL ÍTEM ELEGIDO
-  sRuta = sDirPDFActual &/ FMain.cmbVerPDF.Text
+  sRuta = sDirPDFActual &/ $hForm.cmbVerPDF.Text
 
   ' --- 4. GUARDA: EL ARCHIVO PUDO BORRARSE DESPUÉS DE POBLAR EL COMBO ---
   ' ES LA ÚNICA FORMA DE INFORMAR ESTE FALLO: Desktop.Open SIN ESPERA NO LO REPORTA (GV-23)

@@ -24,9 +24,68 @@ Private $sFirmaMedia As String        ' FOTO DEL CONTENIDO DE /media PARA DETECT
 Private $bSoloLectura As Boolean      ' LA FIGURA CARGADA NO SE PUEDE MODIFICAR NI GUARDAR (SC-117)
 Private $sMotivoSoloLectura As String ' POR QUÉ: SE MUESTRA AL INTENTAR MODIFICARLA
 
+' --- 0.1 LA VISTA: FRetocarImagenes, SOLO MIENTRAS ESTÁ ABIERTO ---
+' EL FORMULARIO SE ENTREGA EN Vincular Y SE QUITA EN Desvincular. TODA
+' ESCRITURA EN UN CONTROL PASA POR HayVista: TOCAR FRetocarImagenes.<control>
+' CON EL FORMULARIO CERRADO CREA EN SILENCIO UNA INSTANCIA OCULTA (RC-GM-13)
+Private $hForm As FRetocarImagenes
+' LAS DOS LAS LEE TAMBIÉN cmbImagenes_Click DEL FORMULARIO; VIVEN ACÁ Y NO EN
+' EL FORMULARIO PORQUE EL MÓDULO LAS ESCRIBE AL REPOBLAR (RC-GM-13)
+Public bPoblandoComboImagen As Boolean  ' SUPRIME EL _Click DURANTE UN REPOBLADO EN CALIENTE
+Public iIndiceImagenCargada As Integer = -1  ' ÍNDICE DE LA IMAGEN EFECTIVAMENTE EN MEMORIA
+
+' ============================================
+' Función   : Vincular
+' Propósito : Recibe el retocador recién abierto: desde acá el módulo puede
+'             escribir en sus controles. Arranca limpio, puebla el combo y
+'             carga la primera figura
+' Parámetros: hForm As FRetocarImagenes — el formulario, desde su Form_Open
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Vincular(hForm As FRetocarImagenes)
+
+  ' --- 1. ESTADO LIMPIO: NADA DE UNA APERTURA ANTERIOR ---
+  $hForm = hForm
+  ResetearEstado()
+
+  ' --- 2. LISTA DE FIGURAS Y PRIMERA FIGURA CARGADA ---
+  PoblarComboImagenes()
+
+End
+
+' ============================================
+' Función   : Desvincular
+' Propósito : Suelta el retocador al cerrarse: vacía el estado y deja de
+'             tocar sus controles. El llamador ya resolvió los cambios sin
+'             guardar (ConfirmarDescartarCambios)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Desvincular()
+
+  ResetearEstado()
+  $hForm = Null
+
+End
+
+' ============================================
+' Función   : HayVista
+' Propósito : Dice si el retocador está abierto y se pueden tocar sus controles
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True si hay formulario vinculado y válido
+' ============================================
+Private Function HayVista() As Boolean
+
+  ' DOS PASOS: And NO ES SHORT-CIRCUIT (RC-GM-17)
+  If Not $hForm Then Return False
+  Return Object.IsValid($hForm)
+
+End
+
 ' ============================================
 ' Función   : ResetearEstado
-' Propósito : LIMPIAR LA RAÍZ Y LAS VISTAS. LLAMAR AL ABRIR PROYECTO Y AL LOGOUT (RC-GM-16).
+' Propósito : LIMPIAR LA RAÍZ Y LAS VISTAS. LLAMAR AL ABRIR PROYECTO, AL LOGOUT
+'             (RC-GM-16) Y AL ABRIR Y CERRAR EL RETOCADOR (Vincular/Desvincular).
 ' Parámetros: (NINGUNO)
 ' Retorna   : (NADA)
 ' ============================================
@@ -46,14 +105,15 @@ Public Sub ResetearEstado()
   ' SIN ESTO, EL PRIMER TICK DESPUÉS DE ABRIR OTRO PROYECTO COMPARABA CONTRA LA
   ' FOTO DEL PROYECTO ANTERIOR Y REPOBLABA SIN NECESIDAD
   $sFirmaMedia = ""
-  FMain.bPoblandoComboImagen = False
+  bPoblandoComboImagen = False
+  iIndiceImagenCargada = -1
 
-  ' --- 2. LIMPIAR LA UI DERIVADA ---
-  FMain.cmbImagenes.Clear()
-  FMain.txtInfoImagen.Text = ""
-  FMain.pbImagen.Image = Null
-  FMain.pbSemaforo.Picture = Null
-  FMain.iIndiceImagenCargada = -1
+  ' --- 2. LIMPIAR LA UI DERIVADA, SOLO CON EL RETOCADOR ABIERTO (RC-GM-13) ---
+  If Not HayVista() Then Return
+  $hForm.cmbImagenes.Clear()
+  $hForm.txtInfoImagen.Text = ""
+  $hForm.pbImagen.Image = Null
+  $hForm.pbSemaforo.Picture = Null
 
 End
 
@@ -66,21 +126,24 @@ End
 ' ============================================
 Public Sub RefrescarVisor()
 
+  ' --- 0. SIN RETOCADOR ABIERTO NO HAY VISTAS QUE SINCRONIZAR (RC-GM-13) ---
+  If Not HayVista() Then Return
+
   ' --- 1. SIN IMAGEN: LIMPIAR VISTAS Y SALIR ---
   If Not $hImage Then
-    FMain.pbImagen.Image = Null
-    FMain.txtInfoImagen.Text = ""
-    FMain.pbSemaforo.Picture = Null
+    $hForm.pbImagen.Image = Null
+    $hForm.txtInfoImagen.Text = ""
+    $hForm.pbSemaforo.Picture = Null
     Return
   Endif
 
   ' --- 2. MOSTRAR LA IMAGEN EN EL VISOR Y AJUSTAR (FIT CON TOPE 100%) ---
-  FMain.pbImagen.Image = $hImage
+  $hForm.pbImagen.Image = $hImage
   AjustarFitVentana()
 
   ' --- 3. ACTUALIZAR TEXTO INFORMATIVO (NOMBRE, DIMENSIONES Y, SI CORRESPONDE, SOLO LECTURA) ---
-  FMain.txtInfoImagen.Text = $sArchivoActual & "  —  " & $hImage.W & " x " & $hImage.H & " px"
-  If $bSoloLectura Then FMain.txtInfoImagen.Text = FMain.txtInfoImagen.Text & "  —  " & ("SOLO LECTURA")
+  $hForm.txtInfoImagen.Text = $sArchivoActual & "  —  " & $hImage.W & " x " & $hImage.H & " px"
+  If $bSoloLectura Then $hForm.txtInfoImagen.Text = $hForm.txtInfoImagen.Text & "  —  " & ("SOLO LECTURA")
 
   ' --- 4. RECALCULAR SEMÁFORO (FUNCIÓN PURA DEL ANCHO EN PX) ---
   ActualizarSemaforo()
@@ -330,14 +393,15 @@ Public Function CargarImagen() As Boolean
   Dim sMensaje As String
   Dim sErrorQt As String
 
-  ' --- 1. VALIDACIÓN: DEBE HABER SELECCIÓN EN EL COMBO ---
-  If FMain.cmbImagenes.Index < 0 Then Return False
+  ' --- 1. VALIDACIÓN: RETOCADOR ABIERTO (RC-GM-13) Y SELECCIÓN EN EL COMBO ---
+  If Not HayVista() Then Return False
+  If $hForm.cmbImagenes.Index < 0 Then Return False
 
   ' --- 2. GUARD DE CAMBIOS SIN GUARDAR (SC-06) ANTES DE PISAR $hImage ---
   If Not ConfirmarDescartarCambios() Then Return False
 
   ' --- 3. CARGAR DESDE DISCO ---
-  $sArchivoActual = FMain.cmbImagenes.Text
+  $sArchivoActual = $hForm.cmbImagenes.Text
   sRuta = m_InicioCierre.RutaProyectoEnCurso &/ "media" &/ $sArchivoActual
 
   Try $hImage = Image.Load(sRuta)
@@ -424,15 +488,17 @@ Public Sub AjustarFitVentana()
 
   ' --- 1. SIN IMAGEN: NADA QUE AJUSTAR ---
   If Not $hImage Then Return
+  ' SIN RETOCADOR ABIERTO NO HAY VISOR QUE AJUSTAR (RC-GM-13)
+  If Not HayVista() Then Return
 
   ' --- 2. FACTOR QUE HACE ENTRAR LA IMAGEN COMPLETA (EL MENOR DE ANCHO/ALTO) ---
-  fZoom = Min(FMain.pbImagen.ClientW / $hImage.W, FMain.pbImagen.ClientH / $hImage.H)
+  fZoom = Min($hForm.pbImagen.ClientW / $hImage.W, $hForm.pbImagen.ClientH / $hImage.H)
 
   ' --- 3. TOPE EN 1: NUNCA AMPLIAR, SOLO REDUCIR ---
   If fZoom > 1 Then fZoom = 1
 
   ' --- 4. APLICAR ---
-  Try FMain.pbImagen.Zoom = fZoom
+  Try $hForm.pbImagen.Zoom = fZoom
 
 End
 
@@ -510,15 +576,16 @@ Public Sub BorrarImagenDisco()
   Dim sArchivo As String
   Dim sRuta As String
 
-  ' --- 1. GUARD: DEBE HABER SELECCIÓN EN EL COMBO (NO DEPENDE DE $hImage) ---
-  If FMain.cmbImagenes.Index < 0 Then
+  ' --- 1. GUARD: RETOCADOR ABIERTO (RC-GM-13) Y SELECCIÓN EN EL COMBO (NO DEPENDE DE $hImage) ---
+  If Not HayVista() Then Return
+  If $hForm.cmbImagenes.Index < 0 Then
     m_Sonido.sonar("Error")
     Message.Warning(("No hay ninguna imagen seleccionada."))
     Return
   Endif
 
   ' --- 2. CONFIRMACIÓN EXPLÍCITA (IRREVERSIBLE, INSUMO DEL PIPELINE) ---
-  sArchivo = FMain.cmbImagenes.Text
+  sArchivo = $hForm.cmbImagenes.Text
   m_Sonido.sonar("Question")
   If Message.Question(("¿Borrar definitivamente la figura del disco?") & Chr(10) &
       sArchivo & Chr(10) & Chr(10) &
@@ -548,8 +615,8 @@ Public Sub BorrarImagenDisco()
     PoblarComboImagenes()
 
     ' SI NO QUEDARON FIGURAS, LIMPIAR VISTAS Y RESETEAR EL ÍNDICE DE REVERSIÓN
-    If FMain.cmbImagenes.Count = 0 Then
-      FMain.iIndiceImagenCargada = -1
+    If $hForm.cmbImagenes.Count = 0 Then
+      iIndiceImagenCargada = -1
       RefrescarVisor()
     Endif
 
@@ -649,9 +716,10 @@ Public Sub PreviewBalance(fBrillo As Float, fContraste As Float, fGamma As Float
   Endif
 
   ' --- 4. REFRESCO LIVIANO PRESERVANDO EL ZOOM DEL USUARIO ---
-  fZoom = FMain.pbImagen.Zoom
-  FMain.pbImagen.Image = $hImage
-  Try FMain.pbImagen.Zoom = fZoom
+  If Not HayVista() Then Return
+  fZoom = $hForm.pbImagen.Zoom
+  $hForm.pbImagen.Image = $hImage
+  Try $hForm.pbImagen.Zoom = fZoom
 
 End
 
@@ -778,9 +846,10 @@ Public Sub PreviewEnfoque(fIntensidad As Float)
   $hImage = hPrevia
 
   ' --- 3. REFRESCO LIVIANO PRESERVANDO EL ZOOM (NO CAMBIA DIMENSIONES) ---
-  fZoom = FMain.pbImagen.Zoom
-  FMain.pbImagen.Image = $hImage
-  Try FMain.pbImagen.Zoom = fZoom
+  If Not HayVista() Then Return
+  fZoom = $hForm.pbImagen.Zoom
+  $hForm.pbImagen.Image = $hImage
+  Try $hForm.pbImagen.Zoom = fZoom
 
 End
 
@@ -901,8 +970,9 @@ Public Sub RefrescarComboSiCambio()
   ' --- 0. INICIALIZACIÓN DE VARIABLES ---
   Dim sFirma As String
 
-  ' --- 1. SIN PROYECTO ABIERTO: NADA QUE HACER ---
+  ' --- 1. SIN PROYECTO O SIN RETOCADOR ABIERTO (RC-GM-13): NADA QUE HACER ---
   If m_InicioCierre.RutaProyectoEnCurso = "" Then Return
+  If Not HayVista() Then Return
 
   ' --- 2. FIRMA ACTUAL DEL DIRECTORIO ---
   sFirma = ListarFiguras().Join(Chr(10))
@@ -975,8 +1045,9 @@ Public Sub PoblarComboImagenes(Optional bPreservarSeleccion As Boolean = False)
   Dim iEncontrado As Integer
   Dim i As Integer
 
-  ' --- 1. VALIDACIÓN DE ENTRADA: DEBE HABER PROYECTO ABIERTO ---
+  ' --- 1. VALIDACIÓN DE ENTRADA: PROYECTO Y RETOCADOR ABIERTOS (RC-GM-13) ---
   If m_InicioCierre.RutaProyectoEnCurso = "" Then Return
+  If Not HayVista() Then Return
 
   ' --- 2. FIGURA A CONSERVAR EN UN REFRESCO EN CALIENTE ---
   ' MANDA LA FIGURA EN MEMORIA ($sArchivoActual), NO EL TEXTO DEL COMBO: ES LA QUE
@@ -985,17 +1056,17 @@ Public Sub PoblarComboImagenes(Optional bPreservarSeleccion As Boolean = False)
   If bPreservarSeleccion Then
     sObjetivo = $sArchivoActual
     If sObjetivo = "" Then
-      If FMain.cmbImagenes.Index >= 0 Then sObjetivo = FMain.cmbImagenes.Text
+      If $hForm.cmbImagenes.Index >= 0 Then sObjetivo = $hForm.cmbImagenes.Text
     Endif
   Endif
 
   ' --- 3. REPOBLAR DESDE DISCO Y ACTUALIZAR LA FIRMA ---
   ' Clear DEJA EL ÍNDICE EN -1 Y Add LO PONE EN 0, AMBOS SIN DISPARAR Click
   ' (FUENTE DE gb.gui.base, ComboBox.class: SetIndex Y ResetIndex)
-  FMain.cmbImagenes.Clear()
+  $hForm.cmbImagenes.Clear()
   aArchivos = ListarFiguras()
   For Each sArchivo In aArchivos
-    FMain.cmbImagenes.Add(sArchivo)
+    $hForm.cmbImagenes.Add(sArchivo)
   Next
   $sFirmaMedia = aArchivos.Join(Chr(10))
 
@@ -1005,15 +1076,15 @@ Public Sub PoblarComboImagenes(Optional bPreservarSeleccion As Boolean = False)
   ' Click DE ESTA ASIGNACIÓN ES EL QUE CARGA LA FIGURA, Y NO HAY CAMBIOS EN
   ' MEMORIA QUE PERDER PORQUE NO HAY FIGURA CARGADA QUE CONSERVAR
   If sObjetivo = "" Then
-    If FMain.cmbImagenes.Count > 0 Then FMain.cmbImagenes.Index = 0
+    If $hForm.cmbImagenes.Count > 0 Then $hForm.cmbImagenes.Index = 0
     Return
   Endif
 
   ' --- 5. BUSCAR LA FIGURA A CONSERVAR, POR NOMBRE ---
   ' POR NOMBRE Y NO POR ÍNDICE: UNA FIGURA NUEVA PUEDE ENTRAR ANTES EN EL ORDEN
   iEncontrado = -1
-  For i = 0 To FMain.cmbImagenes.Count - 1
-    If FMain.cmbImagenes[i].Text = sObjetivo Then
+  For i = 0 To $hForm.cmbImagenes.Count - 1
+    If $hForm.cmbImagenes[i].Text = sObjetivo Then
       iEncontrado = i
       Break
     Endif
@@ -1024,21 +1095,21 @@ Public Sub PoblarComboImagenes(Optional bPreservarSeleccion As Boolean = False)
   ' cmbImagenes_Click LLAMABA A CargarImagen: PREGUNTABA POR CAMBIOS SIN GUARDAR
   ' O, SIN CAMBIOS, RECARGABA DESDE DISCO Y VACIABA LA PILA DE DESHACER
   If iEncontrado >= 0 Then
-    FMain.bPoblandoComboImagen = True
-    FMain.cmbImagenes.Index = iEncontrado
-    FMain.bPoblandoComboImagen = False
+    bPoblandoComboImagen = True
+    $hForm.cmbImagenes.Index = iEncontrado
+    bPoblandoComboImagen = False
     ' RESINCRONIZAR EL ÍNDICE DE REVERSIÓN CON LA NUEVA POSICIÓN
-    FMain.iIndiceImagenCargada = iEncontrado
+    iIndiceImagenCargada = iEncontrado
     Return
   Endif
 
   ' --- 7. LA FIGURA SE BORRÓ DEL DISCO: COMBO SIN SELECCIÓN ---
   ' -1 Y NO EL 0 QUE DEJA Add: EL COMBO NO DEBE MOSTRAR UNA FIGURA QUE NO ES LA
   ' DEL VISOR (BorrarImagenDisco ACTÚA SOBRE EL TEXTO DEL COMBO)
-  FMain.bPoblandoComboImagen = True
-  FMain.cmbImagenes.Index = -1
-  FMain.bPoblandoComboImagen = False
-  FMain.iIndiceImagenCargada = -1
+  bPoblandoComboImagen = True
+  $hForm.cmbImagenes.Index = -1
+  bPoblandoComboImagen = False
+  iIndiceImagenCargada = -1
 
   ' --- 8. SIN FIGURA EN MEMORIA: NADA MÁS QUE HACER ---
   If Not $hImage Then Return
@@ -1092,7 +1163,7 @@ End
 ' ============================================
 ' Función   : PintarSemaforoEn
 ' Propósito : PINTAR UN SEMÁFORO EN CUALQUIER PictureBox PARA UN ANCHO DADO.
-'             DESACOPLADO DE $hImage Y DE FMain.pbSemaforo: PERMITE MOSTRAR EL ESTADO
+'             DESACOPLADO DE $hImage Y DE $hForm.pbSemaforo: PERMITE MOSTRAR EL ESTADO
 '             HIPOTÉTICO DE UN PREVIEW (RESIZE) SIN MODIFICAR NADA.
 ' Parámetros: hDestino As PictureBox — CONTROL DONDE PINTAR (36x36)
 '             iAnchoPx As Integer — ANCHO A EVALUAR (REAL O HIPOTÉTICO)
@@ -1148,14 +1219,17 @@ End
 ' ============================================
 Public Sub ActualizarSemaforo()
 
+  ' --- 0. SIN RETOCADOR ABIERTO NO HAY SEMÁFORO QUE PINTAR (RC-GM-13) ---
+  If Not HayVista() Then Return
+
   ' --- 1. SIN IMAGEN: NO HAY SEMÁFORO ---
   If Not $hImage Then
-    FMain.pbSemaforo.Picture = Null
+    $hForm.pbSemaforo.Picture = Null
     Return
   Endif
 
   ' --- 2. DELEGAR EN EL PINTADO PARAMETRIZADO CON EL ANCHO REAL ---
-  PintarSemaforoEn(FMain.pbSemaforo, $hImage.W)
+  PintarSemaforoEn($hForm.pbSemaforo, $hImage.W)
 
 End
 

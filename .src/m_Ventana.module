@@ -42,3 +42,58 @@ Public Sub FijarBotones(oVentana As Window, Optional bPermitirCerrar As Boolean 
   X11.SetWindowProperty(oVentana.Handle, "_MOTIF_WM_HINTS", "_MOTIF_WM_HINTS", aHints)
 
 End
+
+' ============================================
+' Función   : RestaurarTamanio
+' Propósito : Recupera el tamaño de una ventana guardado en gbpublisher.conf
+'             (SC-17). Si falta o es menor que el mínimo, queda el del .form
+' Parámetros: oVentana As Window — formulario a redimensionar
+'             sSeccion As String — sección del .conf (una por formulario)
+'             iAnchoMinimo As Integer — por debajo, se ignora lo guardado
+'             iAltoMinimo As Integer — ídem para el alto
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub RestaurarTamanio(oVentana As Window, sSeccion As String, iAnchoMinimo As Integer, iAltoMinimo As Integer)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConfiguracion As Settings
+  Dim iAncho As Integer
+  Dim iAlto As Integer
+
+  ' --- 2. LECTURA ---
+  ' NO ES CRÍTICO: CUALQUIER FALLO DEJA EL TAMAÑO DEL .form
+  Try hConfiguracion = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Error Then Return
+  Try iAncho = CInt(hConfiguracion[sSeccion & "/Ancho", 0])
+  If Error Then Return
+  Try iAlto = CInt(hConfiguracion[sSeccion & "/Alto", 0])
+  If Error Then Return
+
+  ' --- 3. APLICACIÓN ---
+  If iAncho < iAnchoMinimo Then Return
+  If iAlto < iAltoMinimo Then Return
+  oVentana.Resize(iAncho, iAlto)
+
+End
+
+' ============================================
+' Función   : GuardarTamanio
+' Propósito : Guarda el tamaño de una ventana en gbpublisher.conf (SC-17)
+' Parámetros: oVentana As Window — formulario que se cierra
+'             sSeccion As String — sección del .conf (una por formulario)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub GuardarTamanio(oVentana As Window, sSeccion As String)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConfiguracion As Settings
+
+  ' --- 2. ESCRITURA CON Save EXPLÍCITO (SC-17) ---
+  ' NO ES CRÍTICO: SI FALLA, LA PRÓXIMA VEZ ABRE CON EL TAMAÑO DEL .form
+  Try hConfiguracion = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Error Then Return
+  hConfiguracion[sSeccion & "/Ancho"] = oVentana.Width
+  hConfiguracion[sSeccion & "/Alto"] = oVentana.Height
+  Try hConfiguracion.Save()
+
+End
