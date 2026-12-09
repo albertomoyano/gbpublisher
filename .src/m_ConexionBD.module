@@ -198,11 +198,32 @@ Public Function ConexionAbierta(ip As String, usuario As String, claveEncriptada
   End If
 
   ' USUARIO YA CONECTADO EN OTRA MÁQUINA
+  ' EXCEPCIÓN: ESTE ARRANQUE CERRÓ A LA FUERZA UNA INSTANCIA DE ESTA MÁQUINA QUE
+  ' TENÍA A ESTE MISMO USUARIO (m_InicioCierre.TomarInstanciaUnica). SU
+  ' en_linea = 1 ES RESTO DE ESA INSTANCIA Y NO OTRA MÁQUINA. LA CLAVE YA SE
+  ' VALIDÓ EN LA CONSULTA DE ARRIBA. If ANIDADO: And NO ES SHORT-CIRCUIT (RC-GM-17)
   If (hResultado["en_linea"] = True) Or (CInt(hResultado["en_linea"]) = 1) Then
-    m_Sonido.sonar("Warning")
-    Message.Warning("El usuario " & usuario & " ya está conectado en otra máquina.")
-    Return 2
+    If usuario <> m_InicioCierre.UsuarioInstanciaCerrada Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("El usuario " & usuario & " ya está conectado en otra máquina.")
+      Return 2
+    Endif
   End If
+
+  ' PROYECTOS QUE LA INSTANCIA CERRADA DEJÓ OCUPADOS: SE LIBERAN POR EL DUEÑO,
+  ' COMO EN CerrarProyecto (SC-07). UNA SOLA VEZ: DESPUÉS SE OLVIDA EL USUARIO
+  If usuario = m_InicioCierre.UsuarioInstanciaCerrada Then
+    Try mConn.Exec(
+      "UPDATE proyectos SET usuario_propietario = NULL, ocupado = 0 WHERE usuario_propietario = &1 AND ocupado = 1",
+      usuario)
+    If Error Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("No se pudieron liberar los proyectos de la sesión cerrada:" & Chr(10) & Error.Text)
+    Else
+      Try mConn.Commit
+    Endif
+    m_InicioCierre.UsuarioInstanciaCerrada = ""
+  Endif
 
   ' MARCAR USUARIO COMO CONECTADO Y LIMPIAR SU PROYECTO ACTUAL (BORRÓN INICIAL)
   ' id_proyecto_actual = NULL DEJA LA SESIÓN EN BLANCO AL LOGIN: SI UNA CAÍDA O

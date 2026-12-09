@@ -52,6 +52,14 @@ Public EsLibroEnCurso As Boolean
 ' PUEDE DESINCRONIZAR DE SU ORIGEN
 Property Read ArchivoProyectoEnCurso As String
 
+' --- INSTANCIA ÚNICA (GV-248) ---
+' EL File DEL Lock VIVE TODA LA SESIÓN: SI SE LIBERARA, EL KERNEL SOLTARÍA EL
+' LOCK. NO SE CIERRA AL SALIR: LO SUELTA LA MUERTE DEL PROCESO
+Private $hLockInstancia As File
+' USUARIO DE LA BASE DE LA INSTANCIA QUE ESTE ARRANQUE CERRÓ A LA FUERZA;
+' VACÍO SI NO HUBO CIERRE. LO LEE FLogin PARA DESTRABAR SU SESIÓN
+Public UsuarioInstanciaCerrada As String
+
 ' ============================================
 ' Función   : ResetearEstadoDeProyecto
 ' Propósito : ÚNICO LUGAR DONDE ESTÁ ESCRITO QUÉ SIGNIFICA "NO HAY PROYECTO".
@@ -601,122 +609,231 @@ Private Function ArchivoProyectoEnCurso_Read() As String
 End
 
 ' ============================================
-' Función   : OtraInstanciaActiva
-' Propósito : Determina si YA hay otra instancia viva de gbpublisher para
-'             este usuario en esta máquina. Valida el PID guardado contra
-'             /proc: comprueba que el proceso exista Y que su cmdline sea
-'             la de la app (descarta locks huérfanos y PIDs reutilizados).
-'             Si el lock está libre, lo reescribe con el PID propio.
-' Retorna   : Boolean — True si hay otra instancia viva; False si libre.
+' Función   : TomarInstanciaUnica
+' Propósito : Asegura que haya una sola instancia de gbpublisher por usuario
+'             de Linux en esta máquina. Toma el Lock del kernel (GV-248); si
+'             otra instancia lo tiene, ofrece cerrarla (decisión de Alberto,
+'             09/12/2026): SIGTERM, espera, SIGKILL, y vuelve a intentar.
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True si esta instancia quedó con el lock y puede
+'             seguir; False si debe terminar (el llamador hace Quit).
 ' ============================================
-Public Function OtraInstanciaActiva() As Boolean
+Public Function TomarInstanciaUnica() As Boolean
 
   ' --- 1. INICIALIZACIÓN DE VARIABLES ---
-  Dim sRuta As String
-  Dim sContenido As String
+  Dim aPid As String[]
   Dim iPid As Integer
-  Dim sCmdline As String
+  Dim sUsuarioAnterior As String
 
-  sRuta = RutaLock()
+  ' --- 2. INTENTO DIRECTO ---
+  If IntentarLock(0) Then Return True
 
-  ' --- 2. SIN LOCK PREVIO: INSTANCIA LIBRE ---
-  If Not Exist(sRuta) Then
-    EscribirLock()
+  ' --- 3. INTENTO CON ESPERA ---
+  ' LA OTRA INSTANCIA PUEDE ESTAR ARRANCANDO: TOMÓ EL LOCK PERO TODAVÍA NO
+  ' ESCRIBIÓ SU PID, O ESTÁ POR TERMINAR. DOS SEGUNDOS CUBREN ESA VENTANA
+  If IntentarLock(2) Then Return True
+
+  ' --- 4. IDENTIFICAR A LA DUEÑA DEL LOCK ---
+  aPid = LeerArchivoPid()
+  iPid = CInt(Val(aPid[0]))
+  sUsuarioAnterior = aPid[1]
+
+  ' SIN UN PID VERIFICADO NO SE MATA NADA: UN ARCHIVO VIEJO O CORRUPTO PODRÍA
+  ' SEÑALAR UN PROCESO AJENO
+  If Not PidEsGbpublisher(iPid) Then
+    m_Sonido.sonar("Warning")
+    Message.Warning(Application.Name & " ya se está ejecutando en este equipo." & Chr(10) & Chr(10) &
+      "No se pudo identificar el proceso para ofrecer cerrarlo.")
     Return False
   Endif
 
-  ' --- 3. LEER EL PID GUARDADO ---
-  Try sContenido = Trim$(File.Load(sRuta))
-  If Error Then
-    ' LOCK ILEGIBLE: TRATARLO COMO LIBRE Y REESCRIBIR
-    EscribirLock()
+  ' --- 5. OFRECER CERRAR LA INSTANCIA ANTERIOR ---
+  m_Sonido.sonar("Question")
+  If Message.Question(Application.Name & " ya se está ejecutando en este equipo (proceso " & CStr(iPid) & ")." & Chr(10) & Chr(10) &
+    "Si esa ventana no responde, se puede cerrar desde acá. Lo que no se haya guardado en ella se pierde.",
+    "Cerrar la anterior", "Salir") <> 1 Then Return False
+
+  ' --- 6. CERRAR Y TOMAR EL LOCK ---
+  If Not CerrarInstanciaAnterior(iPid) Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo cerrar la instancia anterior (proceso " & CStr(iPid) & ").")
     Return False
   Endif
 
-  iPid = CInt(Val(sContenido))
-
-  ' PID INVÁLIDO EN EL ARCHIVO: LOCK CORRUPTO → LIBRE
-  If iPid <= 0 Then
-    EscribirLock()
-    Return False
-  Endif
-
-  ' --- 4. ¿EL PROCESO SIGUE VIVO? (/proc/PID) ---
-  If Not Exist("/proc/" & CStr(iPid)) Then
-    ' PROCESO MUERTO: LOCK HUÉRFANO → LIBRE
-    EscribirLock()
-    Return False
-  Endif
-
-  ' --- 5. ¿ES REALMENTE gbpublisher? (evita falso positivo por PID reutilizado) ---
-  ' /proc/PID/cmdline SEPARA ARGUMENTOS CON NUL; BUSCAR EL NOMBRE ALCANZA
-  Try sCmdline = File.Load("/proc/" & CStr(iPid) & "/cmdline")
-  If Error Then
-    ' NO SE PUDO LEER (proceso ajeno o ya terminado): TRATAR COMO LIBRE
-    EscribirLock()
-    Return False
-  Endif
-
-  If InStr(sCmdline, Application.Name) = 0 Then
-    ' EL PID FUE REUTILIZADO POR OTRO PROGRAMA: LOCK HUÉRFANO → LIBRE
-    EscribirLock()
-    Return False
-  Endif
-
-  ' --- 6. INSTANCIA VIVA Y CONFIRMADA ---
+  ' --- 7. RECORDAR A QUIÉN SE CERRÓ ---
+  ' FLogin LO USA PARA DESTRABAR en_linea Y LOS PROYECTOS DE ESE USUARIO
+  UsuarioInstanciaCerrada = sUsuarioAnterior
   Return True
 
 End
 
 ' ============================================
-' Función   : EscribirLock
-' Propósito : Escribe el lockfile con el PID del proceso actual, leído de
-'             /proc/self/stat (primer campo). No es crítico: si falla, la
-'             app arranca igual (solo se pierde la protección).
+' Función   : IntentarLock
+' Propósito : Intenta tomar el Lock de instancia y, si lo logra, escribe el
+'             archivo de PID. El File queda en $hLockInstancia toda la sesión.
+' Parámetros: fEspera As Float — segundos de espera; 0 para un solo intento
+' Retorna   : Boolean — True si el lock quedó tomado por esta instancia.
 ' ============================================
-Private Sub EscribirLock()
+Private Function IntentarLock(fEspera As Float) As Boolean
+
+  ' --- 1. INTENTO, CON O SIN ESPERA ---
+  ' OCUPADO DA EL ERROR 58 «File is locked» (GV-248); Try LO ABSORBE
+  If fEspera > 0 Then
+    Try $hLockInstancia = Lock RutaLock() Wait fEspera
+  Else
+    Try $hLockInstancia = Lock RutaLock()
+  Endif
+  If Error Then Return False
+
+  ' --- 2. LOCK TOMADO: PUBLICAR EL PID ---
+  ' EN EL ARCHIVO DE PID, NUNCA EN EL DEL LOCK: ABRIR Y CERRAR EL ARCHIVO DEL
+  ' LOCK DESDE ESTE PROCESO LO SUELTA (GV-248)
+  EscribirArchivoPid("")
+  Return True
+
+End
+
+' ============================================
+' Función   : CerrarInstanciaAnterior
+' Propósito : Termina la instancia dueña del lock y toma el lock. Primero
+'             SIGTERM; si en 5 s no lo suelta, SIGKILL. Un proceso detenido
+'             o colgado puede no atender SIGTERM; SIGKILL no se puede
+'             ignorar, y al morir el proceso el kernel suelta el lock (GV-248).
+' Parámetros: iPid As Integer — PID ya verificado con PidEsGbpublisher
+' Retorna   : Boolean — True si esta instancia quedó con el lock.
+' ============================================
+Private Function CerrarInstanciaAnterior(iPid As Integer) As Boolean
+
+  ' --- 1. PEDIR QUE TERMINE ---
+  ' Wait: kill NO ESCRIBE SALIDA Y TERMINA AL INSTANTE; NO HAY TUBERÍAS QUE
+  ' DRENAR (GV-17). EL ARRAY LITERAL VA EN UNA SOLA LÍNEA
+  Try Exec ["kill", "-TERM", CStr(iPid)] Wait
+  If IntentarLock(5) Then Return True
+
+  ' --- 2. FORZAR ---
+  Try Exec ["kill", "-KILL", CStr(iPid)] Wait
+  If IntentarLock(3) Then Return True
+
+  Return False
+
+End
+
+' ============================================
+' Función   : PidEsGbpublisher
+' Propósito : Comprueba que un PID sea un proceso vivo de gbpublisher del
+'             mismo usuario de Linux, antes de ofrecer matarlo.
+' Parámetros: iPid As Integer — PID leído del archivo de PID
+' Retorna   : Boolean — True si es seguro ofrecer cerrarlo.
+' ============================================
+Private Function PidEsGbpublisher(iPid As Integer) As Boolean
+
+  ' --- 1. INICIALIZACIÓN DE VARIABLES ---
+  Dim sProc As String
+  Dim sCmdline As String
+  Dim sDueno As String
+
+  ' --- 2. VALIDACIÓN DE ENTRADA ---
+  If iPid <= 0 Then Return False
+  sProc = "/proc/" & CStr(iPid)
+  If Not Exist(sProc) Then Return False
+
+  ' --- 3. MISMO USUARIO DE LINUX ---
+  Try sDueno = Stat(sProc).User
+  If Error Then Return False
+  If sDueno <> User.Name Then Return False
+
+  ' --- 4. LA LÍNEA DE ÓRDENES ES DE gbpublisher ---
+  ' INSTALADA ES /usr/bin/gbpublisher; DESDE EL IDE, LA CARPETA gbPublisher.
+  ' DOS InStr Y NO LCase: EL cmdline TRAE NUL ENTRE ARGUMENTOS
+  Try sCmdline = File.Load(sProc &/ "cmdline")
+  If Error Then Return False
+  If InStr(sCmdline, "gbpublisher") > 0 Then Return True
+  If InStr(sCmdline, "gbPublisher") > 0 Then Return True
+
+  Return False
+
+End
+
+' ============================================
+' Función   : EscribirArchivoPid
+' Propósito : Escribe el archivo de PID: el PID propio en la primera línea
+'             y el usuario de la base en la segunda. Lo llaman el arranque
+'             (sin usuario), FLogin al conectar y el cierre de sesión.
+'             No es crítico: si falla, solo se pierde la oferta de cierre.
+' Parámetros: sUsuario As String — usuario de la base; vacío si no hay sesión
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub EscribirArchivoPid(sUsuario As String)
 
   ' --- 1. INICIALIZACIÓN DE VARIABLES ---
   Dim sStat As String
   Dim iEspacio As Integer
-  Dim sPid As String
 
-  ' --- 2. LEER EL PID PROPIO ---
+  ' --- 2. SIN LOCK NO SE PUBLICA NADA ---
+  ' UNA INSTANCIA SIN LOCK QUE ESCRIBIERA ACÁ PISARÍA EL PID DE LA DUEÑA
+  If Not $hLockInstancia Then Return
+
+  ' --- 3. LEER EL PID PROPIO ---
+  ' EL PRIMER CAMPO DE /proc/self/stat, ANTES DEL PRIMER ESPACIO
   Try sStat = File.Load("/proc/self/stat")
   If Error Then Return
-
-  ' EL PID ES EL PRIMER CAMPO, ANTES DEL PRIMER ESPACIO
-  ' (comm PUEDE CONTENER ESPACIOS/PARÉNTESIS; SOLO USAMOS EL PREFIJO NUMÉRICO)
   iEspacio = InStr(sStat, " ")
   If iEspacio = 0 Then Return
-  sPid = Left$(sStat, iEspacio - 1)
 
-  ' --- 3. ESCRIBIR EL LOCK ---
-  Try File.Save(RutaLock(), sPid)
+  ' --- 4. ESCRIBIR ---
+  Try File.Save(RutaPid(), Left$(sStat, iEspacio - 1) & Chr(10) & sUsuario & Chr(10))
+
+End
+
+' ============================================
+' Función   : LeerArchivoPid
+' Propósito : Lee el archivo de PID de la instancia dueña del lock.
+' Parámetros: (ninguno)
+' Retorna   : String[] — [PID, usuario de la base]; ["0", ""] si no se pudo.
+' ============================================
+Private Function LeerArchivoPid() As String[]
+
+  ' --- 1. INICIALIZACIÓN DE VARIABLES ---
+  Dim sContenido As String
+  Dim aLineas As String[]
+
+  ' --- 2. LECTURA ---
+  Try sContenido = File.Load(RutaPid())
+  If Error Then Return ["0", ""]
+
+  ' --- 3. DOS LÍNEAS: PID Y USUARIO ---
+  ' Split CONSERVA LOS VACÍOS (GV-233): CON UN ARCHIVO VACÍO DA CERO ELEMENTOS
+  aLineas = Split(sContenido, Chr(10))
+  If aLineas.Count = 0 Then Return ["0", ""]
+  If aLineas.Count = 1 Then Return [Trim$(aLineas[0]), ""]
+  Return [Trim$(aLineas[0]), Trim$(aLineas[1])]
 
 End
 
 ' ============================================
 ' Función   : RutaLock
-' Propósito : Ruta del lockfile de instancia única. Incluye User.Name
-'             (por usuario) y Application.Path sanitizado (separa la app
-'             instalada de la corrida desde el IDE, que tienen distinta
-'             ruta base). /tmp se limpia al reiniciar → sin huérfanos
-'             persistentes; local a la máquina → válido con HOME en NFS.
-' Retorna   : String — ruta absoluta del lockfile.
+' Propósito : Ruta del archivo de Lock de instancia única. Uno por usuario
+'             de Linux: la app instalada y la del IDE comparten la base y
+'             ~/.gbpublisher, así que tampoco pueden convivir (decisión de
+'             Alberto, 09/12/2026). Este archivo no se lee ni se escribe
+'             nunca (GV-248). En /tmp: local a la máquina.
+' Retorna   : String — ruta absoluta.
 ' ============================================
 Private Function RutaLock() As String
 
-  ' --- 1. INICIALIZACIÓN DE VARIABLES ---
-  Dim sPathSanitizado As String
+  Return "/tmp/gbpublisher-" & User.Name & ".lock"
 
-  ' --- 2. SANITIZAR LA RUTA BASE (LAS BARRAS ROMPEN EL NOMBRE DE ARCHIVO) ---
-  ' INSTALADO Y IDE DIFIEREN EN Application.Path → LOCKS DISTINTOS,
-  ' PERO LA MISMA APP INSTALADA COLISIONA CONSIGO MISMA
-  sPathSanitizado = Replace(Application.Path, "/", "_")
+End
 
-  ' --- 3. RETORNO ---
-  Return "/tmp/gbpublisher-" & User.Name & "-" & sPathSanitizado & ".lock"
+' ============================================
+' Función   : RutaPid
+' Propósito : Ruta del archivo con el PID y el usuario de la base de la
+'             instancia dueña del lock. Separado del lock (GV-248).
+' Retorna   : String — ruta absoluta.
+' ============================================
+Private Function RutaPid() As String
+
+  Return "/tmp/gbpublisher-" & User.Name & ".pid"
 
 End
 
