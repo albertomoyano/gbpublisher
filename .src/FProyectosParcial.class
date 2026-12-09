@@ -141,7 +141,10 @@ Public Sub ButtonAbrirParcial_Click()
     Try m_ConexionBD.mConn.Commit
   Endif
 
-  ' --- 3. DETENER LA TERMINAL DE BASH DEL MODO COMPLETO PREVIO ---
+  ' --- 3. LIMPIAR Y DETENER LA TERMINAL DE BASH DEL MODO COMPLETO PREVIO ---
+  ' PRIMERO LA PANTALLA: MATAR EL BASH NO LA BORRA, Y QUEDABA A LA VISTA LA
+  ' RUTA DEL PROYECTO ANTERIOR (EL MISMO ORDEN QUE CerrarProyecto)
+  m_InicioCierre.LimpiarTerminalProyecto()
   FMain.DetenerBashEnCurso()
 
   ' --- 4. LEER EL REGISTRO COMPLETO DEL PROYECTO ELEGIDO ---
@@ -230,14 +233,30 @@ Public Sub ButtonAbrirParcial_Click()
 
   ' --- 9. MARCAR MODO PARCIAL Y CONFIGURAR VISIBILIDAD DE PANELES ---
   FMain.ValueBoxParcial.Value = 1
-  FMain.SplitterPrincipal.Visible = True
+
+  ' --- 9.1 TERMINAL EN LA CARPETA PERSONAL, CON EL AVISO ---
+  ' SIN ARCHIVOS NO HAY RUTA DEL PROYECTO: UN BASH NUEVO EN EL HOME (EL MISMO
+  ' CAMINO QUE LA APERTURA COMPLETA: MATA EL ANTERIOR, cd Y clear). EL AVISO
+  ' VA EN UNA SOLA LÍNEA QUE EMPIEZA CON clear, ASÍ EL COMANDO TIPEADO SE BORRA
+  ' Y QUEDA SOLO EL TEXTO. SIN APÓSTROFOS: VA ENTRE COMILLAS SIMPLES DE bash
+  FMain.InicializarTerminalProyecto(User.Home)
+  FMain.TerminalViewProyecto.Input("clear; printf '%s\\n%s\\n\\n' " &
+    "'Modo parcial: el proyecto se abrió sin acceso a sus archivos.' " &
+    "'La terminal funciona, pero está en su carpeta personal (~), no en la del proyecto.'" & "\n")
+  FMain.hbxPrincipal.Visible = True
   ' NOTAS: PESTAÑA E INDICADOR DEL PROYECTO RECIÉN ABIERTO (IdProyectoEnCurso
   ' YA FIJADO EN EL APARTADO DE BLOQUEO)
   m_Notas.CambioDeProyecto()
-  FMain.PanelEditorPrincipal.Visible = True
-  FMain.Splitter1.Visible = False
-  ' EN MODO PARCIAL EL PANEL DERECHO VA SIEMPRE: ES DONDE SE TRABAJA, Y SI
-  ' tbVerPanel QUEDÓ SUELTO DE UNA APERTURA COMPLETA, EL BOTÓN NO ESTÁ A LA VISTA
+  ' MODO PARCIAL: SIN ARCHIVO NO HAY EDITOR, Y spIzquierdo TAMPOCO VA: SUS
+  ' ÍTEMS DEL PROYECTO LLEVAN AL EDITOR. QUEDA SOLO EL PANEL DERECHO, A TODO EL
+  ' ANCHO (ALBERTO, 09/12/2026). AbrirProyectoMD VUELVE A MOSTRAR LOS DOS
+  FMain.spIzquierdo.Visible = False
+  FMain.PanelEditorPrincipal.Visible = False
+  ' LOS SCRIPTS EXTERNOS Y LA MENSAJERÍA (CON LOS VISORES DE EPUB Y HTML) NO
+  ' DEBEN PODER EJECUTARSE SIN LOS ARCHIVOS DEL PROYECTO (ALBERTO, 09/12/2026)
+  FMain.HBoxComboBoxScriptPy.Visible = False
+  FMain.hbMensajeria.Visible = False
+  ' EL PANEL DERECHO VA SIEMPRE: ES DONDE SE TRABAJA, Y SU BOTÓN NO ESTÁ A LA VISTA
   FMain.MostrarPanelDerecho(True)
   ' MODO PARCIAL: SIN ARCHIVO CARGADO NO HAY EDICIÓN NI SALIDAS, SOLO METADATOS.
   ' SE ASIGNAN TODOS PORQUE ESTA APERTURA NO PASA POR CerrarProyecto Y UN
@@ -247,9 +266,10 @@ Public Sub ButtonAbrirParcial_Click()
   FMain.menuSalidasLibro.Visible = False
   FMain.menuSalidasRevista.Visible = False
   FMain.SpringTemporal.Visible = False
-  FMain.PanelShortCodes.Visible = False
-  FMain.pREGEX.Visible = False
-  FMain.tbMostrarPanelInferior.Visible = False
+  ' LAS HERRAMIENTAS QUE TRABAJAN CON EL EDITOR: «Scodes» Y «RegExp» DE
+  ' tsPrincipal Y LAS PESTAÑAS DE TabPanelIzquierdaInferior MENOS «Terminal»
+  FMain.MostrarHerramientasDelEditor(False)
+  FMain.tbMostrarPanelDerecho.Visible = False
 
   ' --- 10. CONFIGURAR BOTONES SEGÚN TIPO DE PROYECTO ---
   m_FuncionesGenericas.BotonesLibroRevista(tipoProyecto = m_Constantes.TIPO_REVISTA_MD)

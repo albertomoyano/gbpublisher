@@ -82,11 +82,11 @@ Public Sub Form_Open()
   ' SE ESTABLECE LA VISIBILIDAD Y DISPOSICIÓN DE PANELES ANTES DE MOSTRAR LA VENTANA
   txtEditorProyecto.Visible = True
   PanelXML.Visible = False
-  SplitterPrincipal.Visible = False
+  ' SIN PROYECTO NO SE VE NADA DEL ÁREA DE TRABAJO: NI spIzquierdo NI EL SPLITTER
+  hbxPrincipal.Visible = False
   SplitterPrincipal.Layout = [1, 1]
-  Splitter1.Layout = [1, 1]
-  ' «Ver panel» ARRANCA APRETADO: EL PANEL DERECHO SE VE, MITAD Y MITAD
-  MostrarPanelDerecho(True)
+  ' EL PANEL DERECHO ARRANCA OCULTO; LO ABRE tbMostrarPanelDerecho
+  MostrarPanelDerecho(False)
   ' ACTUALIZAR TÍTULO
   FMain.Text = Application.Name & "  -  v" & Application.Version
 
@@ -94,8 +94,9 @@ Public Sub Form_Open()
   ' VACÍA Y EL INDICADOR DE HBox3 OCULTO (m_Notas)
   m_Notas.InicializarTab()
 
-  ' OCULTAR PANEL INFERIOR IZQUIERDO Y CAMPO DE IR A LÍNEA
-  TabPanelIzquierdaInferior.Visible = False
+  ' OCULTAR EL CAMPO DE IR A LÍNEA. TabPanelIzquierdaInferior YA NO SE OCULTA:
+  ' VIVE EN LA PESTAÑA 0 DE tsPrincipal, Y LO QUE SE MUESTRA U OCULTA ES EL
+  ' PANEL DERECHO ENTERO (MostrarPanelDerecho)
   hbGoTo.Visible = False
 
   ' --- 4. EDITOR MARKDOWN: TextEdit CON RESALTADO POR HTML (SC-15, SC-18) ---
@@ -135,58 +136,108 @@ End
 
 ' ============================================
 ' Función   : SplitterPrincipal_Resize
-' Propósito : Mantiene rígida la división principal: mitad y mitad con el
-'             panel derecho visible. Con el panel oculto el editor ocupa todo
-'             y no hay división que fijar
+' Propósito : Mantiene rígida la división principal: mitad y mitad cuando se
+'             ven los dos lados. Con uno oculto (el panel derecho en modo
+'             completo, el editor en modo parcial) el otro ocupa todo y no hay
+'             división que fijar
 ' Parámetros: (ninguno)
 ' Retorna   : (Sub, sin retorno)
 ' ============================================
 Public Sub SplitterPrincipal_Resize()
 
-  ' CON EL PANEL DERECHO OCULTO, Layout NO SE TOCA: EL EDITOR SE QUEDA CON TODO
+  ' CON UN LADO OCULTO, Layout NO SE TOCA: EL OTRO SE QUEDA CON TODO
   If Not PanelPrincipalDerecho.Visible Then Return
+  If Not PanelEditorPrincipal.Visible Then Return
   SplitterPrincipal.Layout = [1, 1]
 
 End
 
 ' ============================================
 ' Función   : MostrarPanelDerecho
-' Propósito : Muestra u oculta PanelPrincipalDerecho con todo su contenido y
-'             deja tbVerPanel en el mismo estado. Visible: mitad y mitad con
-'             el editor. Oculto: el editor ocupa todo. Único lugar que decide
-'             esto: lo llaman tbVerPanel_Click, el arranque y las dos aperturas
+' Propósito : Muestra u oculta PanelPrincipalDerecho (tsPrincipal y todo su
+'             contenido) y deja tbMostrarPanelDerecho en el mismo estado.
+'             Visible: mitad y mitad con el editor. Oculto: el editor ocupa
+'             todo. Único lugar que decide esto: lo llaman el botón, el
+'             arranque, las dos aperturas y MostrarTerminal
 ' Parámetros: bVisible As Boolean — True muestra el panel, False lo oculta
 ' Retorna   : (Sub, sin retorno)
 ' ============================================
 Public Sub MostrarPanelDerecho(bVisible As Boolean)
 
   ' --- 1. EL BOTÓN, SOLO SI CAMBIA ---
-  ' SI ASIGNAR Value DISPARA Click, ESE Click VUELVE ACÁ CON EL MISMO VALOR Y
-  ' NO REASIGNA: LA COMPARACIÓN CORTA CUALQUIER RECURSIÓN
-  If tbVerPanel.Value <> bVisible Then tbVerPanel.Value = bVisible
+  ' ASIGNAR Value POR CÓDIGO DISPARA Click (LO USA LA LANZADORA DESDE ANTES):
+  ' ESE Click VUELVE ACÁ CON EL MISMO VALOR Y NO REASIGNA, ASÍ NO HAY BUCLE
+  If tbMostrarPanelDerecho.Value <> bVisible Then tbMostrarPanelDerecho.Value = bVisible
 
   ' --- 2. EL PANEL Y LA DIVISIÓN ---
+  ' MITAD Y MITAD SOLO SI SE VE TAMBIÉN EL EDITOR (EN MODO PARCIAL ESTÁ OCULTO)
   PanelPrincipalDerecho.Visible = bVisible
-  If bVisible Then SplitterPrincipal.Layout = [1, 1]
+  If bVisible And PanelEditorPrincipal.Visible Then SplitterPrincipal.Layout = [1, 1]
 
 End
 
 ' ============================================
-' Función   : tbVerPanel_Click
+' Función   : tbMostrarPanelDerecho_Click
 ' Propósito : Alterna el panel derecho según el estado del botón
 ' Parámetros: (ninguno)
 ' Retorna   : (Sub, sin retorno)
 ' ============================================
-Public Sub tbVerPanel_Click()
+Public Sub tbMostrarPanelDerecho_Click()
 
-  MostrarPanelDerecho(tbVerPanel.Value)
+  MostrarPanelDerecho(tbMostrarPanelDerecho.Value)
 
 End
 
-' DIVISOR DE CONSOLA
-Public Sub Splitter1_Resize()
+' ============================================
+' Función   : MostrarTerminal
+' Propósito : Deja a la vista la terminal: abre el panel derecho, va a la
+'             pestaña 0 de tsPrincipal y a la «Terminal» de
+'             TabPanelIzquierdaInferior. La llaman la lanzadora y quienes
+'             escriben en la terminal antes de lanzar, para que la salida se vea
+'             aunque el panel estuviera cerrado
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub MostrarTerminal()
 
-  Splitter1.Layout = [1, 1]
+  MostrarPanelDerecho(True)
+  tsPrincipal.Index = m_Constantes.PESTANA_PROYECTO
+  TabPanelIzquierdaInferior.Index = 0
+
+End
+
+' ============================================
+' Función   : MostrarHerramientasDelEditor
+' Propósito : Muestra u oculta el contenido de las pestañas que trabajan con
+'             el editor: «Scodes» y «RegExp» de tsPrincipal, y todas las de
+'             TabPanelIzquierdaInferior menos «Terminal» (Escanear,
+'             Reemplazar, Marcadores, Resultados y Pares). Se oculta el
+'             contenido y no la pestaña. La apertura parcial la llama con
+'             False (sin archivos no hay editor) y la completa con True
+' Parámetros: bVisible As Boolean — True las muestra, False las oculta
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub MostrarHerramientasDelEditor(bVisible As Boolean)
+
+  ' --- 1. tsPrincipal: «Scodes» Y «RegExp» ---
+  PanelShortCodes.Visible = bVisible
+  pREGEX.Visible = bVisible
+
+  ' --- 2. TabPanelIzquierdaInferior, MENOS LA 0 («Terminal») ---
+  ' ESCANEAR
+  hbxAnalizarProyecto.Visible = bVisible
+  gvAnalizarProyecto.Visible = bVisible
+  ' REEMPLAZAR
+  hbxRemBuscar.Visible = bVisible
+  hbxRemReemplazo.Visible = bVisible
+  gvReemplazar.Visible = bVisible
+  hbxRemBotones.Visible = bVisible
+  ' MARCADORES
+  gvComentarios.Visible = bVisible
+  ' RESULTADOS
+  gvResultados.Visible = bVisible
+  ' PARES
+  Panel5.Visible = bVisible
 
 End
 
@@ -2511,19 +2562,6 @@ Public Sub btnOrtografia_Click()
 
 End
 
-' MOSTRAMOS EL PANEL INFERIOR IZQUIERDO
-Public Sub tbMostrarPanelInferior_Click()
-
-  If tbMostrarPanelInferior.Value Then
-    tsPrincipal.Index = m_Constantes.PESTANA_PROYECTO
-    TabPanelIzquierdaInferior.Visible = True
-  Else
-    tsPrincipal.Index = m_Constantes.PESTANA_PROYECTO
-    TabPanelIzquierdaInferior.Visible = False
-  Endif
-
-End
-
 Public Sub menuEstructuraMD_Click()
 
   m_FuncionesGenericas.VerificarEstructuraMD()
@@ -4255,8 +4293,9 @@ Public Sub AbrirProyecto(nTipoProyecto As Integer)
   m_AnalizarProyecto.InicializarTabAnalizar()
   m_Validaciones.InicializarTab()
 
-  FMain.PanelShortCodes.Visible = True
-  FMain.pREGEX.Visible = True
+  ' LAS HERRAMIENTAS QUE TRABAJAN CON EL EDITOR, POR SI UNA APERTURA PARCIAL
+  ' PREVIA LAS OCULTÓ
+  MostrarHerramientasDelEditor(True)
 
   ' --- 7. COPIA DE RECURSOS LaTeX (SOLO LIBROS) ---
   ' LA SALIDA PDF DE REVISTAS NO SALE DE LA APP Y NO NECESITA LOS PREÁMBULOS
@@ -4479,7 +4518,7 @@ Public Sub menuCerrarProyecto_Click()
   ' --- 4. EJECUTAR EL CIERRE ---
   m_GestionImagenes.ResetearEstado()
   m_InicioCierre.CerrarProyecto()
-  FMain.tbMostrarPanelInferior.Visible = False
+  FMain.tbMostrarPanelDerecho.Visible = False
 
 End
 
@@ -4614,9 +4653,7 @@ End
 ' ============================================
 Public Sub menuEnsamblarCanonicos_Click()
 
-  tsPrincipal.Index = m_Constantes.PESTANA_PROYECTO
-  tbMostrarPanelInferior.Value = True
-  TabPanelIzquierdaInferior.Index = 0
+  MostrarTerminal()
 
   m_GenerarSalidasLibro.GenerarCanonicoLibro()
 
@@ -5131,10 +5168,14 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   HBoxGuardarTextArea.Visible = True
   HBoxBotones.Visible = True
   PanelXML.Visible = True
-  SplitterPrincipal.Visible = True
-  ' EL PANEL DERECHO, COMO LO DEJÓ EL USUARIO: UNA APERTURA PARCIAL PREVIA
-  ' PUDO HABERLO FORZADO A VISIBLE
-  MostrarPanelDerecho(tbVerPanel.Value)
+  hbxPrincipal.Visible = True
+  ' EL EDITOR, spIzquierdo, LOS SCRIPTS EXTERNOS Y LA MENSAJERÍA, POR SI UNA
+  ' APERTURA PARCIAL PREVIA LOS OCULTÓ. EL PANEL DERECHO SE DECIDE EN EL
+  ' APARTADO 18, CON SU BOTÓN
+  spIzquierdo.Visible = True
+  PanelEditorPrincipal.Visible = True
+  HBoxComboBoxScriptPy.Visible = True
+  hbMensajeria.Visible = True
   ' NOTAS: PESTAÑA E INDICADOR DEL PROYECTO RECIÉN ABIERTO (IdProyectoEnCurso
   ' YA FIJADO ARRIBA)
   m_Notas.CambioDeProyecto()
@@ -5232,10 +5273,10 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
 
   ' --- 18. ACTUALIZAR GRID DE COMENTARIOS Y CONTADOR DE LÍNEAS ---
   m_GestorComentarios.ActualizarGridComentarios(gvComentarios, m_EditorPrincipal.Texto())
-  TabPanelIzquierdaInferior.Visible = False
   ActualizarContadorLineas()
-  tbMostrarPanelInferior.Visible = True
-  tbMostrarPanelInferior.Value = False
+  ' EL PANEL DERECHO ARRANCA OCULTO EN CADA APERTURA COMPLETA, CON SU BOTÓN A LA VISTA
+  tbMostrarPanelDerecho.Visible = True
+  MostrarPanelDerecho(False)
 
   ' --- 19. CONFIGURAR MENÚES DE LA BARRA Y BOTONES DEL TIPO DE PROYECTO ---
   SpringTemporal.Visible = False

@@ -211,6 +211,8 @@ ALTERNATIVA PARA UNA DECISIÓN SIMPLE
 
 CORREGIDO EN FAplicarCrossRef (18/11/2026). El caso que señalaba el pendiente era real: `FEstructuraResultados` leía `FAplicarCrossRef.bAplicado` después del `ShowModal`, siempre daba `False` y el formulario de resultados nunca se autocerraba después de aplicar. Ahora `FAplicarCrossRef` cierra con `Me.Close(APLICADO)` (una `Public Const` del formulario) y el llamador decide con `iResultado = FAplicarCrossRef.ShowModal()`. La variable `bAplicado` se retiró.
 
+**Relaciones:** ,vinculo:SC-119
+
 ### RC-GM-14 — DateBox.ReadOnly no bloquea el botón del calendario
 
 **Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22 / Qt5 / Linux Mint
@@ -1404,7 +1406,9 @@ El baseline 2.0.0 los recibió a mano, contados en el mismo archivo: 68 tablas, 
 
 Probado en el contenedor: el generador sobre una base 2.0.0 escribió los números y la carga con `-v` coincidió.
 
-**Relaciones:** vinculo:GV-58,vinculo:GV-63,vinculo:RC-GM-04,vinculo:GV-67,vinculo:SC-26,vinculo:SC-34,vinculo:SC-60,vinculo:SC-71,vinculo:SC-78,vinculo:SC-81,apoya:GV-169,vinculo:SC-83,vinculo:SC-85,vinculo:SC-88,vinculo:SC-90,vinculo:SC-102,vinculo:GV-217,vinculo:SC-104,vinculo:SC-108,apoya:GV-224,apoya:GV-235,vinculo:SC-107,vinculo:SC-107
+LA 2.7.0 (08/12/2026, SC-120). Agrega `proyectos.dias_plazo` (SMALLINT UNSIGNED NOT NULL DEFAULT 120), el plazo de producción. Aditiva, sobre el molde de la 2.3.0: respaldo verificado, la columna al final, la verificación de que todas las filas quedaron en 120 y la vuelta atrás con `DROP COLUMN`. Exige la 2.6.0. Va junto con la aplicación nueva en todos los puestos: `hEsquema["proyectos"]` pasa de 9 a 10 y la cuenta es exacta. El instalador la toma sola, porque recorre los `actualizar-esquema-2.*.sh` del paquete. Probada por Alberto en Mint.
+
+**Relaciones:** vinculo:GV-58,vinculo:GV-63,vinculo:RC-GM-04,vinculo:GV-67,vinculo:SC-26,vinculo:SC-34,vinculo:SC-60,vinculo:SC-71,vinculo:SC-78,vinculo:SC-81,apoya:GV-169,vinculo:SC-83,vinculo:SC-85,vinculo:SC-88,vinculo:SC-90,vinculo:SC-102,vinculo:GV-217,vinculo:SC-104,vinculo:SC-108,apoya:GV-224,apoya:GV-235,vinculo:SC-107,vinculo:SC-107,vinculo:SC-120
 
 ### SC-23 — Vocabularios de metadatos: el catálogo en la base alimenta el formulario, el registro guarda su valor
 
@@ -1684,7 +1688,7 @@ LO QUE SE RETIRA
 
 **Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.1 / gb.qt5 / Linux Mint · **Verificado:** 2026-10
 
-DECISIÓN CERRADA. Un combo que lista los archivos de una carpeta del proyecto se mantiene al día con un `Timer` que sondea la carpeta. Aplicado en `cmbVerPDF` (`m_RevisarPDF`, `hTimerRefrescarPDF`) y en `cmbImagenes` (`m_GestionImagenes`, `hTimerRefrescarMedia`).
+DECISIÓN CERRADA. Un combo que lista los archivos de una carpeta del proyecto se mantiene al día con un `Timer` que sondea la carpeta. Aplicado en `cmbVerPDF` (`m_RevisarPDF`, `hTimerRefrescarPDF`) y en `cmbImagenes` (`m_GestionImagenes`, `hTimerRefrescarMedia`). Desde el 08/12/2026 los dos combos y sus Timer están en los formularios modales `FRevisarPDF` y `FRetocarImagenes` (SC-118): el Timer se detiene en `Form_Close`, y el refresco no hace nada con el formulario cerrado (SC-119).
 
 POR QUÉ SONDEO
 
@@ -1715,7 +1719,7 @@ SI LO ABIERTO DESAPARECE DEL DISCO
 
 Probado por Alberto en 3.22.1: primer PDF de un proyecto nuevo, PDF nuevo con otro abierto, PDF borrado, PDF regenerado; figura agregada, renombrada y borrada.
 
-**Relaciones:** vinculo:GV-53, vinculo:GV-69, vinculo:GV-59, vinculo:SC-06, apoya:GV-23,vinculo:SC-103
+**Relaciones:** vinculo:GV-53, vinculo:GV-69, vinculo:GV-59, vinculo:SC-06, apoya:GV-23,vinculo:SC-103,vinculo:SC-118,vinculo:SC-119
 
 **PENDIENTE:** hTimerRefrescarProyecto (cmbArticulosRevista) sigue con su propio modelo: compara cantidades y no firma, y resuelve el Click de la selección repuesta dentro del handler (GV-53). Unificarlo con este patrón queda por decidir.
 
@@ -5373,9 +5377,9 @@ LA VALIDACIÓN
 
 EL CAMINO LO DECIDEN LOS DATOS
 
-`m_GenerarSalidasRevista.ConfigurarControles` (al abrir el proyecto) muestra los menús del camino nuevo. Hasta el 18/11/2026, `NumeroEsNuevo` elegía entre el nuevo y el viejo según hubiera artículos en `articulo` (SC-98). Menú propio «JATS» (`mJats`, `menuJats`) para el XML, como `menuDocBook` en libros: «Canónico archivo en curso» y «Todos los canónicos». Las salidas van en `menuSalidaRevistaMD` (SC-89, SC-91, SC-92).
+`m_GenerarSalidasRevista.ConfigurarControles` (al abrir el proyecto) muestra los menús del camino nuevo. Hasta el 18/11/2026, `NumeroEsNuevo` elegía entre el nuevo y el viejo según hubiera artículos en `articulo` (SC-98). Menú propio «JATS» (`menuJats`) para el XML, como `menuDocBook` en libros: «Canónico archivo en curso» y «Todos los canónicos». Desde el 08/12/2026 es un submenú al final de `menuSalidasRevista`, el menú «Salidas» de la barra para revistas, que lleva las salidas (SC-89, SC-91, SC-92); el botón `mJats` y el popup `menuSalidaRevistaMD` se retiraron (SC-118).
 
-**Relaciones:** vinculo:SC-71,vinculo:SC-72,vinculo:SC-13,vinculo:SC-53,vinculo:SC-75,vinculo:SC-52,vinculo:SC-28,vinculo:GV-25,vinculo:GV-26,apoya:GV-202
+**Relaciones:** vinculo:SC-71,vinculo:SC-72,vinculo:SC-13,vinculo:SC-53,vinculo:SC-75,vinculo:SC-52,vinculo:SC-28,vinculo:GV-25,vinculo:GV-26,apoya:GV-202,vinculo:SC-118
 
 **PENDIENTE:** El código ISO 3166 del país de la afiliación (la base guarda el nombre: JATS4R lo avisa). El vocab-identifier de MeSH y de DeCS. La figura de revista sin alt-text (JATS4R lo marca): decidir si controles_md lo avisa en revistas. Las reglas compiladas por grupo para el auditor de XML ajenos.
 
@@ -6052,14 +6056,14 @@ LAS ACCIONES
 EL CIERRE, EN TRES CAPAS
 
 1. Lo propio: `Form_Close` detiene el Timer y guarda el tamaño. No deja cerrar con un script en curso (`m_Lanzadora.HayScriptEnCurso`): el manejador que lo lanzó sigue esperando con `Wait` y tocaría controles destruidos.
-2. Lo de FMain: al volver de `ShowModal`, `btnAbrirDirectorio` llama siempre a `m_GestionImagenes.RefrescarComboSiCambio` y `m_RevisarPDF.RefrescarComboSiCambio` (SC-27). Siempre y no según un valor de retorno: no depende de cómo se cerró ni de si los Timer de FMain corren durante el modal.
+2. Lo de FMain: nada. Hasta el 08/12/2026, al volver de `ShowModal`, `btnAbrirDirectorio` refrescaba siempre el combo del retocador y el del visor de PDF (SC-27). Desde entonces los dos son formularios modales propios (SC-118): están cerrados mientras se usa el gestor y al abrirse leen la carpeta de nuevo.
 3. Lo externo: avisa de los documentos del proyecto que LibreOffice tiene abiertos, por sus archivos de bloqueo `.~lock.<nombre>#`.
 
 EL EMPUJE REMOTO
 
 `btnEmpujar` lanza `engine/empujar_remoto.sh` con el formulario abierto: la salida corre en la terminal de FMain, que se ve corriendo la ventana. El usuario de GitHub se escribe en `txtUsuarioGit` del gestor (con el modal abierto no se puede escribir en FMain) y se guarda en `[GitHub] Usuario` tras un empuje exitoso. Ver SC-53, LANZAR CON UN FORMULARIO MODAL ABIERTO.
 
-**Relaciones:** vinculo:SC-70,vinculo:SC-82,vinculo:SC-104,vinculo:SC-53,vinculo:SC-17,vinculo:SC-20,vinculo:SC-27,vinculo:GV-43,vinculo:GV-204,apoya:GV-219,vinculo:RF-15
+**Relaciones:** vinculo:SC-70,vinculo:SC-82,vinculo:SC-104,vinculo:SC-53,vinculo:SC-17,vinculo:SC-20,vinculo:SC-27,vinculo:GV-43,vinculo:GV-204,apoya:GV-219,vinculo:RF-15,vinculo:SC-118
 
 **PENDIENTE:** Mini-test: el formato del archivo de bloqueo de LibreOffice (ls -a con un .docx del proyecto abierto); se asumió .~lock.<nombre>#. Medir Image.Load con la imagen más pesada de un proyecto real: si tarda menos de 100 ms, el Timer de los detalles sobra.
 
@@ -6996,7 +7000,7 @@ LO QUE HACE
 - Es solo para ver si el espacio es CMYK, si la profundidad pasa de 8 o si hay un perfil cuyo nombre no contiene «srgb». Sin perfil se toma como sRGB, como `receta_color_srgb` (SC-76): el sRGB estándar de un PNG no se expone como perfil (GV-156). Sin respuesta de identify, también solo para ver: se protege el original.
 - La profundidad se compara por valor: un PNG de paleta da 1, 2 o 4 (medido: 4 en un PNG de 10 colores) y se edita sin pérdida.
 - La figura se carga y se muestra; avisa una vez con el motivo, y la línea de información dice «SOLO LECTURA».
-- `PuedeModificar` es el guard de toda operación que cambia la imagen o la guarda (grises, rotar, enfocar, normalizar, motas, tamaño, recorte, guardar) y de los botones de FMain que abren balance, tamaño y recorte. Avisa con el mismo motivo. Deshacer y borrar del disco no cambian.
+- `PuedeModificar` es el guard de toda operación que cambia la imagen o la guarda (grises, rotar, enfocar, normalizar, motas, tamaño, recorte, guardar) y de los botones de `FRetocarImagenes` que abren balance, tamaño y recorte (hasta el 08/12/2026 estaban en la pestaña «Imágenes» de FMain, SC-118). Avisa con el mismo motivo. Deshacer y borrar del disco no cambian.
 - El aviso remite a gbArte (AR-01).
 
 LO QUE NO CAMBIA. Los 96 ppp con que `Image.Save` escribe no afectan el PDF: todas las figuras entran con width. La conversión a grises sigue dejando RGB: para pantalla y EPUB alcanza; el gris para un libro en una tinta lo da gbArte (AR-02, punto 4).
@@ -7024,7 +7028,98 @@ EL RECORTE (06/12/2026). Alberto encontró el mismo problema en gbArte y en gbpu
 
 EL BOTÓN gbArte (`btnGBarte`, 06/12/2026, Alberto: «algo más simple y responsable»). Busca `gbarte` con `System.Find` (GV-246). Si no está, suena el error y un mensaje dice dónde bajar el .deb (`https://github.com/albertomoyano/gbArte/releases`): el instalador de gbpublisher no instala gbArte, son independientes. Si está, lo lanza sin esperar y sin `sh`, con `/media` del proyecto (o la carpeta del proyecto si no hay `/media`; sin proyecto, sin carpeta), y gbArte abre su diálogo Abrir ahí (AR-01). No hace falta que gbArte sobreviva al cierre de gbpublisher: se retoca una figura mientras se edita.
 
-**Relaciones:** vinculo:SC-27,vinculo:SC-76,vinculo:GV-20,vinculo:GV-156,vinculo:AR-01,vinculo:AR-02,vinculo:GV-244,vinculo:GV-246
+**Relaciones:** vinculo:SC-27,vinculo:SC-76,vinculo:GV-20,vinculo:GV-156,vinculo:AR-01,vinculo:AR-02,vinculo:GV-244,vinculo:GV-246,vinculo:SC-118
+
+### SC-118 — Interfaz principal de gbpublisher tras la revisión con usuarios: la barra de menús muestra lo del proyecto abierto, salidas y metadatos por tipo, los visores de imágenes y de PDF en formularios modales, el panel derecho a demanda
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 08/12/2026, después de revisar la pantalla de inicio con usuarios). Lo que se hacía con botones sueltos pasa a la barra de menús, y la barra muestra solo lo que tiene sentido con un proyecto abierto.
+
+LOS MENÚS DEL PROYECTO
+
+- `menuEdicionEditor`, `menuMetadatos` y los dos de salidas nacen ocultos (`Visible = False` en el formulario). Los muestra `AbrirProyectoMD` y los oculta `m_InicioCierre.CerrarProyecto`. En modo parcial (`FProyectosParcial`) se ve solo Metadatos. Cada apertura asigna todos, también los que van en `False`: abrir en modo parcial no pasa por `CerrarProyecto`, y pasar de un libro a una revista sin cerrar dejaría a la vista el menú del tipo anterior.
+- SALIDAS: dos menús, `menuSalidasLibro` y `menuSalidasRevista`, los dos con el texto «Salidas»; se ve el del tipo abierto. Son los antiguos `mnuSalidaLibroMD` y `menuSalidaRevistaMD`, que eran menús ocultos usados como popup de `MenuButtonSalidas`. Al final de cada uno van un separador y el submenú del XML: «DocBook» (`menuDocBook`) en libros, «JATS» (`menuJats`) en revistas. Los ítems conservaron sus nombres: los `_Click` no cambiaron.
+- METADATOS: Libro y Capítulos en libros; Revista y Artículos en revistas; Autores en los dos, después de un separador. «Revista» abre `FMetadatosNumero`, los metadatos del número. La visibilidad por tipo la decide `m_FuncionesGenericas.BotonesLibroRevista`, que conserva el nombre de cuando eran botones.
+- EDICIÓN: después de «Analizar estructura de las Notas a pie» van «Imágenes» (`menuRetocarImagenes`) y «Revisar PDF» (`menuRevisarPDF`), sin separador.
+- Se retiraron `MenuButtonSalidas` (con su `HBox1`), `mDocBook`, `mJats`, `mEdicion` y los cinco botones de metadatos (`btnMetadatosLibro`, `btnMetadatosCapitulos`, `btnMetadatosRevista`, `btnMetadatosArticulos` y `btnAutoresVarios`, con su `HBoxB2`). En Gambas un menú tiene un solo padre: el mismo árbol no puede colgar de un botón y de la barra a la vez, y duplicarlo obligaba a mantener dos veces cada visibilidad y cada salida nueva.
+
+EL BLOQUEO DE SC-53
+
+`m_Lanzadora.BloquearSalidas` deshabilita `menuSalidasLibro` y `menuSalidasRevista` mientras corre un script, sin mirar el tipo: el oculto no se ve afectado. Deshabilitar el menú padre deshabilita también los submenús DocBook y JATS. Sin esto, la barra sería un camino para saltarse el bloqueo.
+
+LOS VISORES, FUERA DE tsPrincipal
+
+Las pestañas «Imágenes» (índice 5) y «PDF» (índice 6) de `tsPrincipal` pasaron a `FRetocarImagenes` y `FRevisarPDF`, que se abren con `ShowModal`. La salida es Cerrar o Escape (SC-20), y el tamaño se guarda en `gbpublisher.conf`, secciones `[RetocarImagenes]` y `[RevisarPDF]` (SC-17), con `m_Ventana.RestaurarTamanio` y `m_Ventana.GuardarTamanio`. El retocador pregunta por los cambios sin guardar antes de cerrar (SC-06).
+
+Modales y no al lado del editor, por decisión de Alberto: la página del PDF sale como imagen y no se puede seleccionar texto, así que sirve para controlar cómo se aplicaron los cambios; el retocador es para un control rápido y ajustes menores, y el trabajo pesado va a gbArte.
+
+Eran las dos últimas pestañas: sacarlas no corrió ningún índice (GV-220). Se retiraron `m_Constantes.PESTANA_IMAGENES`, `FMain.tsPrincipal_Click` (el reencuadre de la figura pasó a `Form_Show` y `Form_Resize` del retocador) y el refresco de los dos combos al volver del gestor de archivos (SC-103). Cómo llegan los módulos a los controles: SC-119.
+
+EL PANEL DERECHO
+
+`tbVerPanel`, un ToggleButton junto a Guardar, muestra u oculta `PanelPrincipalDerecho` con todo su contenido. Todo pasa por `FMain.MostrarPanelDerecho(bVisible)`, que sincroniza el botón, el panel y la división: visible, mitad y mitad con el editor; oculto, el editor ocupa todo el ancho. `SplitterPrincipal_Resize` fuerza `Layout = [1, 1]` solo con el panel visible. El botón arranca apretado; en modo parcial el panel va siempre, porque ahí se trabaja, y al volver a un proyecto completo se respeta el estado del botón. `MostrarPanelDerecho` cambia `tbVerPanel.Value` solo si es distinto: no se midió si asignarlo por código dispara `Click`, y así no puede entrar en bucle.
+
+PROBADO por Alberto en Mint el 08/12/2026, cambio por cambio.
+
+**Relaciones:** vinculo:SC-53,vinculo:SC-87,vinculo:SC-103,vinculo:SC-117,vinculo:SC-20,vinculo:SC-17,vinculo:SC-06,vinculo:SC-27,vinculo:GV-220,vinculo:SC-119,vinculo:SC-120
+
+**PENDIENTE:** Retomar el respaldo local al guardar, frenado el 08/12/2026 para probarlo antes con alumnas: retirar `btnEmpujarGitLocal` y que `btnGuardarCambiosEditor` haga un commit «respaldo local» sin abrir ninguna ventana. Fricciones vistas: la lanzadora abre la terminal en cada guardado (camino propuesto: `commit_local.sh` en segundo plano, `Exec … For Read As`); dos git a la vez fallan por `index.lock` (guardados seguidos, el empuje remoto, cerrar la aplicación a mitad de un commit); nada configura `user.name` ni `user.email`, y en una máquina sin identidad el commit falla, hoy también con el botón y el empuje remoto; cómo avisar un fallo sin ventana. `m_Constantes.PESTANA_NOTAS = 8` es inválida (`tsPrincipal` tiene 5 pestañas) y nadie la usa: borrarla. Renombrar `BotonesLibroRevista`, que ya no maneja botones.
+
+### SC-119 — Un formulario cuyos controles maneja un módulo se le entrega al abrirse y se le quita al cerrarse: Vincular, Desvincular y HayVista, para no crear la instancia oculta de RC-GM-13
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 08/12/2026, el «camino b» al sacar los visores de `tsPrincipal`, SC-118). Aplicado en `FRetocarImagenes` con `m_GestionImagenes` y en `FRevisarPDF` con `m_RevisarPDF`.
+
+EL PROBLEMA
+
+Leer o escribir `FForm.control` con el formulario cerrado hace que Gambas cree en silencio una instancia nueva y oculta (RC-GM-13). Al pasar los controles de `FMain` a un formulario modal, un simple reemplazo de `FMain.` por `FRetocarImagenes.` habría creado ese fantasma justo en las llamadas que llegan desde afuera: al cerrar el proyecto (`ResetearEstado`, `ResetVisorPDF`), al abrirlo (el llenado de los combos) y al volver del gestor de archivos.
+
+EL PATRÓN
+
+- En el módulo, `Private $hForm As <Formulario>`.
+- `Vincular(hForm)`, desde `Form_Open`: guarda la referencia, arranca de un estado limpio y puebla los controles.
+- `Desvincular()`, desde `Form_Close`, después de resolver los cambios sin guardar y de detener el Timer: limpia el estado y deja `$hForm = Null`.
+- `HayVista()`: `If Not $hForm Then Return False` y después `Return Object.IsValid($hForm)`, en dos pasos porque `And` no es short-circuit (RC-GM-17). Un formulario cerrado da `Object.IsValid = False` (medido en RC-GM-13).
+- Toda escritura en un control pasa por `HayVista`; lo que es estado del módulo se resetea igual. Una llamada externa con el formulario cerrado no toca la interfaz y no crea nada.
+- Lo que leen el formulario y el módulo vive en el módulo, como `Public`: el formulario se recrea en cada apertura y el módulo lo escribe al repoblar. En el retocador, `bPoblandoComboImagen` e `iIndiceImagenCargada`, que antes estaban en `FMain`.
+- Es el patrón de `m_EditorHTML.Iniciar(txtEditorHTML, …)` y de `m_Shortcodes.InicializarTabShortcodes(…)`, con la referencia al formulario entero en lugar de controles sueltos.
+
+Las llamadas externas que ya no hacían falta se borraron (el llenado al abrir el proyecto, el refresco al volver del gestor); las de limpieza al cerrar el proyecto y al hacer logout quedaron, porque con la guarda solo resetean el estado.
+
+PROBADO por Alberto en Mint el 08/12/2026 («funciona perfecto»).
+
+**Relaciones:** vinculo:RC-GM-13,vinculo:RC-GM-17,vinculo:SC-118,vinculo:SC-27,vinculo:SC-06
+
+### SC-120 — Plazo de producción del proyecto: proyectos.dias_plazo (esquema 2.7.0), en días de 24 horas contados desde el alta; FMain.lblDuracion muestra lo que falta en azul o lo vencido en rojo
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher 2.7.0 (esquema) / MySQL 8.0 / Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 08/12/2026). Cada proyecto tiene un plazo de producción en días, y la ventana principal muestra cuánto falta o cuánto se pasó.
+
+LA BASE
+
+- `proyectos.dias_plazo SMALLINT UNSIGNED NOT NULL DEFAULT 120`, al final de la tabla, con `actualizar-esquema-2.7.0.sh` (SC-22). Los proyectos existentes reciben 120 por el DEFAULT.
+- El plazo se cuenta desde `proyectos.fecha_creacion`, que no se edita. Los días sí, en los metadatos del libro (`FMetadatosLibro`, junto a la integración con GitHub) y del número (`FMetadatosNumero`, después de «estado»): un entero de 1 a 999, validado antes de grabar cualquier otra cosa (`m_Plazo.DiasValidos`). Es un `TextBox`: en el proyecto no hay ningún `SpinBox` y no hay evidencia de sus propiedades.
+- Como se cuenta desde el alta, muchos proyectos viejos aparecen vencidos. Se acepta (Alberto): no hay columna de inicio aparte.
+- Un proyecto nuevo graba el plazo EXPLÍCITO desde `m_Constantes.DIAS_PLAZO_DEFECTO` (120), en los dos `INSERT` de alta (`FMain.AbrirProyectoMD` y `m_Numero.RegistrarProyectoConNumero`): el DEFAULT de la columna solo sirvió para los anteriores. Los dos mensajes de alta dicen el plazo asignado y que se cambia en el menú Metadatos; así no hace falta un semáforo de proyecto sin plazo.
+
+LO QUE SE VE (m_Plazo)
+
+- Mientras queda tiempo: «-N días» en azul, con los días enteros de 24 horas que faltan; el último día, «-0».
+- Vencido: «+N días» en rojo, con los días empezados (redondeo hacia arriba): un segundo después del vencimiento ya es «+1».
+- El tooltip dice el plazo, desde cuándo se cuenta y cuándo vence (`DateAdd(inicio, gb.Day, días)`).
+- `m_Plazo.Actualizar` lee la fecha y los días al abrir el proyecto (completo o parcial) y al guardar los días; `FMain.TimerHOY_Timer` llama a `m_Plazo.Pintar` cada segundo, que recalcula en memoria sin tocar la base y repinta solo si el texto cambió. `CerrarProyecto` deja el label vacío.
+- El cálculo: `DateDiff(Now, inicio, gb.Second) + días × 86400` son los segundos hasta el vencimiento. `DateDiff(A, B, gb.Second)` es B − A, como lo usa `m_Notas`; confirmado en Mint: los signos y los colores salen bien.
+
+EL ORDEN DE INSTALACIÓN
+
+La 2.7.0 y la aplicación nueva van juntas, en todos los puestos: `ValidarEsquemaBD` exige la cuenta exacta de columnas (`proyectos` pasa de 9 a 10), así que la nueva no abre una base sin la 2.7.0 y la anterior no abre una con ella.
+
+PROBADO por Alberto en Mint el 08/12/2026: la actualización, el label, el cambio de días desde los formularios y el aviso del alta.
+
+**Relaciones:** vinculo:SC-22,vinculo:SC-118,vinculo:SC-17
 
 ---
 
