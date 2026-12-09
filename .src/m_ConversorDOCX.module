@@ -1,0 +1,169 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_ConversorDOCX
+' Propósito : LANZA LA CONVERSIÓN DE .docx A MARKDOWN QUE PREPARA
+'             FConversorDOCX2MD. DESDE EL 09/12/2026 EL SCRIPT CORRE EN LA
+'             TERMINAL DE FMain, POR m_Lanzadora (SC-53), COMO TODOS LOS DE
+'             engine/: EL FORMULARIO TENÍA SU PROPIA TERMINAL DE CUANDO SE
+'             PODÍA ABRIR SIN PROYECTO, Y HOY SOLO SE LLEGA A ÉL DESDE
+'             menuEdicionEditor, CON UN PROYECTO COMPLETO ABIERTO.
+'             EL FORMULARIO ES MODAL: CON ÉL ABIERTO NO SE VE NI SE PUEDE
+'             ESCRIBIR EN LA TERMINAL DE FMain (NI Ctrl+C). POR ESO VALIDA,
+'             PREGUNTA POR LAS SOBRESCRITURAS, DEJA LOS PARÁMETROS ACÁ CON
+'             Preparar Y SE CIERRA; FMain.menuConversor_Click LLAMA DESPUÉS A
+'             EjecutarPendiente (LOS DATOS VUELVEN POR UN MÓDULO, RC-GM-13).
+'             Ctrl+C EN LA TERMINAL: EL SCRIPT LO ATRAPA Y SALE CON 130, ASÍ
+'             LA LANZADORA RECIBE EL CÓDIGO (SIN EL trap, bash DESCARTA EL
+'             RESTO DE LA LÍNEA Y EL ESTADO NO SE ESCRIBE; MEDIDO EN MINT).
+' ============================================
+
+' SEGUNDOS ANTES DE PREGUNTAR SI SEGUIR ESPERANDO (m_Lanzadora)
+Private Const PLAZO_CONVERSION As Float = 600
+
+' --- LA CONVERSIÓN PREPARADA POR EL FORMULARIO ---
+Private $bPendiente As Boolean
+Private $sOrigen As String
+Private $sRaiz As String
+Private $sSubcarpeta As String
+Private $sNombreFinal As String
+
+' ============================================
+' Función   : Descartar
+' Propósito : Olvida una conversión preparada. La llama el formulario al
+'             abrirse, para que nada de una apertura anterior se lance
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Descartar()
+
+  $bPendiente = False
+  $sOrigen = ""
+  $sRaiz = ""
+  $sSubcarpeta = ""
+  $sNombreFinal = ""
+
+End
+
+' ============================================
+' Función   : Preparar
+' Propósito : Guarda la conversión que el formulario ya validó y confirmó;
+'             la lanza EjecutarPendiente cuando el formulario se cerró
+' Parámetros: sOrigen As String — ruta absoluta del .docx
+'             sRaiz As String — carpeta raíz del proyecto
+'             sSubcarpeta As String — front-matter | articulos | back-matter
+'             sNombreFinal As String — nombre con prefijo (a-01-INTRODUCCION)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Preparar(sOrigen As String, sRaiz As String, sSubcarpeta As String, sNombreFinal As String)
+
+  $sOrigen = sOrigen
+  $sRaiz = sRaiz
+  $sSubcarpeta = sSubcarpeta
+  $sNombreFinal = sNombreFinal
+  $bPendiente = True
+
+End
+
+' ============================================
+' Función   : EjecutarPendiente
+' Propósito : Si el formulario dejó una conversión preparada, la lanza en la
+'             terminal de FMain por la lanzadora y comunica el resultado.
+'             Sin nada preparado (se cerró con Cerrar) no hace nada
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True si hubo conversión y la terminal quedó libre
+'             para otra (FMain.menuConversor_Click reabre el formulario);
+'             False si no había nada preparado o la terminal sigue ocupada
+' ============================================
+Public Function EjecutarPendiente() As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aArgumentos As New String[]
+  Dim sDestino As String
+  Dim iResultado As Integer
+  Dim bTerminalLibre As Boolean
+
+  ' --- 2. SOLO SI EL FORMULARIO PREPARÓ ALGO; SE CONSUME UNA SOLA VEZ ---
+  If Not $bPendiente Then Return False
+  $bPendiente = False
+
+  ' --- 3. LANZAMIENTO (SC-53) ---
+  ' NINGÚN ARGUMENTO VA VACÍO: EL FORMULARIO VALIDÓ LOS CUATRO
+  aArgumentos.Add($sOrigen)
+  aArgumentos.Add($sRaiz)
+  aArgumentos.Add($sSubcarpeta)
+  aArgumentos.Add($sNombreFinal)
+  sDestino = $sSubcarpeta &/ $sNombreFinal & ".md"
+  iResultado = m_Lanzadora.EjecutarScript("convertir_docx.sh", aArgumentos, PLAZO_CONVERSION, "Convirtiendo " & File.Name($sOrigen))
+
+  ' --- 4. RESULTADO ---
+  ' SALVO EN LOS TRES CASOS QUE LO NIEGAN ABAJO, LA TERMINAL QUEDA LIBRE
+  bTerminalLibre = True
+  Select Case iResultado
+    Case m_Lanzadora.SALIDA_OK
+      m_Sonido.sonar("Info")
+      Message.Info("Conversión completada:" & gb.NewLine & sDestino &
+        gb.NewLine & gb.NewLine & "El informe quedó en /originales.")
+    Case m_Lanzadora.SALIDA_INTERRUMPIDA
+      m_Sonido.sonar("Warning")
+      Message.Warning("La conversión fue interrumpida con Ctrl+C." & gb.NewLine & gb.NewLine &
+        "Si ocurrió antes de la etapa 6, el proyecto no se modificó." &
+        gb.NewLine & "Revise la terminal para ver hasta dónde llegó.")
+    Case m_Lanzadora.RESULTADO_NO_LANZADO
+      ' LA LANZADORA YA INFORMÓ EL MOTIVO
+      bTerminalLibre = False
+    Case m_Lanzadora.RESULTADO_EN_CURSO
+      m_Sonido.sonar("Warning")
+      Message.Warning("Hay otro proceso corriendo en la terminal." & gb.NewLine &
+        "Espere a que termine y vuelva a convertir.")
+      bTerminalLibre = False
+    Case m_Lanzadora.RESULTADO_ABANDONADO
+      m_Sonido.sonar("Info")
+      Message.Info("Se dejó de esperar la conversión: puede seguir corriendo en la terminal," &
+        gb.NewLine & "pero la aplicación no puede informar cómo terminó.")
+      ' EL SCRIPT PUEDE SEGUIR CORRIENDO: NO SE OFRECE OTRA CONVERSIÓN
+      bTerminalLibre = False
+    Case m_Lanzadora.RESULTADO_ILEGIBLE
+      m_Sonido.sonar("Warning")
+      Message.Warning("No se pudo leer cómo terminó la conversión." & gb.NewLine &
+        "Revise la terminal.")
+    Case Else
+      m_Sonido.sonar("Error")
+      Message.Error(MensajeCodigoSalida(iResultado) & gb.NewLine & gb.NewLine &
+        "Revise la terminal para ver el detalle.")
+  End Select
+
+  ' --- 5. RETORNO ---
+  Return bTerminalLibre
+
+End
+
+' ============================================
+' Función   : MensajeCodigoSalida
+' Propósito : Traduce el código de salida de convertir_docx.sh a un mensaje.
+'             Vino de FConversorDOCX2MD sin cambios
+' Parámetros: iCodigo As Integer — código de salida del script
+' Retorna   : String — mensaje para el usuario
+' ============================================
+Private Function MensajeCodigoSalida(iCodigo As Integer) As String
+
+  ' LA TABLA ESTÁ DOCUMENTADA EN EL ENCABEZADO DE engine/convertir_docx.sh
+  Select Case iCodigo
+    Case 10
+      Return "Argumentos inválidos para la conversión (código 10)."
+    Case 11
+      ' EL DETALLE (QUÉ FALTA) LO DICE EL SCRIPT EN LA TERMINAL; ACÁ, QUÉ HACER
+      Return "Falta una herramienta: pandoc, python3 o el filtro de limpieza (código 11)." & gb.NewLine & gb.NewLine & "Usá «Acerca de... → Controlar integridad del sistema»: instala lo que falte."
+    Case 20
+      Return "Pandoc no pudo convertir el archivo (código 20). El proyecto no se modificó."
+    Case 30
+      Return "Falló la normalización del texto (código 30). El proyecto no se modificó."
+    Case 40
+      Return "Falló una escritura en el proyecto (código 40). El proyecto puede haber quedado incompleto."
+    Case 50
+      Return "Falló el armado del informe (código 50). El proyecto no se modificó."
+    Case Else
+      Return "La conversión terminó con un código inesperado (" & iCodigo & ")."
+  End Select
+
+End

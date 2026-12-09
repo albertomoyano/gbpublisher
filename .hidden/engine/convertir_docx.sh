@@ -22,8 +22,10 @@
 #              30 falló la normalización NFC
 #              40 falló una escritura en el proyecto (copia, reemplazo)
 #              50 falló el armado del informe
-# Invocado   : desde FConversorDOCX2MD con TerminalView.Exec, sin shell
-#              intermedio. No pregunta nada ni lee stdin.
+#              130 interrumpido con Ctrl+C (trap INT)
+# Invocado   : por m_Lanzadora.EjecutarScript (SC-53), en la terminal de FMain,
+#              desde m_ConversorDOCX (lo prepara FConversorDOCX2MD). No
+#              pregunta nada ni lee stdin.
 # Ubicación  : engine/ — NO se copia a ~/.gbpublisher (SC-11).
 # ============================================================================
 
@@ -75,6 +77,12 @@ limpiar_temporal() {
 }
 
 trap limpiar_temporal EXIT
+# Ctrl+C: SALIR CON 130 EN LUGAR DE MORIR POR LA SEÑAL. bash SOLO CORTA EL
+# RESTO DE LA LÍNEA SI EL COMANDO MURIÓ POR SIGINT: ASÍ SIGUE CON EL
+# «echo $?» DE LA LANZADORA Y ESTA RECIBE EL CÓDIGO EN EL MOMENTO, EN LUGAR
+# DE ESPERAR AL PLAZO. EL trap EXIT DE ARRIBA CORRE IGUAL (MEDIDO EN MINT Y
+# EN bash 5.2.21, 09/12/2026)
+trap 'exit 130' INT
 
 # --- 1. VALIDACIÓN DE ARGUMENTOS Y DEPENDENCIAS ---
 etapa 1 "Validando argumentos y dependencias"

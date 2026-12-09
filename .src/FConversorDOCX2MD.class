@@ -3,15 +3,18 @@
 ' ==============================================================================
 ' Formulario  : FConversorDOCX2MD
 ' Propósito   : Interfaz de la conversión de .docx a Markdown. Junta y valida
-'               los parámetros, pregunta por las sobrescrituras y ejecuta
-'               engine/convertir_docx.sh en la terminal propia del formulario,
-'               donde el usuario ve cada etapa. El veredicto llega por el
-'               código de salida, en el evento Kill de la terminal.
+'               los parámetros, pregunta por las sobrescrituras, deja la
+'               conversión preparada en m_ConversorDOCX y se cierra. La lanza
+'               FMain.menuConversor_Click al volver, en la terminal de FMain
+'               por la lanzadora (SC-53), donde el usuario ve cada etapa y
+'               puede interrumpir con Ctrl+C. Hasta el 09/12/2026 el
+'               formulario tenía su propia terminal, de cuando se podía abrir
+'               sin proyecto.
 '               La lógica de conversión NO vive acá: está en el script y en el
 '               filtro engine/limpiar_docx.lua (contrato de ingreso).
 '               SUPUESTO: el formulario se invoca con un proyecto abierto.
 ' Dependencias: m_Sonido, m_FuncionesGenericas (RaizProyectoValida),
-'               m_InicioCierre (RutaRecursos), gb.form.terminal.
+'               m_InicioCierre (RutaRecursos), m_ConversorDOCX.
 ' ==============================================================================
 
 ' --- LA REGLA DEL NOMBRE ES ÚNICA Y VIVE EN m_OrdenPiezas (21/11/2026):   ---
@@ -22,15 +25,6 @@
 ' --- PERMITE EL CIERRE DESDE EL BOTÓN Y BLOQUEA LA X DEL SISTEMA ---
 Private $bCierrePermitido As Boolean
 
-' --- HAY UN PROCESO CORRIENDO EN LA TERMINAL ---
-Private $bConvirtiendo As Boolean
-
-' --- PROCESO DEVUELTO POR TerminalView.Exec: EL CÓDIGO DE SALIDA SE LEE DE ---
-' --- ACÁ, NO DE Last, PORQUE EL EMISOR DEL EVENTO Kill ES LA TERMINAL       ---
-Private $hProceso As Process
-
-' --- DESTINO DE LA CONVERSIÓN EN CURSO, PARA EL MENSAJE FINAL ---
-Private $sDestinoEnCurso As String
 
 ' ============================================
 ' Función   : Form_Show
@@ -46,8 +40,8 @@ End
 
 ' ============================================
 ' Función   : Form_Open
-' Propósito : Estado inicial: campos limpios, controles habilitados y botón
-'             Convertir oculto hasta completar origen y nombre. Me.Close()
+' Propósito : Estado inicial: campos limpios, ninguna conversión preparada y
+'             botón Convertir oculto hasta completar origen y nombre. Me.Close()
 '             destruye la instancia (RC-GM-13), así que cada apertura parte
 '             de cero; igual se fija todo explícitamente
 ' Parámetros: ninguno
@@ -62,19 +56,10 @@ Public Sub Form_Open()
   rbBody.Value = True
 
   ' --- 2. ESTADO INICIAL ---
+  ' NADA DE UNA APERTURA ANTERIOR PUEDE QUEDAR PREPARADO PARA LANZARSE
   $bCierrePermitido = False
-  $bConvirtiendo = False
-  $hProceso = Null
-  $sDestinoEnCurso = ""
-  HabilitarControles(True)
+  m_ConversorDOCX.Descartar()
   btnCONVERTIR.Visible = False
-
-  ' --- 3. FUENTE DEL TERMINAL: EXPLÍCITA, NO HEREDADA ---
-  ' SI SE DEJA EN «FUENTE POR DEFECTO», QT SINTETIZA EL BOLD Y SE VE MAL
-  TerminalViewConversor.Font.Name = "IBM Plex Mono"
-  TerminalViewConversor.Font.Size = 12
-  TerminalViewConversor.Background = Color.RGB(45, 30, 20)   ' MARRÓN OSCURO
-  TerminalViewConversor.Foreground = Color.RGB(230, 220, 210)
 
 End
 
@@ -105,9 +90,9 @@ End
 
 ' ============================================
 ' Función   : btnCONVERTIR_Click
-' Propósito : Valida las entradas, pregunta por las sobrescrituras y lanza
-'             engine/convertir_docx.sh en la terminal del formulario. No
-'             espera el resultado: lo recibe TerminalViewConversor_Kill
+' Propósito : Valida las entradas, pregunta por las sobrescrituras, deja la
+'             conversión preparada en m_ConversorDOCX y cierra el formulario.
+'             El script lo lanza FMain.menuConversor_Click al volver
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -120,12 +105,8 @@ Public Sub btnCONVERTIR_Click()
   Dim sSubcarpeta As String
   Dim sNombreFinal As String
   Dim sScript As String
-  Dim aComando As New String[]
 
   ' --- 1. OBTENER VALORES DE LA INTERFAZ ---
-  ' ANTE UN DOBLE CLICK DURANTE UNA CONVERSIÓN NO SE HACE NADA
-  If $bConvirtiendo Then Return
-
   sRutaOrigen = Trim(txtArchivoOrigen.Text)
   ' UCase CUBRE EL TEXTO PEGADO CON EL MOUSE, QUE NO DISPARA KeyRelease
   sNombre = UCase(Trim(txtArchivoDestino.Text))
@@ -231,131 +212,12 @@ Public Sub btnCONVERTIR_Click()
     Endif
   Endif
 
-  ' --- 9. LANZAR EL SCRIPT EN LA TERMINAL ---
-  ' ARRAY SIN SHELL INTERMEDIO (SC-05, GV-06): LAS RUTAS VIAJAN INTACTAS
-  ' AUNQUE TENGAN COMILLAS, $ O ESPACIOS
-  aComando.Add("bash")
-  aComando.Add(sScript)
-  aComando.Add(sRutaOrigen)
-  aComando.Add(sRaiz)
-  aComando.Add(sSubcarpeta)
-  aComando.Add(sNombreFinal)
-
-  Try $hProceso = TerminalViewConversor.Exec(aComando)
-  If Error Then
-    m_Sonido.sonar("Error")
-    Message.Error("No se pudo lanzar la conversión:" & gb.NewLine & Error.Text)
-    Return
-  Endif
-
-  ' --- 10. ESTADO DE CONVERSIÓN EN CURSO ---
-  $bConvirtiendo = True
-  $sDestinoEnCurso = sSubcarpeta &/ sNombreFinal & ".md"
-  HabilitarControles(False)
-
-  ' EL FOCO EN LA TERMINAL PERMITE INTERRUMPIR CON Ctrl+C (RC-GM-07)
-  TerminalViewConversor.SetFocus()
-
-End
-
-' ============================================
-' Función   : TerminalViewConversor_Kill
-' Propósito : Recibe el fin del script y comunica el veredicto según el
-'             estado y el código de salida del proceso
-' Parámetros: ninguno
-' Retorna   : nada
-' ============================================
-Public Sub TerminalViewConversor_Kill()
-
-  Dim iEstado As Integer
-  Dim iValor As Integer
-
-  ' --- 1. CAPTURAR EL RESULTADO Y LIBERAR EL ESTADO ---
-  ' SI NO HAY PROCESO PROPIO, EL EVENTO NO CORRESPONDE A UNA CONVERSIÓN
-  If $hProceso = Null Then Return
-
-  iEstado = $hProceso.State
-  iValor = $hProceso.Value
-  $hProceso = Null
-  $bConvirtiendo = False
-  HabilitarControles(True)
-
-  ' --- 2. PROCESO TERMINADO POR SEÑAL (Ctrl+C O Kill) ---
-  ' CON State = Crashed, Value ES EL NÚMERO DE SEÑAL, NO UN CÓDIGO DE SALIDA
-  If iEstado <> Process.Stopped Then
-    m_Sonido.sonar("Warning")
-    Message.Warning("La conversión fue interrumpida (señal " & iValor & ")." &
-      gb.NewLine & gb.NewLine &
-      "Si ocurrió antes de la etapa 6, el proyecto no se modificó." &
-      gb.NewLine & "Revise la terminal para ver hasta dónde llegó.")
-    Return
-  Endif
-
-  ' --- 3. CONVERSIÓN COMPLETA ---
-  If iValor = 0 Then
-    m_Sonido.sonar("Info")
-    Message.Info("Conversión completada:" & gb.NewLine & $sDestinoEnCurso &
-      gb.NewLine & gb.NewLine & "El informe quedó en /originales.")
-
-    ' RESET PARA UNA EVENTUAL NUEVA CONVERSIÓN
-    txtArchivoOrigen.Text = ""
-    txtArchivoDestino.Text = ""
-    lblNombreArchivo.Text = ""
-    btnCONVERTIR.Visible = False
-    Return
-  Endif
-
-  ' --- 4. FALLO CON CÓDIGO DE LA TABLA ---
-  m_Sonido.sonar("Error")
-  Message.Error(MensajeCodigoSalida(iValor) & gb.NewLine & gb.NewLine &
-    "Revise la terminal para ver el detalle.")
-
-End
-
-' ============================================
-' Función   : MensajeCodigoSalida
-' Propósito : Traduce el código de salida de convertir_docx.sh a un mensaje
-' Parámetros: iCodigo As Integer — código de salida del script
-' Retorna   : String — mensaje para el usuario
-' ============================================
-Private Function MensajeCodigoSalida(iCodigo As Integer) As String
-
-  ' LA TABLA ESTÁ DOCUMENTADA EN EL ENCABEZADO DE engine/convertir_docx.sh
-  Select Case iCodigo
-    Case 10
-      Return "Argumentos inválidos para la conversión (código 10)."
-    Case 11
-      ' EL DETALLE (QUÉ FALTA) LO DICE EL SCRIPT EN LA TERMINAL; ACÁ, QUÉ HACER
-      Return "Falta una herramienta: pandoc, python3 o el filtro de limpieza (código 11)." & gb.NewLine & gb.NewLine & "Usá «Acerca de... → Controlar integridad del sistema»: instala lo que falte."
-    Case 20
-      Return "Pandoc no pudo convertir el archivo (código 20). El proyecto no se modificó."
-    Case 30
-      Return "Falló la normalización del texto (código 30). El proyecto no se modificó."
-    Case 40
-      Return "Falló una escritura en el proyecto (código 40). El proyecto puede haber quedado incompleto."
-    Case 50
-      Return "Falló el armado del informe (código 50). El proyecto no se modificó."
-    Case Else
-      Return "La conversión terminó con un código inesperado (" & iCodigo & ")."
-  End Select
-
-End
-
-' ============================================
-' Función   : HabilitarControles
-' Propósito : Bloquea o libera la interfaz mientras corre una conversión
-' Parámetros: bHabilitar As Boolean — True para liberar, False para bloquear
-' Retorna   : nada
-' ============================================
-Private Sub HabilitarControles(bHabilitar As Boolean)
-
-  btnBuscar.Enabled = bHabilitar
-  txtArchivoDestino.Enabled = bHabilitar
-  rbFront.Enabled = bHabilitar
-  rbBody.Enabled = bHabilitar
-  rbBack.Enabled = bHabilitar
-  btnCONVERTIR.Enabled = bHabilitar
-  btnCerrar.Enabled = bHabilitar
+  ' --- 9. PREPARAR Y CERRAR ---
+  ' EL FORMULARIO ES MODAL: CON ÉL ABIERTO NO SE VERÍA LA TERMINAL DE FMain NI
+  ' SE PODRÍA INTERRUMPIR CON Ctrl+C. LO LANZA FMain AL VOLVER (m_ConversorDOCX)
+  m_ConversorDOCX.Preparar(sRutaOrigen, sRaiz, sSubcarpeta, sNombreFinal)
+  $bCierrePermitido = True
+  Me.Close()
 
 End
 
@@ -558,9 +420,6 @@ End
 ' ============================================
 Public Sub btnCerrar_Click()
 
-  ' EL BOTÓN ESTÁ DESHABILITADO DURANTE LA CONVERSIÓN; ESTO ES LA RED
-  If $bConvirtiendo Then Return
-
   $bCierrePermitido = True
   Me.Close()
 
@@ -568,27 +427,17 @@ End
 
 ' ============================================
 ' Función   : Form_Close
-' Propósito : Bloquea el cierre durante una conversión y el cierre desde la X
-'             del sistema; permite el que viene del botón Cerrar
+' Propósito : Bloquea el cierre desde la X del sistema; permite el que viene
+'             del botón Cerrar y el de Convertir
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
 Public Sub Form_Close()
 
-  ' --- 1. CONVERSIÓN EN CURSO: NO SE CIERRA ---
-  ' CERRAR MATARÍA LA TERMINAL CON EL SCRIPT A MEDIAS
-  If $bConvirtiendo Then
-    m_Sonido.sonar("Warning")
-    Message.Warning("Hay una conversión en curso." & gb.NewLine &
-      "Espere a que termine o interrúmpala con Ctrl+C en la terminal.")
-    Stop Event
-    Return
-  Endif
-
-  ' --- 2. CIERRE DESDE EL BOTÓN: PERMITIDO ---
+  ' --- 1. CIERRE DESDE EL BOTÓN O DESDE CONVERTIR: PERMITIDO ---
   If $bCierrePermitido Then Return
 
-  ' --- 3. CIERRE DESDE LA X: BLOQUEADO ---
+  ' --- 2. CIERRE DESDE LA X: BLOQUEADO ---
   m_Sonido.sonar("Info")
   Message.Info("Para cerrar el formulario correctamente," & Chr(10) &
     "use el botón <b>Cerrar</b>.")

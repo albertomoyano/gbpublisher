@@ -3201,7 +3201,7 @@ Decidido el camino, quitar este pendiente y dejar la decisión en el cuerpo.
 
 ### SC-53 — Lanzadora de scripts de engine/: un solo camino, código de salida por archivo de estado
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Gambas 3.22 / gb.form.terminal / bash / Linux Mint; generar_canonicos_capitulos.sh probado en contenedor Ubuntu 24.04 con Pandoc 3.1.3, SaxonJ-HE 12.5 y jing, y el proyecto compilado con gbc3 3.19 · **Verificado:** 2026-10
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Gambas 3.22 / gb.form.terminal / bash / Linux Mint; generar_canonicos_capitulos.sh probado en contenedor Ubuntu 24.04 con Pandoc 3.1.3, SaxonJ-HE 12.5 y jing, y el proyecto compilado con gbc3 3.19 · **Verificado:** 2026-12
 
 DECISIÓN CERRADA. Todo script de `engine/` que Gambas lanza en la terminal del proyecto pasa por `m_Lanzadora.EjecutarScript`. Es el contrato del criterio 1 de SC-13: Gambas recibe una decisión, el código de salida, y no parsea nada.
 
@@ -3246,6 +3246,9 @@ Los fija `engine/comun.sh` y los replica `m_Lanzadora`:
     0  SALIDA_OK       el producto se generó y lo verificado dio bien
     3  SALIDA_AVISOS   se generó, pero algo merece revisión
     1  SALIDA_FALLO    no se generó
+  130  SALIDA_INTERRUMPIDA  Ctrl+C en la terminal
+
+El 130 existe desde el 09/12/2026. Un script que muere por Ctrl+C hace que el bash de la terminal descarte el resto de la línea, el estado no se escribe y la lanzadora esperaba hasta el plazo (GV-247). `comun.sh` atrapa la señal (`trap 'exit "$SALIDA_INTERRUMPIDA"' INT`, apartado 2b): el script sale con 130, la línea sigue y sus `trap … EXIT` limpian igual. Alcanza a los anidados, también dentro de `$(…)`: probado en Mint con el PDF del libro, que llama a `preparar_latex_libro.sh`. `InformarResultado` lo informa como «se interrumpió con Ctrl+C» sin afirmar nada del producto, que pudo quedar a medias; `InformarValidacion`, de `m_GenerarSalidasLibro`, se lo pasa a `InformarResultado` como a los negativos.
 
 Los resultados propios de la lanzadora son negativos, para no confundirse con ningún código de proceso: en curso, no lanzado, abandonado, ilegible. `InformarResultado` los traduce a un mensaje que solo afirma lo que el script verificó.
 
@@ -3270,7 +3273,7 @@ El patrón sale de la salida real de jing en Linux Mint: `69:1130: error: IDREF 
 
 LOS USOS
 
-`ensamblar_libro.sh`, `generar_html_libro.sh`, `generar_epub_libro.sh`, `generar_canonicos_capitulos.sh`, `preparar_latex_libro.sh`, `compilar_pdf_libro.sh`, `validar_canonicos.sh` (SC-75) y `tapa_web.sh` (SC-81). Desde el 21/11/2026, `empujar_remoto.sh` y `commit_local.sh` (SC-103), y `consultar_doi.sh` (SC-105). `compilar_pdf_libro.sh` fue el último en pasar: se tipeaba en la terminal, Gambas no sabía cuándo terminaba y no informaba el resultado; además tenía su propia copia de las funciones de salida, con un `aviso` que no contaba. Ahora carga `comun.sh` y sus avisos (citas sin entrada en el .bib, entradas de índice descartadas, referencias cruzadas sin destino o repetidas, falta del .bib) llegan como código 3.
+`ensamblar_libro.sh`, `generar_html_libro.sh`, `generar_epub_libro.sh`, `generar_canonicos_capitulos.sh`, `preparar_latex_libro.sh`, `compilar_pdf_libro.sh`, `validar_canonicos.sh` (SC-75) y `tapa_web.sh` (SC-81). Desde el 21/11/2026, `empujar_remoto.sh` y `commit_local.sh` (SC-103), y `consultar_doi.sh` (SC-105). Desde el 09/12/2026, `convertir_docx.sh`, el conversor de .docx (ver abajo). `compilar_pdf_libro.sh` fue el último de los primeros en pasar: se tipeaba en la terminal, Gambas no sabía cuándo terminaba y no informaba el resultado; además tenía su propia copia de las funciones de salida, con un `aviso` que no contaba. Ahora carga `comun.sh` y sus avisos (citas sin entrada en el .bib, entradas de índice descartadas, referencias cruzadas sin destino o repetidas, falta del .bib) llegan como código 3.
 
 `preparar_latex_libro.sh` hace lo que antes hacía `m_GenerarPDFLibro.GenerarMainTeX` con `Exec` síncronos: colorear y transformar cada pieza (`colorear_codigo.sh` y `docbook-to-latex.xsl`), borrar los `c-*.tex` huérfanos y poner el `main.tex` en su lugar. Mientras eso corría en Gambas, la interfaz no se repintaba (GV-17) y no había señal de vida antes de que empezara la compilación. Gambas conserva lo que sale de la base, en `m_GenerarPDFLibro.ArmarInsumosLaTeX`: preámbulo derivado, `.bib`, la lista de piezas con cuerpo (`tmp/latex-piezas.txt`) y el `main.tex` propuesto (`latex/.main.tex.tmp`). «Solo generar» lanza `preparar_latex_libro.sh`; «Generar y compilar» lanza `compilar_pdf_libro.sh`, que lo llama anidado primero y no compila si falla.
 
@@ -3283,7 +3286,18 @@ LANZAR CON UN FORMULARIO MODAL ABIERTO (21/11/2026, SC-103)
 - `EjecutarScript` espera con `Wait`, y el formulario sigue recibiendo clics: el manejador apaga sus controles mientras espera, y `Form_Close` no deja cerrar con `m_Lanzadora.HayScriptEnCurso()`.
 Un script puede llamar a otro anidado para un paso común: `empujar_remoto.sh` hace el commit con `commit_local.sh` (`GBP_ANIDADO=1`) y cuenta sus avisos para el código final.
 
-**Relaciones:** vinculo:SC-13,vinculo:SC-06,vinculo:SC-11,vinculo:GV-06,vinculo:GV-39,vinculo:GV-42,vinculo:RC-GM-20,apoya:GV-23,vinculo:SC-32,vinculo:SC-52,vinculo:SC-54,vinculo:GV-100,vinculo:SC-07,vinculo:SC-75,vinculo:SC-78,vinculo:SC-84,vinculo:SC-103,vinculo:SC-105
+EL CONVERSOR DE .docx: EL FORMULARIO SE CIERRA ANTES DE LANZAR (09/12/2026)
+
+`FConversorDOCX2MD` tenía su propia terminal, de cuando se podía abrir sin proyecto. Hoy solo se llega a él desde el menú Edición, con un proyecto completo abierto, y `convertir_docx.sh` corre en la terminal de FMain por la lanzadora. El caso es el contrario al de `FFileManager`: la conversión dura y se interrumpe con Ctrl+C, y con el formulario modal abierto no se puede escribir en la terminal de FMain ni responder la pregunta del plazo con la terminal a la vista.
+
+- El formulario elige, valida y pregunta por las sobrescrituras igual que antes. Al convertir, deja los cuatro argumentos en `m_ConversorDOCX.Preparar` y se cierra. Al abrirse llama a `Descartar`, para que no se lance nada de una apertura anterior. Los datos vuelven por un módulo y no por los controles del formulario cerrado (RC-GM-13).
+- `FMain.menuConversor_Click` repite un ciclo: `ShowModal` del formulario y después `m_ConversorDOCX.EjecutarPendiente()`, que lanza lo preparado, informa el resultado y devuelve `True` si hubo conversión y la terminal quedó libre. Entonces el formulario se reabre para el próximo archivo, también después de un error o de un Ctrl+C. El ciclo termina al cerrar con Cerrar (nada preparado) o si la terminal no quedó libre: no se lanzó, había otro script en curso, o se dejó de esperar y el script puede seguir corriendo.
+- Los campos se vacían en cada vuelta: los archivos se eligen de lugares distintos (Alberto).
+- `convertir_docx.sh` no carga `comun.sh`: lleva su propia línea `trap 'exit 130' INT`, y sus códigos propios (10, 11, 20, 30, 40, 50) los traduce `m_ConversorDOCX`.
+
+PROBADO por Alberto en Mint el 09/12/2026: una conversión normal, una interrumpida con Ctrl+C y varias seguidas cerrando al final con Cerrar.
+
+**Relaciones:** vinculo:SC-13,vinculo:SC-06,vinculo:SC-11,vinculo:GV-06,vinculo:GV-39,vinculo:GV-42,vinculo:RC-GM-20,apoya:GV-23,vinculo:SC-32,vinculo:SC-52,vinculo:SC-54,vinculo:GV-100,vinculo:SC-07,vinculo:SC-75,vinculo:SC-78,vinculo:SC-84,vinculo:SC-103,vinculo:SC-105,vinculo:GV-247,vinculo:SC-118
 
 ### SC-54 — Controles de corrección del .md: un filtro en engine/ con niveles declarados
 
@@ -7030,7 +7044,7 @@ EL BOTÓN gbArte (`btnGBarte`, 06/12/2026, Alberto: «algo más simple y respons
 
 **Relaciones:** vinculo:SC-27,vinculo:SC-76,vinculo:GV-20,vinculo:GV-156,vinculo:AR-01,vinculo:AR-02,vinculo:GV-244,vinculo:GV-246,vinculo:SC-118
 
-### SC-118 — Interfaz principal de gbpublisher tras la revisión con usuarios: la barra de menús muestra lo del proyecto abierto, salidas y metadatos por tipo, los visores de imágenes y de PDF en formularios modales, el panel derecho a demanda
+### SC-118 — Interfaz principal de gbpublisher tras la revisión con usuarios: la barra de menús muestra lo del proyecto abierto, salidas y metadatos por tipo, los visores de imágenes y de PDF en formularios modales, el panel derecho a demanda y el modo parcial reducido al panel derecho
 
 **Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Gambas 3.22.2 / gb.qt6 / Linux Mint · **Verificado:** 2026-12
 
@@ -7040,7 +7054,7 @@ LOS MENÚS DEL PROYECTO
 
 - `menuEdicionEditor`, `menuMetadatos` y los dos de salidas nacen ocultos (`Visible = False` en el formulario). Los muestra `AbrirProyectoMD` y los oculta `m_InicioCierre.CerrarProyecto`. En modo parcial (`FProyectosParcial`) se ve solo Metadatos. Cada apertura asigna todos, también los que van en `False`: abrir en modo parcial no pasa por `CerrarProyecto`, y pasar de un libro a una revista sin cerrar dejaría a la vista el menú del tipo anterior.
 - SALIDAS: dos menús, `menuSalidasLibro` y `menuSalidasRevista`, los dos con el texto «Salidas»; se ve el del tipo abierto. Son los antiguos `mnuSalidaLibroMD` y `menuSalidaRevistaMD`, que eran menús ocultos usados como popup de `MenuButtonSalidas`. Al final de cada uno van un separador y el submenú del XML: «DocBook» (`menuDocBook`) en libros, «JATS» (`menuJats`) en revistas. Los ítems conservaron sus nombres: los `_Click` no cambiaron.
-- METADATOS: Libro y Capítulos en libros; Revista y Artículos en revistas; Autores en los dos, después de un separador. «Revista» abre `FMetadatosNumero`, los metadatos del número. La visibilidad por tipo la decide `m_FuncionesGenericas.BotonesLibroRevista`, que conserva el nombre de cuando eran botones.
+- METADATOS: Libro y Capítulos en libros; Revista y Artículos en revistas; Autores en los dos, después de un separador. «Revista» abre `FMetadatosNumero`, los metadatos del número. La visibilidad por tipo la decide `m_FuncionesGenericas.MostrarMetadatosPorTipo`, que hasta el 09/12/2026 se llamaba `BotonesLibroRevista`, de cuando eran botones.
 - EDICIÓN: después de «Analizar estructura de las Notas a pie» van «Imágenes» (`menuRetocarImagenes`) y «Revisar PDF» (`menuRevisarPDF`), sin separador.
 - Se retiraron `MenuButtonSalidas` (con su `HBox1`), `mDocBook`, `mJats`, `mEdicion` y los cinco botones de metadatos (`btnMetadatosLibro`, `btnMetadatosCapitulos`, `btnMetadatosRevista`, `btnMetadatosArticulos` y `btnAutoresVarios`, con su `HBoxB2`). En Gambas un menú tiene un solo padre: el mismo árbol no puede colgar de un botón y de la barra a la vez, y duplicarlo obligaba a mantener dos veces cada visibilidad y cada salida nueva.
 
@@ -7056,15 +7070,34 @@ Modales y no al lado del editor, por decisión de Alberto: la página del PDF sa
 
 Eran las dos últimas pestañas: sacarlas no corrió ningún índice (GV-220). Se retiraron `m_Constantes.PESTANA_IMAGENES`, `FMain.tsPrincipal_Click` (el reencuadre de la figura pasó a `Form_Show` y `Form_Resize` del retocador) y el refresco de los dos combos al volver del gestor de archivos (SC-103). Cómo llegan los módulos a los controles: SC-119.
 
+EL ÁREA DE TRABAJO (09/12/2026)
+
+- `hbxPrincipal`, un HBox nuevo, contiene `spIzquierdo` y, a su derecha, `SplitterPrincipal` con sus dos lados: el editor (`PanelEditorPrincipal`) y `PanelPrincipalDerecho`. `spIzquierdo` estaba dentro de `PanelEditorPrincipal`: mientras viviera en una mitad del splitter, esa mitad no se le podía ceder entera al panel derecho. Sin proyecto se oculta `hbxPrincipal` entero, en los cuatro lugares que antes ocultaban el splitter.
+- `TabPanelIzquierdaInferior` (Terminal, Escanear, Reemplazar, Marcadores, Resultados y Pares) pasó a la pestaña 0 de `tsPrincipal` y ya no se oculta nunca. «Escanear» sigue como pestaña: el formulario `FEscanear` que se pensó se descartó.
+
 EL PANEL DERECHO
 
-`tbVerPanel`, un ToggleButton junto a Guardar, muestra u oculta `PanelPrincipalDerecho` con todo su contenido. Todo pasa por `FMain.MostrarPanelDerecho(bVisible)`, que sincroniza el botón, el panel y la división: visible, mitad y mitad con el editor; oculto, el editor ocupa todo el ancho. `SplitterPrincipal_Resize` fuerza `Layout = [1, 1]` solo con el panel visible. El botón arranca apretado; en modo parcial el panel va siempre, porque ahí se trabaja, y al volver a un proyecto completo se respeta el estado del botón. `MostrarPanelDerecho` cambia `tbVerPanel.Value` solo si es distinto: no se midió si asignarlo por código dispara `Click`, y así no puede entrar en bucle.
+Un solo botón, `tbMostrarPanelDerecho`: es el que era `tbMostrarPanelInferior`, renombrado; `tbVerPanel` se borró. Muestra u oculta `PanelPrincipalDerecho`, es decir `tsPrincipal` con todo lo que tiene adentro. Todo pasa por `FMain.MostrarPanelDerecho(bVisible)`, que sincroniza el botón, el panel y la división: visible, mitad y mitad con el editor en el ancho que deja `spIzquierdo`; oculto, el editor ocupa todo. `SplitterPrincipal_Resize` fuerza `Layout = [1, 1]` solo con los dos lados visibles.
 
-PROBADO por Alberto en Mint el 08/12/2026, cambio por cambio.
+- El botón se ve solo con un proyecto completo, y en cada apertura completa arranca suelto: el panel oculto.
+- `FMain.MostrarTerminal()` abre el panel, va a la pestaña 0 y a la «Terminal». La llaman la lanzadora (SC-53), las dos salidas de `m_GenerarSalidasLibro` y «Ensamblar», para que la salida de un script se vea aunque el panel estuviera cerrado.
+- Asignar `Value` a un ToggleButton por código DISPARA `Click`: así abría la lanzadora el panel inferior desde antes, y así abre ahora el panel derecho. `MostrarPanelDerecho` cambia `Value` solo si es distinto, y el `Click` que vuelve no reasigna: no hay bucle.
+
+EL MODO PARCIAL (09/12/2026)
+
+Sin archivos no hay editor, y todo lo que lleva al editor o ejecuta algo se oculta (Alberto). Queda solo `PanelPrincipalDerecho`, a todo el ancho:
+
+- Se ocultan `spIzquierdo` (sus ítems del proyecto llevan al editor), `PanelEditorPrincipal`, `HBoxComboBoxScriptPy` (los scripts externos), `hbMensajeria` (la mensajería, con los visores externos de EPUB y HTML) y el botón del panel.
+- `FMain.MostrarHerramientasDelEditor(False)` vacía las pestañas que trabajan con el editor: «Scodes» y «RegExp» de `tsPrincipal`, y todas las de `TabPanelIzquierdaInferior` menos «Terminal». Se oculta el contenido, no la pestaña. La apertura completa la llama con `True` y vuelve a mostrar todo lo anterior, por si venía de un parcial.
+- LA TERMINAL. La apertura parcial reinicia el bash en la carpeta personal, con `InicializarTerminalProyecto(User.Home)`, el mismo camino que la apertura completa. Después escribe, con `clear; printf …` en una sola línea para que no quede el comando a la vista: «Modo parcial: el proyecto se abrió sin acceso a sus archivos.» y «La terminal funciona, pero está en su carpeta personal (~), no en la del proyecto.». Antes solo mataba el bash, y matar el bash no borra la pantalla: quedaba a la vista la ruta del proyecto anterior. Mandar `clear` antes de matarlo, como hace `CerrarProyecto`, no alcanzó en la prueba; reiniciarlo sí. `m_InicioCierre.LimpiarTerminalProyecto` quedó pública.
+
+LA PESTAÑA «Notas» (09/12/2026). Se borró `m_Constantes.PESTANA_NOTAS = 8`: no correspondía a ninguna pestaña de `tsPrincipal`, que tiene 5, y nadie la usaba. Al revisarla apareció un error: `m_Notas` buscaba la pestaña «Notas» en `tsPrincipal`, de donde había salido; `FindIndex` daba -1 y la pestaña se quedaba sin ícono, sin aviso (el `Try` calla). Ahora la busca en `TabPanelVisor`, donde está, por su contenido: `TabPanelVisor.FindIndex(tsNotas)`.
+
+EL RESPALDO LOCAL AL GUARDAR: DESCARTADO (Alberto, 09/12/2026). Se había pensado retirar `btnEmpujarGitLocal` y que Guardar hiciera un commit «respaldo local» sin abrir ninguna ventana. El costo es mayor que el beneficio de aprendizaje de los usuarios: queda como estaba. Un dato que se vio al analizarlo: nada configura `user.name` ni `user.email`, y en una máquina sin identidad de git fallan el commit local y el del empuje remoto.
+
+PROBADO por Alberto en Mint, cambio por cambio: el 08/12/2026 los menús y los visores; el 09/12/2026 el área de trabajo, el panel derecho y el modo parcial.
 
 **Relaciones:** vinculo:SC-53,vinculo:SC-87,vinculo:SC-103,vinculo:SC-117,vinculo:SC-20,vinculo:SC-17,vinculo:SC-06,vinculo:SC-27,vinculo:GV-220,vinculo:SC-119,vinculo:SC-120
-
-**PENDIENTE:** Retomar el respaldo local al guardar, frenado el 08/12/2026 para probarlo antes con alumnas: retirar `btnEmpujarGitLocal` y que `btnGuardarCambiosEditor` haga un commit «respaldo local» sin abrir ninguna ventana. Fricciones vistas: la lanzadora abre la terminal en cada guardado (camino propuesto: `commit_local.sh` en segundo plano, `Exec … For Read As`); dos git a la vez fallan por `index.lock` (guardados seguidos, el empuje remoto, cerrar la aplicación a mitad de un commit); nada configura `user.name` ni `user.email`, y en una máquina sin identidad el commit falla, hoy también con el botón y el empuje remoto; cómo avisar un fallo sin ventana. `m_Constantes.PESTANA_NOTAS = 8` es inválida (`tsPrincipal` tiene 5 pestañas) y nadie la usa: borrarla. Renombrar `BotonesLibroRevista`, que ya no maneja botones.
 
 ### SC-119 — Un formulario cuyos controles maneja un módulo se le entrega al abrirse y se le quita al cerrarse: Vincular, Desvincular y HayVista, para no crear la instancia oculta de RC-GM-13
 
@@ -12777,6 +12810,35 @@ USO: el botón gbArte de gbpublisher (SC-117).
 CONFIRMADO EN MINT (Alberto, 07/12/2026, Gambas 3.22.2 con gb.qt6, gbArte instalado desde su .deb): con el proyecto l-JENSEN abierto, el botón gbArte de gbpublisher abrió gbArte con el diálogo Abrir ya parado en `/home/alberto/Dropbox/01_Final-Git/Jensen/media`. El proceso lanzado corre como `gbr3 /usr/bin/gbarte <carpeta>` (el enlace en minúsculas, el que devuelve `System.Find("gbarte")`). Un proceso hijo hereda la carpeta de trabajo de quien lo lanza: abierto desde el menú de Mint, gbArte corría en `/usr/bin`.
 
 **Relaciones:** apoya:SC-117,apoya:AR-01,vinculo:GV-06,vinculo:GV-43
+
+### GV-247 — bash: un script que muere por Ctrl+C hace que el bash interactivo que lo lanzó descarte el resto de la línea; con trap 'exit 130' INT en el script, la línea sigue y $? vale 130
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** bash 5.2.21 / contenedor Ubuntu 24.04 (pseudoterminal); gbpublisher / gb.form.terminal / bash / Linux Mint · **Verificado:** 2026-12
+
+MEDIDO el 09/12/2026, al pasar el conversor de .docx a la terminal de FMain (SC-53).
+
+LA LÍNEA
+
+`m_Lanzadora` tipea en el bash interactivo de la terminal una sola línea: `bash script args ; echo $? > estado.tmp && mv -f estado.tmp estado`, y espera el archivo de estado.
+
+SIN trap
+
+Un Ctrl+C con el script corriendo lo mata por la señal, y el bash interactivo abandona el resto de la línea: el `echo` no corre y el estado no se escribe. La lanzadora sigue esperando hasta el plazo y pregunta si seguir esperando, como si el script siguiera trabajando.
+
+CON trap 'exit 130' INT
+
+El script sale de forma normal con 130, la línea sigue y el estado recibe 130. El `trap … EXIT` del script, que borra los temporales, corre igual.
+
+LO MEDIDO
+
+1. En una pseudoterminal del contenedor (bash 5.2.21, un `bash -i` real, Ctrl+C a los 1,5 segundos): sin trap, no hubo estado; con trap, 130.
+2. En el mismo contenedor, siempre con el trap cargado como lo carga `comun.sh` (`source`), dieron 130: un script que llama a otro directamente (`bash hijo.sh`), uno que lo llama dentro de `$(…)`, y uno que corre un programa que atrapa SIGINT y sale con 0 (Python con `except KeyboardInterrupt: sys.exit(0)`). En los tres, el padre también recibe la señal y corre su trap cuando el hijo termina.
+3. CONFIRMADO EN MINT (Alberto, 09/12/2026), en la terminal de gbpublisher: la línea con trap dejó 130 en `/tmp/prueba-ctrlc2`; la misma sin trap no creó `/tmp/prueba-ctrlc`. Con `convertir_docx.sh` lanzado por la lanzadora, Ctrl+C a mitad de la conversión dio el aviso de «interrumpida» enseguida.
+4. CONFIRMADO EN MINT CON comun.sh Y UN ANIDADO (Alberto, 09/12/2026): el PDF del libro (`compilar_pdf_libro.sh`, que llama a `preparar_latex_libro.sh` con `GBP_ANIDADO=1`), interrumpido con Ctrl+C mientras preparaba la pieza 9 de 14. La terminal mostró `^C` y volvió al prompt, y apareció enseguida «El PDF del libro se interrumpió con Ctrl+C.», sin esperar el plazo.
+
+USO: `trap 'exit "$SALIDA_INTERRUMPIDA"' INT` en el apartado 2b de `engine/comun.sh`, que cargan todos los scripts de `engine/` salvo `convertir_docx.sh`, que lleva su propia línea; `m_Lanzadora.SALIDA_INTERRUMPIDA = 130` y su caso en `InformarResultado` (SC-53).
+
+**Relaciones:** apoya:SC-53,vinculo:GV-42
 
 ---
 

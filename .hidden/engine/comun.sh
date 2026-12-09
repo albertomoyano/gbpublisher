@@ -17,7 +17,8 @@
 #                      (validación de esquema, validación HTML, un recurso
 #                      declarado que no está). Gambas lo informa distinto.
 #   1  SALIDA_FALLO    no se generó el producto. morir() sale con este código
-#   cualquier otro     lo decide bash: 124 es un timeout, 130 un Ctrl+C
+# 130  SALIDA_INTERRUMPIDA  el usuario apretó Ctrl+C en la terminal (ver 2b)
+#   cualquier otro     lo decide bash: 124 es un timeout
 # ============================================================================
 
 # --- 1. COLORES (SOLO SI LA SALIDA ES UNA TERMINAL) ---
@@ -38,6 +39,20 @@ REGLA="════════════════════════�
 SALIDA_OK=0
 SALIDA_FALLO=1
 SALIDA_AVISOS=3
+SALIDA_INTERRUMPIDA=130
+
+# --- 2b. Ctrl+C: SALIR CON 130 Y NO MORIR POR LA SEÑAL ---
+# m_Lanzadora TIPEA «bash script ; echo $? > estado». SI EL SCRIPT MUERE POR
+# SIGINT, EL bash INTERACTIVO DE LA TERMINAL DESCARTA EL RESTO DE LA LÍNEA:
+# EL ESTADO NO SE ESCRIBE Y GAMBAS ESPERA HASTA EL PLAZO. CON EL trap EL
+# SCRIPT SALE NORMALMENTE CON 130, LA LÍNEA SIGUE Y GAMBAS LO INFORMA COMO
+# INTERRUMPIDO. LOS trap EXIT DE CADA SCRIPT (LIMPIEZA DE TEMPORALES) CORREN
+# IGUAL. ALCANZA A LOS ANIDADOS (GBP_ANIDADO=1, TAMBIÉN DENTRO DE $(...)): EL
+# HIJO SALE CON 130 Y EL PADRE, QUE TAMBIÉN RECIBIÓ LA SEÑAL, CORRE SU trap
+# AL TERMINAR EL HIJO, AUNQUE EL HIJO SEA UN PROGRAMA QUE ATRAPA SIGINT Y SALE
+# CON 0 (MEDIDO CON bash 5.2.21; EN MINT CON convertir_docx.sh, QUE NO CARGA
+# ESTE ARCHIVO Y LLEVA SU PROPIA COPIA DE ESTA LÍNEA)
+trap 'exit "$SALIDA_INTERRUMPIDA"' INT
 
 # CANTIDAD DE AVISOS EMITIDOS. terminar() LA USA PARA ELEGIR EL CÓDIGO
 AVISOS=0
