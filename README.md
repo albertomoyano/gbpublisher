@@ -21,6 +21,8 @@ Antes de ejecutarlo, lea **[LEER-INSTALADOR.md](LEER-INSTALADOR.md)**: explica q
 
 Cada versión publica su propio instalador en la página de [versiones](https://github.com/albertomoyano/gbpublisher/releases), con la línea para copiar en una terminal.
 
+**Aviso de versión nueva.** Al arrancar, una vez por día, la aplicación consulta en GitHub cuál es la última versión publicada y avisa si es más nueva que la instalada. La consulta no envía datos del usuario ni de sus proyectos, pero GitHub ve la dirección IP del equipo. Se desactiva desmarcando «Revisar si existe una nueva versión» en la ventana de inicio; la elección se recuerda.
+
 ---
 
 ## Modelo de producción

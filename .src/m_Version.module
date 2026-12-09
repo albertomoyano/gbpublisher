@@ -1,0 +1,270 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo    : m_Version
+' Propósito : Avisar, al arrancar, si hay en GitHub una versión publicada más
+'             nueva que la que se está ejecutando. Decidido con Alberto el
+'             09/12/2026:
+'             - LA FUENTE ES EL ÚLTIMO RELEASE, NO LA RAMA main: UNA CONSULTA
+'               HEAD A releases/latest/download/instalador.sh, LA MISMA
+'               DIRECCIÓN DEL INSTALADOR (SC-107). GITHUB RESPONDE 302 Y LA
+'               ETIQUETA vX.Y.Z VIENE EN LA DIRECCIÓN DE DESTINO. NO SE USA LA
+'               API DE GITHUB NI SE DESCARGA NADA
+'             - EN SEGUNDO PLANO: Exec CON EVENTOS, SIN Wait (GV-17); curl CON
+'               --max-time 5. SI FALLA, NO DICE NADA
+'             - UNA VEZ POR DÍA, NUNCA DESDE EL IDE, Y SOLO SI EL USUARIO DEJA
+'               MARCADO chkRevisarVersion EN FAvisoLegal
+'             - AVISA SOLO SI EL RELEASE ES MAYOR, COMPARANDO POR PARTES
+'             LA ANTERIOR (GitVersion, BORRADA EN 58d0e6f) COMPARABA CON <> CONTRA
+'             EL .project DE main Y CORRÍA SINCRÓNICA EN FMain.Form_Open.
+' Dependencias: m_InicioCierre (RutaConfiguracion), m_Sonido.
+' ==============================================================================
+
+' LA DIRECCIÓN DEL INSTALADOR DE LA ÚLTIMA VERSIÓN (SC-107): SU REDIRECCIÓN
+' DICE QUÉ ETIQUETA ES LA ÚLTIMA
+Private Const URL_ULTIMO As String = "https://github.com/albertomoyano/gbpublisher/releases/latest/download/instalador.sh"
+' LO QUE SE ABRE SI EL USUARIO QUIERE VER CÓMO ACTUALIZAR
+Private Const URL_LEER_INSTALADOR As String = "https://github.com/albertomoyano/gbpublisher/blob/main/LEER-INSTALADOR.md"
+' EL TRAMO DE LA DIRECCIÓN QUE PRECEDE A LA ETIQUETA
+Private Const MARCA_ETIQUETA As String = "/releases/download/v"
+
+' --- ESTADO DE LA CONSULTA EN CURSO ---
+Private $hProc As Process
+Private $sSalida As String
+
+' ============================================
+' Función   : RevisionActivada
+' Propósito : Lee de gbpublisher.conf si el usuario quiere la revisión.
+'             Sin valor guardado, está activada.
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True si hay que revisar
+' ============================================
+Public Function RevisionActivada() As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConf As Settings
+  Dim iValor As Integer
+
+  ' --- 2. LECTURA ---
+  ' SE GUARDA COMO 1 O 0, NO COMO Boolean: CStr(False) DA CADENA VACÍA
+  Try hConf = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Error Then Return True
+  Try iValor = CInt(hConf["Inicio/RevisarVersion", 1])
+  If Error Then Return True
+
+  Return iValor <> 0
+
+End
+
+' ============================================
+' Función   : GuardarRevisionActivada
+' Propósito : Guarda en gbpublisher.conf (SC-17) si el usuario quiere la
+'             revisión, para el próximo arranque. Save explícito.
+' Parámetros: bActivada As Boolean — estado del checkbox
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub GuardarRevisionActivada(bActivada As Boolean)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConf As Settings
+
+  ' --- 2. ESCRITURA ---
+  ' NO ES CRÍTICO: SI FALLA, EL PRÓXIMO ARRANQUE VUELVE AL VALOR POR DEFECTO
+  Try hConf = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Error Then Return
+  hConf["Inicio/RevisarVersion"] = If(bActivada, 1, 0)
+  Try hConf.Save()
+
+End
+
+' ============================================
+' Función   : Revisar
+' Propósito : Lanza la consulta en segundo plano si corresponde: activada,
+'             fuera del IDE y no hecha hoy. Vuelve enseguida; el resultado
+'             llega en ProcVersion_Kill.
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Revisar()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConf As Settings
+  Dim sUltima As String
+
+  ' --- 2. ¿CORRESPONDE? ---
+  If Not RevisionActivada() Then Return
+
+  ' DESDE EL IDE Application.Path ES LA CARPETA DEL PROYECTO, QUE TIENE
+  ' .project; INSTALADA NO LO TIENE (SC-50). EN DESARROLLO LA VERSIÓN EN
+  ' CURSO SIEMPRE VA ADELANTE DEL ÚLTIMO RELEASE
+  If Exist(Application.Path &/ ".project") Then Return
+
+  ' UNA VEZ POR DÍA: LA FECHA SE GUARDA SOLO CUANDO LA CONSULTA RESPONDIÓ
+  Try hConf = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Not Error Then
+    Try sUltima = CStr(hConf["Inicio/UltimaRevisionVersion", ""])
+    If sUltima = Format(Now, "yyyy-mm-dd") Then Return
+  Endif
+
+  ' UNA CONSULTA POR VEZ
+  If Object.IsValid($hProc) Then
+    If $hProc.State = Process.Running Then Return
+  Endif
+
+  ' --- 3. LANZAMIENTO ---
+  ' HEAD (-I) SIN SEGUIR LA REDIRECCIÓN: -w IMPRIME SOLO LA DIRECCIÓN DE DESTINO.
+  ' Exec CON ARRAY, NUNCA Shell (SC-05). EL ARRAY LITERAL VA EN UNA SOLA LÍNEA
+  $sSalida = ""
+  Try $hProc = Exec ["curl", "-sSI", "--max-time", "5", "-o", "/dev/null", "-w", "%{redirect_url}", URL_ULTIMO] For Read As "ProcVersion"
+
+End
+
+' ============================================
+' Función   : ProcVersion_Read
+' Propósito : Acumula stdout de curl: la dirección de destino
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcVersion_Read()
+
+  ' --- 1. ACUMULAR ---
+  Dim sTrozo As String
+
+  Try sTrozo = Read #Last, -4096
+  If Not Error Then $sSalida &= sTrozo
+
+End
+
+' ============================================
+' Función   : ProcVersion_Error
+' Propósito : Descarta stderr: un fallo de red no se informa. La firma con
+'             parámetro es la verificada en m_AuditarJats
+' Parámetros: sDatos As String — trozo de stderr
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcVersion_Error(sDatos As String)
+
+End
+
+' ============================================
+' Función   : ProcVersion_Kill
+' Propósito : Al terminar curl, extrae la etiqueta, guarda la fecha y avisa
+'             si la versión publicada es mayor que la que se ejecuta
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcVersion_Kill()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sVersion As String
+  Dim hConf As Settings
+
+  ' --- 2. SIN RESPUESTA ÚTIL NO SE DICE NADA ---
+  ' SIN RED, TIEMPO AGOTADO O DIRECCIÓN INESPERADA: SE REINTENTA EN EL PRÓXIMO ARRANQUE
+  If Last.Value <> 0 Then Return
+  sVersion = EtiquetaDeDireccion(Trim$($sSalida))
+  If sVersion = "" Then Return
+
+  ' --- 3. REVISIÓN HECHA HOY ---
+  Try hConf = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Not Error Then
+    hConf["Inicio/UltimaRevisionVersion"] = Format(Now, "yyyy-mm-dd")
+    Try hConf.Save()
+  Endif
+
+  ' --- 4. AVISAR SOLO SI LA PUBLICADA ES MAYOR ---
+  If CompararVersiones(sVersion, Application.Version) <= 0 Then Return
+
+  m_Sonido.sonar("Info")
+  If Message.Question("Hay una versión nueva de gbpublisher: " & sVersion & " (la que está usando es la " & Application.Version & ")." & Chr(10) & Chr(10) &
+      "Para actualizar hay que cerrar gbpublisher y ejecutar el instalador.",
+      "Ver cómo actualizar", "Más tarde") = 1 Then
+    ' Desktop.Open, EL CAMINO ÚNICO PARA ABRIR CON EL SISTEMA (GV-43)
+    Try Desktop.Open(URL_LEER_INSTALADOR)
+  Endif
+
+End
+
+' ============================================
+' Función   : EtiquetaDeDireccion
+' Propósito : Extrae X.Y.Z de .../releases/download/vX.Y.Z/instalador.sh
+' Parámetros: sDireccion As String — dirección de destino de la redirección
+' Retorna   : String — la versión sin la v; vacío si la dirección no tiene
+'             la forma esperada
+' ============================================
+Public Function EtiquetaDeDireccion(sDireccion As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iInicio As Integer
+  Dim iFin As Integer
+  Dim sVersion As String
+  Dim aPartes As String[]
+  Dim sParte As String
+  Dim iPos As Integer
+
+  ' --- 2. UBICAR LA ETIQUETA ---
+  iInicio = InStr(sDireccion, MARCA_ETIQUETA)
+  If iInicio = 0 Then Return ""
+  iInicio += Len(MARCA_ETIQUETA)
+  iFin = InStr(sDireccion, "/", iInicio)
+  If iFin = 0 Then Return ""
+  sVersion = Mid$(sDireccion, iInicio, iFin - iInicio)
+
+  ' --- 3. SOLO PARTES NUMÉRICAS Y NO VACÍAS ---
+  ' UNA ETIQUETA CON OTRA FORMA NO SE COMPARA: MEJOR NO AVISAR QUE AVISAR MAL.
+  ' Mid$ CUENTA BYTES: ALCANZA, PORQUE UN BYTE DE UN CARÁCTER MULTIBYTE NUNCA
+  ' ES UN DÍGITO ASCII Y LA ETIQUETA SE RECHAZA IGUAL
+  aPartes = Split(sVersion, ".")
+  If aPartes.Count = 0 Then Return ""
+  For Each sParte In aPartes
+    If sParte = "" Then Return ""
+    For iPos = 1 To Len(sParte)
+      If InStr("0123456789", Mid$(sParte, iPos, 1)) = 0 Then Return ""
+    Next
+  Next
+
+  Return sVersion
+
+End
+
+' ============================================
+' Función   : CompararVersiones
+' Propósito : Compara dos versiones X.Y.Z por partes numéricas: "0.0.1000"
+'             es mayor que "0.0.474", cosa que la comparación de cadenas
+'             invierte. Una parte que falta vale 0.
+' Parámetros: sA As String — primera versión
+'             sB As String — segunda versión
+' Retorna   : Integer — 1 si sA es mayor, -1 si es menor, 0 si son iguales
+' ============================================
+Public Function CompararVersiones(sA As String, sB As String) As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aA As String[]
+  Dim aB As String[]
+  Dim iParte As Integer
+  Dim iTotal As Integer
+  Dim iValorA As Integer
+  Dim iValorB As Integer
+
+  aA = Split(sA, ".")
+  aB = Split(sB, ".")
+  iTotal = Max(aA.Count, aB.Count)
+
+  ' --- 2. PARTE POR PARTE, DE IZQUIERDA A DERECHA ---
+  For iParte = 0 To iTotal - 1
+    iValorA = 0
+    iValorB = 0
+    ' UNA PARTE QUE FALTA O VIENE VACÍA VALE 0
+    If iParte < aA.Count Then
+      If aA[iParte] <> "" Then iValorA = CInt(Val(aA[iParte]))
+    Endif
+    If iParte < aB.Count Then
+      If aB[iParte] <> "" Then iValorB = CInt(Val(aB[iParte]))
+    Endif
+    If iValorA > iValorB Then Return 1
+    If iValorA < iValorB Then Return -1
+  Next
+
+  Return 0
+
+End
