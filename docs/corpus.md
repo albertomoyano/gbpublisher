@@ -1083,7 +1083,7 @@ Toda preferencia de la aplicación se guarda en `~/.gbpublisher/gbpublisher.conf
 
 No se usa el objeto global `Settings`: escribe en otro archivo.
 
-Secciones en uso: `[Editor]` (FontName, FontSize), `[EditorHTML]` (FontName, FontSize), `[Interface]` (FontSize), `[Resaltado]` (Tema), `[FileManager]` (Ancho, Alto: la ventana del gestor de archivos) y `[GitHub]` (Usuario: se guarda tras un empuje remoto exitoso). Las dos últimas, desde el 21/11/2026 (SC-103).
+Secciones en uso: `[Editor]` (FontName, FontSize), `[EditorHTML]` (FontName, FontSize), `[Interface]` (FontSize), `[Resaltado]` (Tema), `[FileManager]` (Ancho, Alto: la ventana del gestor de archivos) y `[GitHub]` (Usuario: se guarda tras un empuje remoto exitoso). Las dos últimas, desde el 21/11/2026 (SC-103). `[Inicio]` (RevisarVersion, UltimaRevisionVersion: el aviso de versión nueva), desde el 09/12/2026 (SC-121).
 
 La ruta se obtiene siempre de `m_InicioCierre.RutaConfiguracion()`; no se escribe literal.
 
@@ -1091,7 +1091,7 @@ LAS CREDENCIALES NO VAN ACÁ (18/11/2026). Las claves de los servicios externos 
 
 m_LLM Y LA ASISTENCIA DE IA (03/12/2026). La pestaña de asistencia de IA en la edición usa solo modelo local (SC-116): no lee claves de `api_credenciales`. El análisis de referencias con LLM sigue, por ahora, con los proveedores del catálogo y sus claves; si la decisión de «solo local» lo alcanza está abierto en el pendiente de SC-116 (punto 14).
 
-**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-116
+**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-116,vinculo:SC-121
 
 ### SC-18 — Editor principal de Markdown: TextEdit con refresco determinista
 
@@ -7154,6 +7154,61 @@ PROBADO por Alberto en Mint el 08/12/2026: la actualización, el label, el cambi
 
 **Relaciones:** vinculo:SC-22,vinculo:SC-118,vinculo:SC-17
 
+### SC-121 — Arranque de gbpublisher: una sola instancia por usuario con Lock del kernel, que ofrece cerrar la anterior colgada y destraba su sesión; aviso diario de versión nueva contra el último release
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher 0.0.474 / Gambas 3.22.2 / gb.qt6 / Linux Mint; lógica también probada en el contenedor con Gambas 3.19 · **Verificado:** 2026-12
+
+DECISIONES CERRADAS (Alberto, 09/12/2026), después de discutir las fricciones. Implementado, compilado y probado por Alberto en Mint el mismo día: arranque con otra instancia, cierre de la colgada, login después del cierre, y el aviso de versión con el paquete instalado.
+
+LO QUE HABÍA Y POR QUÉ FALLABA
+
+- Instancia única, primera forma: `Exec ["pgrep", "-fl", Application.Name] Wait` y `Count > 1`, en FMain y después en FAvisoLegal. `pgrep -f` mira toda la línea de órdenes: contaba cualquier proceso con «gbpublisher» en sus argumentos (un lualatex o un Saxon sobre `~/.gbpublisher` o `/usr/share/gbpublisher/engine`), y los hijos que quedaban tras un cuelgue daban «ya se está ejecutando» sin que lo estuviera. Se comentó el 20/05/2026 y se reactivó al día siguiente.
+- Segunda forma (21/07/2026): un archivo `/tmp/gbpublisher-USUARIO-RUTA.lock` con el PID, validado contra `/proc/PID` y su `cmdline`. Descartaba los locks huérfanos, pero un PID reutilizado por uno de esos hijos pasaba la validación; entre el `Exist` y el `File.Save` había una ventana para dos arranques; y una instancia colgada pero viva bloqueaba el arranque sin salida.
+- Aviso de versión: `m_FuncionesGenericas.GitVersion` hacía `Shell "wget -qO- …"` del `.project` de la rama `main`, sincrónico en `FMain.Form_Open` y sin tiempo límite, y comparaba con `<>`. Como `Version` sube en casi cada commit, cualquier instalación quedaba «desactualizada» enseguida, y con la red lenta el arranque se trababa. Se comentó y descomentó cuatro veces, se quitó del arranque el 09/05/2026 y la función se borró el 18/11/2026 (SC-97).
+
+INSTANCIA ÚNICA
+
+- `m_InicioCierre.TomarInstanciaUnica`, en el apartado 1 de `FAvisoLegal.Form_Open`. Si devuelve False, el arranque hace `Quit`.
+- `Lock` de Gambas sobre `/tmp/gbpublisher-USUARIO.lock` (GV-248). El kernel lo suelta cuando el proceso muere: no hay locks huérfanos que validar, y un PID reutilizado o un hijo vivo no lo retienen.
+- El `File` del lock vive en una variable de módulo (`$hLockInstancia`) toda la sesión. No se cierra al salir: lo suelta la muerte del proceso.
+- El archivo del lock no se lee ni se escribe nunca: leerlo desde el proceso dueño suelta el lock (GV-248). El PID y el usuario de la base van aparte, en `/tmp/gbpublisher-USUARIO.pid`: el PID al tomar el lock, el usuario al conectar en `FLogin`, y vacío al desconectar.
+- Un lock por usuario de Linux, sin la ruta del programa: la aplicación instalada y la del IDE comparten la base y `~/.gbpublisher`, así que tampoco conviven.
+- Si el lock está ocupado, reintenta 2 s (`Lock … Wait 2`): la otra instancia puede estar arrancando y no haber escrito su PID todavía.
+
+LA INSTANCIA COLGADA
+
+Un proceso vivo pero trabado retiene el lock igual que uno sano: es el único caso que `Lock` no resuelve. Si sigue ocupado:
+
+- Se lee el PID y se verifica antes de ofrecer nada: que `/proc/PID` exista, que su dueño sea el mismo usuario de Linux (`Stat().User`) y que su `cmdline` contenga «gbpublisher» o «gbPublisher». Con un PID que no pasa, avisa que ya se está ejecutando y sale: un archivo viejo o corrupto podría señalar un proceso ajeno.
+- Pregunta «Cerrar la anterior» o «Salir», y avisa que lo no guardado en esa ventana se pierde.
+- Cierra con `kill -TERM` y espera el lock 5 s; si no se libera, `kill -KILL` y 3 s más. Un proceso detenido no atiende SIGTERM; SIGKILL no se puede ignorar, y al morir el proceso el kernel suelta el lock.
+- Si lo logra, sigue el arranque y recuerda en `m_InicioCierre.UsuarioInstanciaCerrada` el usuario de la base que tenía la instancia cerrada.
+
+EL LOGIN DESPUÉS DEL CIERRE
+
+Una instancia que muere sin cerrar la sesión deja dos marcas en la base: `usuarios.en_linea = 1`, que hace que `ConexionAbierta` rechace el login con «ya está conectado en otra máquina», y `proyectos.ocupado = 1`, que impide reabrir el proyecto.
+
+- En `m_ConexionBD.ConexionAbierta`, si el usuario que entra es `UsuarioInstanciaCerrada`, se ignora su `en_linea`. La clave ya se validó en la consulta anterior: sin la clave correcta no se destraba nada.
+- Se liberan sus proyectos con la consulta de SC-07, por `usuario_propietario`.
+- Se hace una sola vez: después `UsuarioInstanciaCerrada` queda vacío.
+- Descartado: limpiar antes del login con la credencial de `app_user`, porque liberaría sin pedir la clave.
+
+AVISO DE VERSIÓN NUEVA
+
+- `m_Version`. Lo lanza `FAvisoLegal.btnAceptar_Click`, después de mostrar FMain.
+- La fuente es el último release, no la rama `main`: una consulta HEAD a `releases/latest/download/instalador.sh`, la dirección del instalador (SC-107). GitHub responde 302, y la etiqueta `vX.Y.Z` viene en la dirección de destino: `curl -sSI --max-time 5 -o /dev/null -w %{redirect_url}`. No usa la API de GitHub, que sin autenticar admite 60 consultas por hora por IP, y no hay que publicar nada nuevo.
+- En segundo plano: `Exec … For Read As "ProcVersion"`, con eventos y sin `Wait` (GV-17). El resultado llega en `ProcVersion_Kill`. Si curl falla, si se agota el tiempo o si la dirección no tiene la forma esperada, no dice nada.
+- La etiqueta tiene que ser solo partes numéricas: una `-rc1` u otra forma no se compara.
+- La comparación es por partes numéricas (`CompararVersiones`): avisa solo si el release es mayor que `Application.Version`. La de cadenas invierte `0.0.1000` y `0.0.474`.
+- No corre desde el IDE (hay un `.project` en `Application.Path`), donde la versión en curso siempre va adelante del último release.
+- Una vez por día: la fecha se guarda en `gbpublisher.conf` solo cuando GitHub respondió, así que sin red se reintenta en el próximo arranque.
+- El aviso solo informa: «Ver cómo actualizar» abre `LEER-INSTALADOR.md` con `Desktop.Open` (GV-43). Para actualizar hay que cerrar gbpublisher, porque el instalador frena si la aplicación está abierta (SC-107).
+- El interruptor es el checkbox `cbRevisarVersion` de FAvisoLegal, marcado por defecto. Su estado se guarda al aceptar y se recuerda en el próximo arranque.
+- En `gbpublisher.conf`, sección `[Inicio]` (SC-17): `RevisarVersion` como 1 o 0, no como Boolean (`CStr(False)` da cadena vacía), y `UltimaRevisionVersion` como `aaaa-mm-dd`.
+- Privacidad: la consulta no manda datos del usuario ni de sus proyectos, pero GitHub ve la IP del equipo. El `README.md` lo dice en «Instalación», con la forma de apagarlo.
+
+**Relaciones:** vinculo:GV-248,vinculo:SC-07,vinculo:SC-107,vinculo:SC-17,vinculo:GV-17,vinculo:GV-43,vinculo:SC-97
+
 ---
 
 ## RF — Referencia de API
@@ -12839,6 +12894,52 @@ LO MEDIDO
 USO: `trap 'exit "$SALIDA_INTERRUMPIDA"' INT` en el apartado 2b de `engine/comun.sh`, que cargan todos los scripts de `engine/` salvo `convertir_docx.sh`, que lleva su propia línea; `m_Lanzadora.SALIDA_INTERRUMPIDA = 130` y su caso en `InformarResultado` (SC-53).
 
 **Relaciones:** apoya:SC-53,vinculo:GV-42
+
+### GV-248 — Lock de Gambas: lockf del kernel; lo suelta la muerte del proceso y no un cuelgue; los hijos no lo heredan; leer el archivo desde el mismo proceso lo pierde
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / contenedor Ubuntu 24.04; Gambas 3.22.2 / Linux Mint; código fuente de Gambas, tags 3.19.0 y 3.22.1 · **Verificado:** 2026-12
+
+MEDIDO el 09/12/2026 con el mini-test `minitestlock` (un proyecto de consola y un script que corre seis casos): en el contenedor con Gambas 3.19 y en Mint con Gambas 3.22.2, con el mismo resultado en los seis casos.
+
+QUÉ ES, SEGÚN EL CÓDIGO FUENTE
+
+Leído en el código fuente del intérprete, no en la wiki (bloquea el acceso automatizado). `do_lock` (`main/gbx/gbx_subr_file.c`) es idéntico en los tags 3.19.0 y 3.22.1.
+
+- `gbx_stream_lock.c` abre el archivo con `open(O_CREAT | O_WRONLY | O_CLOEXEC, 0666)`: lo crea si no existe y no lo trunca.
+- `STREAM_lock_all_fd` (`gbx_stream.c`) toma `lockf(fd, F_TLOCK, 0)`: un lock de registro POSIX, sin espera.
+- Con `Wait` reintenta cada 10 ms hasta el plazo.
+- El compilador (`TRANS_lock`) exige que esté en una asignación: «Useless LOCK» si no.
+
+SINTAXIS
+
+    hLock = Lock sRuta                ' UN INTENTO
+    hLock = Lock sRuta Wait fSegundos ' REINTENTA HASTA EL PLAZO
+    Unlock hLock
+
+`sRuta` tiene que ser absoluta: con una relativa da `E_BADPATH`. Ocupado da el error 58, «File is locked»; con `Try` se absorbe y se pregunta `Error`.
+
+LOS SEIS CASOS
+
+    caso                                         resultado
+    1  otro proceso tiene el lock                ocupado al instante (58)
+    2  el dueño detenido con kill -STOP          ocupado: un proceso colgado lo retiene
+    3  el dueño muerto con kill -9               libre: el kernel lo suelta
+    4  el dueño muerto, con un hijo de Exec vivo libre: el hijo no lo hereda (O_CLOEXEC)
+    5  el dueño hace File.Load del archivo       libre: el dueño lo perdió
+    6  Lock … Wait 3 con el lock tomado          ocupado a los 3,01 s
+
+QUÉ SE SIGUE
+
+- Un lock de `Lock` no queda huérfano: no hace falta validar un PID guardado ni mirar `/proc`. Un PID reutilizado o un hijo que sobrevive al padre no lo retienen.
+- Lo que no resuelve es el cuelgue: un proceso vivo pero trabado lo retiene igual que uno sano.
+- El caso 5 es la regla de POSIX: cerrar cualquier descriptor de ese archivo, desde el proceso dueño, suelta el lock. El archivo del lock no se lee ni se escribe nunca; lo que haga falta publicar (el PID, por ejemplo) va en otro archivo.
+- El `File` que devuelve `Lock` tiene que vivir mientras se quiera el lock: una variable de módulo, no una local.
+
+DÓNDE SE USA
+
+`m_InicioCierre.TomarInstanciaUnica` de gbpublisher (09/12/2026): un lock por usuario de Linux en `/tmp/gbpublisher-USUARIO.lock`, y el PID con el usuario de la base en `/tmp/gbpublisher-USUARIO.pid`. Si el lock está ocupado ofrece cerrar la instancia anterior (SIGTERM, 5 s, SIGKILL).
+
+**Relaciones:** apoya:SC-121,vinculo:GV-17,vinculo:GV-246
 
 ---
 
