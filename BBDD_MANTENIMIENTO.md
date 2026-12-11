@@ -334,13 +334,22 @@ esquema y `configurar-conexion.sh`.
 
 ---
 
-## 6. Pendiente
+## 6. El respaldo diario y su rotación
 
-**Rotación del respaldo diario.** El respaldo que la aplicación hace al
-abrirse deja un archivo por día en `~/.gbpublisher/respaldo/` y nunca borra
-los anteriores. Es intencional mientras no exista la rotación prevista:
-conservar sueltos solo los archivos diarios del mes en curso y compactar
-cada mes cerrado en un archivo `zip` o `tar`. No está desarrollada.
+Desde el 11/12/2026 el respaldo de la base local y su rotación los hace
+`engine/respaldo_local.sh`, lanzado en segundo plano por la aplicación en
+la primera apertura del día (`m_RespaldoLocal`). Lo que guarda está en
+`BBDD_LEEME.md` §5.3. Sin `cron`: la máquina se prende y se apaga, y `cron`
+no recupera las corridas perdidas; en una base local los cambios solo
+ocurren con la aplicación abierta.
+
+La restauración la hace `engine/restaurar_respaldo.sh`, como root con
+`pkexec`, desde la pestaña «Respaldos» de FSysAdmin; el visor de esa
+pestaña lee los volcados con `engine/leer_volcado.pl`.
+
+Las pruebas están en `pruebas/`: `prueba-respaldo-local.sh` (como usuario
+común), `prueba-leer-volcado.sh` y `prueba-restaurar-respaldo.sh` (esta
+última borra la base del servidor en que corre: solo para uno de prueba).
 
 ---
 

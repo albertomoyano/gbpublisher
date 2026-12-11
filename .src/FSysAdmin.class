@@ -18,8 +18,17 @@ Public hConnServidor As Connection
 Public sUsuarioActual As String
 Public sRolActual As String
 Public sServidorActual As String
-Private $aColumnas As String[]
-Private $aRegistros As String[][]
+' --- PESTAÑA «Respaldos» (tsFSysAdmin, ÍNDICE 3): LOS RESPALDOS DE LA BASE
+' LOCAL (m_RespaldoLocal). SE CARGA AL ENTRAR A LA PESTAÑA, NO AL ABRIR EL
+' FORMULARIO: LISTAR LEE LA CARPETA DE RESPALDOS
+Private Const PESTANA_RESPALDOS As Integer = 3
+' CLAVE DEL NODO (MAAMM, DAAMMDD) → [archivo, miembro] EN LA CARPETA
+Private $cRespaldos As New Collection
+' EL DÍA EXTRAÍDO: SU CLAVE Y EL TEMPORAL DONDE ESTÁ
+Private $sDiaExtraido As String
+Private $sVolcadoDia As String
+' LA RESTAURACIÓN EN CURSO (pkexec, SEGUNDO PLANO)
+Private $hProcRestaurar As Process
 ' CONTROLA SI ESTAMOS EN MODO EDICIÓN O NUEVO
 Private $bModoEdicion As Boolean
 ' --- VARIABLES PARA ABM DE COLECCIONES / SERIES (TabStrip 4) ---
@@ -147,8 +156,7 @@ Public Sub Form_Open()
 
   txtAdministrador.SetFocus()
 
-  ' --- 4. Cargar lista de respaldos disponibles ---
-  CargarListaRespaldos()
+  ' --- 4. LOS RESPALDOS SE CARGAN AL ENTRAR A SU PESTAÑA (tsFSysAdmin_Click) ---
 
 End
 
@@ -655,8 +663,16 @@ Public Sub btnCerrar_Click()
   m_FormatosPDF.LiberarConexion()
   m_ApiCredenciales.LiberarConexion()
 
-  If hConnServidor And hConnServidor.Opened Then hConnServidor.Close()
-  If hConn And hConn.Opened Then hConn.Close()
+  ' If ANIDADOS: And NO CORTA, Y .Opened SOBRE Null FALLA (RC-GM-17)
+  If hConnServidor Then
+    If hConnServidor.Opened Then hConnServidor.Close()
+  Endif
+  If hConn Then
+    If hConn.Opened Then hConn.Close()
+  Endif
+
+  ' EL DÍA EXTRAÍDO PARA EL VISOR: TIENE TODA LA BASE
+  If $sVolcadoDia <> "" Then Try Kill $sVolcadoDia
 
   Me.Close()
 
@@ -973,365 +989,502 @@ FALLA_SQL:
 End
 
 ' ============================================
+' PESTAÑA «Respaldos» (tsFSysAdmin, ÍNDICE 3): LOS RESPALDOS DIARIOS DE LA
+' BASE LOCAL, PARA MIRARLOS Y RESTAURAR UNO. EL TRABAJO LO HACEN LOS
+' SCRIPTS DE engine/ A TRAVÉS DE m_RespaldoLocal (SC-13): ACÁ NO SE
+' DESCOMPRIME NI SE PARSEA SQL. REEMPLAZA A LA LISTA PLANA DE .sql CON SU
+' PARSER Y AL BOTÓN «Restaurar», QUE NO HACÍA NADA (NO TENÍA HANDLER)
+' ============================================
+
+' ============================================
 ' Función   : CargarListaRespaldos
-' Propósito : Lista los archivos .sql del directorio de
-'             respaldo en el ListBox correspondiente
+' Propósito : Arma el árbol año → mes → día con lo que hay en la carpeta de
+'             respaldos. Los días de un mes comprimido no se leen acá: se
+'             piden al elegir el mes (CargarDiasMes)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
 ' ============================================
 Private Sub CargarListaRespaldos()
 
-  ' --- 1. Obtener archivos SQL del directorio de respaldo ---
-  Dim sRutaRespaldo As String = User.Home &/ ".gbpublisher/respaldo"
-  Dim aArchivos As String[] = RDir(sRutaRespaldo, "*.sql")
-
-  If aArchivos.Count = 0 Then Return
-
-  ' --- 2. Ordenar y mostrar los más recientes primero ---
-  aArchivos.Sort(gb.Descent)
-
-  ListarBases.Clear()
-  Dim sArchivo As String
-  For Each sArchivo In aArchivos
-    ListarBases.Add(sArchivo, sArchivo)
-  Next
-
-End
-
-' ============================================
-' Función   : ListarBases_Select
-' Propósito : Al seleccionar un archivo de respaldo, extrae
-'             y muestra las tablas que contiene
-' ============================================
-Public Sub ListarBases_Select()
-
-  ' --- 1. Verificar selección ---
-  If Not ListarBases.Current Then Return
-
-  ' --- 2. Leer y parsear el archivo SQL ---
-  Dim sRutaRespaldo As String = User.Home &/ ".gbpublisher/respaldo"
-  Dim sArchivoSQL As String = sRutaRespaldo &/ ListarBases.Current.Key
-  Dim sContenido As String = File.Load(sArchivoSQL)
-  Dim aLineas As String[] = Split(sContenido, "\n")
-
-  ListarTablas.Clear()
-
-  ' --- 3. Buscar y extraer nombres de tablas ---
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aLineas As String[]
   Dim sLinea As String
-  Dim sNombreTabla As String
-  Dim iPos As Integer
+  Dim aCampos As String[]
+  Dim sAnio As String
+  Dim sMes As String
 
+  tvwRespaldos.Clear()
+  $cRespaldos = New Collection
+  LimpiarVisor()
+
+  ' --- 2. LO QUE HAY EN LA CARPETA ---
+  Inc Application.Busy
+  aLineas = m_RespaldoLocal.Listar()
+  Dec Application.Busy
+
+  ' --- 3. EL ÁRBOL ---
+  ' LAS LÍNEAS LLEGAN DEL MÁS NUEVO AL MÁS VIEJO: CADA NODO SE AGREGA AL FINAL
+  ' DE SU PADRE Y EL ORDEN QUEDA ESE
   For Each sLinea In aLineas
-    sLinea = Trim(sLinea)
-    If InStr(UCase(sLinea), "CREATE TABLE") > 0 Then
-      sLinea = Replace(sLinea, "`", "")
-      iPos = InStr(UCase(sLinea), "CREATE TABLE ")
-      If iPos > 0 Then
-        sNombreTabla = Trim(Mid(sLinea, iPos + 13))
-        iPos = InStr(sNombreTabla, " ")
-        If iPos > 0 Then sNombreTabla = Left(sNombreTabla, iPos - 1)
-        iPos = InStr(sNombreTabla, "(")
-        If iPos > 0 Then sNombreTabla = Left(sNombreTabla, iPos - 1)
-        If Trim(sNombreTabla) <> "" Then ListarTablas.Add(Trim(sNombreTabla))
-      Endif
-    Endif
+    aCampos = Split(sLinea, "\t")
+    If aCampos.Count < 4 Then Continue
+    Select Case aCampos[0]
+      Case "A"
+        AsegurarAnio(aCampos[1])
+      Case "M"
+        ' UN MES COMPRIMIDO: SUS DÍAS SE CARGAN AL ELEGIRLO
+        sMes = aCampos[1]
+        AsegurarMes(sMes)
+        $cRespaldos["M" & sMes] = [aCampos[2], aCampos[3]]
+      Case "D"
+        ' UN DÍA SUELTO, DEL MES EN CURSO
+        sMes = Left$(aCampos[1], 4)
+        AsegurarMes(sMes)
+        AgregarDia(aCampos[1], aCampos[2], aCampos[3])
+    End Select
   Next
 
-  ' --- 4. Limpiar el TableView de contenido ---
-  ListarContenido.Rows.Count = 0
-  ListarContenido.Columns.Count = 0
+  ' --- 4. EL AÑO EN CURSO, ABIERTO ---
+  sAnio = "A" & Format(Now, "yyyy")
+  If tvwRespaldos.Exist(sAnio) Then tvwRespaldos[sAnio].Expanded = True
+  sMes = "M" & Format(Now, "yymm")
+  If tvwRespaldos.Exist(sMes) Then tvwRespaldos[sMes].Expanded = True
+
+  lblCopias.Text = "Copias disponibles" & If(aLineas.Count = 0, ": ninguna todavía", "")
 
 End
 
 ' ============================================
-' Función   : ListarTablas_Select
-' Propósito : Al seleccionar una tabla, muestra su contenido
+' Función   : AsegurarAnio
+' Propósito : El nodo de un año, si todavía no está
+' Parámetros: sAnio As String — AAAA
+' Retorna   : (Sub, sin retorno)
 ' ============================================
-Public Sub ListarTablas_Select()
+Private Sub AsegurarAnio(sAnio As String)
 
-  LlenaGrid()
+  If Not tvwRespaldos.Exist("A" & sAnio) Then tvwRespaldos.Add("A" & sAnio, sAnio)
 
 End
 
 ' ============================================
-' Función   : LlenaGrid
-' Propósito : Extrae la estructura y datos de la tabla
-'             seleccionada y los muestra en el TableView
+' Función   : AsegurarMes
+' Propósito : El nodo de un mes, dentro de su año, si todavía no está
+' Parámetros: sMes As String — AAMM
+' Retorna   : (Sub, sin retorno)
 ' ============================================
-Private Sub LlenaGrid()
+Private Sub AsegurarMes(sMes As String)
 
-  If ListarTablas.Index < 0 Then Return
-  If Not ListarBases.Current Then Return
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sAnio As String = "20" & Left$(sMes, 2)
+  Dim aNombres As String[] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
-  Dim sTablaSeleccionada As String = ListarTablas[ListarTablas.Index].Text
-  Dim sRutaRespaldo As String = User.Home &/ ".gbpublisher/respaldo"
-  Dim sArchivoSQL As String = sRutaRespaldo &/ ListarBases.Current.Key
-  Dim sContenido As String = File.Load(sArchivoSQL)
-
-  ExtraerEstructuraYDatos(sContenido, sTablaSeleccionada)
-
-  ListarContenido.Clear()
-
-  If $aColumnas.Count = 0 Then Return
-
-  ' --- CONFIGURAR COLUMNAS ---
-  ListarContenido.Columns.Count = $aColumnas.Count
-  Dim i As Integer
-  For i = 0 To $aColumnas.Max
-    ListarContenido.Columns[i].Title = $aColumnas[i]
-    ListarContenido.Columns[i].Width = -1
-  Next
-
-  ' --- LLENAR FILAS ---
-  If $aRegistros.Count > 0 Then
-    ListarContenido.Rows.Count = $aRegistros.Count
-    Dim j As Integer
-    For i = 0 To $aRegistros.Max
-      For j = 0 To Min($aRegistros[i].Max, $aColumnas.Max)
-        ListarContenido[i, j].Text = $aRegistros[i][j]
-      Next
-    Next
-  Endif
+  ' --- 2. EL NODO ---
+  AsegurarAnio(sAnio)
+  If Not tvwRespaldos.Exist("M" & sMes) Then tvwRespaldos.Add("M" & sMes, aNombres[CInt(Mid$(sMes, 3, 2)) - 1] & " " & sAnio, , "A" & sAnio)
 
 End
 
 ' ============================================
-' Función   : ExtraerEstructuraYDatos
-' Propósito : Parsea el SQL del respaldo extrayendo columnas
-'             e INSERTs de la tabla indicada
-' Parámetros: sContenido As String — contenido del archivo SQL
-'             sTabla     As String — nombre de la tabla a extraer
+' Función   : AgregarDia
+' Propósito : El nodo de un día, dentro de su mes, y dónde está guardado
+' Parámetros: sDia As String — AAMMDD
+'             sArchivo As String — el archivo en la carpeta de respaldos
+'             sMiembro As String — lo que se saca de él ("-" si es suelto)
+' Retorna   : (Sub, sin retorno)
 ' ============================================
-Private Sub ExtraerEstructuraYDatos(sContenido As String, sTabla As String)
+Private Sub AgregarDia(sDia As String, sArchivo As String, sMiembro As String)
 
-  Dim aLineas As String[] = Split(sContenido, "\n")
+  ' UN DÍA PUEDE APARECER DOS VECES SI UNA ROTACIÓN SE CORTÓ ANTES DE BORRAR
+  ' LOS SUELTOS: VALE EL PRIMERO (SON IGUALES; LA ROTACIÓN LO RESUELVE SOLA)
+  If tvwRespaldos.Exist("D" & sDia) Then Return
+  tvwRespaldos.Add("D" & sDia, Right$(sDia, 2) & "/" & Mid$(sDia, 3, 2) & "/20" & Left$(sDia, 2), , "M" & Left$(sDia, 4))
+  $cRespaldos["D" & sDia] = [sArchivo, sMiembro]
+
+End
+
+' ============================================
+' Función   : CargarDiasMes
+' Propósito : Los días de un mes comprimido, la primera vez que se lo elige
+' Parámetros: sClave As String — la clave del nodo del mes (MAAMM)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub CargarDiasMes(sClave As String)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aDonde As String[]
+  Dim aLineas As String[]
   Dim sLinea As String
-  Dim bDentroCreate As Boolean = False
-  Dim iPosInicio As Integer
-  Dim iPosFin As Integer
-  Dim sCampo As String
+  Dim aCampos As String[]
 
-  $aColumnas = New String[]
-  $aRegistros = New String[][]
+  ' --- 2. SOLO UN MES COMPRIMIDO Y TODAVÍA SIN ABRIR ---
+  If Not $cRespaldos.Exist(sClave) Then Return
+  If tvwRespaldos[sClave].Children > 0 Then Return
+  aDonde = $cRespaldos[sClave]
 
-  For Each sLinea In aLineas
-    sLinea = Trim(sLinea)
+  ' --- 3. LOS DÍAS ---
+  ' EL MES SE DESCOMPRIME PARA LISTARLO: PUEDE TARDAR UN MOMENTO
+  Inc Application.Busy
+  aLineas = m_RespaldoLocal.Dias(aDonde[0], aDonde[1])
+  Dec Application.Busy
 
-    ' DETECTAR INICIO DE CREATE TABLE
-    If InStr(UCase(sLinea), "CREATE TABLE") > 0 And InStr(sLinea, "`" & sTabla & "`") > 0 Then
-      bDentroCreate = True
-      Continue
-    Endif
-
-    If bDentroCreate Then
-      ' EXTRAER DEFINICIONES DE COLUMNAS
-      If Left(Trim(sLinea), 1) = "`" Then
-        If Not InStr(UCase(sLinea), "PRIMARY KEY") And
-            Not InStr(UCase(sLinea), "UNIQUE KEY") And
-            Not InStr(UCase(sLinea), "CONSTRAINT") And
-            Not InStr(UCase(sLinea), "FOREIGN KEY") And
-            Not InStr(UCase(sLinea), "KEY `") Then
-          iPosInicio = InStr(sLinea, "`")
-          If iPosInicio > 0 Then
-            iPosFin = InStr(sLinea, "`", iPosInicio + 1)
-            If iPosFin > iPosInicio Then
-              sCampo = Mid(sLinea, iPosInicio + 1, iPosFin - iPosInicio - 1)
-              $aColumnas.Add(sCampo)
-            Endif
-          Endif
-        Endif
-      Endif
-      ' DETECTAR FIN DE CREATE TABLE
-      If InStr(sLinea, ") ENGINE=") > 0 Then bDentroCreate = False
-    Endif
-
-    ' EXTRAER DATOS DE INSERT INTO
-    If InStr(UCase(sLinea), "INSERT INTO") > 0 Then
-      If InStr(sLinea, "`" & sTabla & "`") > 0 Then
-        If InStr(UCase(sLinea), "VALUES") > 0 Then
-          ExtraerDatosInsert(sLinea)
-        Endif
-      Endif
-    Endif
-  Next
-
-End
-
-' ============================================
-' Función   : ExtraerDatosInsert
-' Propósito : Extrae los grupos de valores de un INSERT INTO
-' Parámetros: sLinea As String — línea completa del INSERT
-' ============================================
-Private Sub ExtraerDatosInsert(sLinea As String)
-
-  Dim iPosValues As Integer = InStr(UCase(sLinea), "VALUES")
-
-  If iPosValues = 0 Then Return
-
-  Dim sValores As String = Trim(Mid(sLinea, iPosValues + 6))
-  Dim aGrupos As String[] = DividirRegistros(sValores)
-
-  Dim sGrupo As String
-  For Each sGrupo In aGrupos
-    $aRegistros.Add(ParsearValores(sGrupo))
-  Next
-
-End
-
-' ============================================
-' Función   : DividirRegistros
-' Propósito : Separa los grupos de valores de un INSERT
-'             respetando comillas y paréntesis anidados
-' Parámetros: sValores As String — parte VALUES del INSERT
-' Retorna   : String[] — array con un elemento por registro
-' ============================================
-Private Function DividirRegistros(sValores As String) As String[]
-
-  Dim aResultado As New String[]
-  Dim sRegistro As String = ""
-  Dim bDentroComilla As Boolean = False
-  Dim iParentesis As Integer = 0
-  Dim cAnterior As String = ""
-  Dim i As Integer
-  Dim c As String
-
-  sValores = Trim(sValores)
-  If Right(sValores, 1) = ";" Then sValores = Left(sValores, Len(sValores) - 1)
-
-  For i = 1 To Len(sValores)
-    c = Mid(sValores, i, 1)
-
-    If c = "'" And cAnterior <> "\\" Then
-      bDentroComilla = Not bDentroComilla
-      sRegistro &= c
-    Else If c = "(" And Not bDentroComilla Then
-      Inc iParentesis
-      If iParentesis > 1 Then sRegistro &= c
-    Else If c = ")" And Not bDentroComilla Then
-      Dec iParentesis
-      If iParentesis > 0 Then
-        sRegistro &= c
-      Else
-        If Trim(sRegistro) <> "" Then
-          aResultado.Add(sRegistro)
-          sRegistro = ""
-        Endif
-      Endif
-    Else If c = "," And Not bDentroComilla And iParentesis = 0 Then
-      Continue
-    Else
-      sRegistro &= c
-    Endif
-
-    cAnterior = c
-  Next
-
-  If Trim(sRegistro) <> "" Then aResultado.Add(sRegistro)
-
-  Return aResultado
-
-End
-
-' ============================================
-' Función   : ParsearValores
-' Propósito : Separa los valores individuales de un registro
-'             respetando comillas simples
-' Parámetros: sRegistro As String — un grupo de valores
-' Retorna   : String[] — array con un elemento por valor
-' ============================================
-Private Function ParsearValores(sRegistro As String) As String[]
-
-  Dim aResultado As New String[]
-  Dim sValor As String = ""
-  Dim bDentroComilla As Boolean = False
-  Dim cAnterior As String = ""
-  Dim i As Integer
-  Dim c As String
-
-  For i = 1 To Len(sRegistro)
-    c = Mid(sRegistro, i, 1)
-    If c = "'" And cAnterior <> "\\" Then
-      bDentroComilla = Not bDentroComilla
-    Else If c = "," And Not bDentroComilla Then
-      aResultado.Add(LimpiarValor(sValor))
-      sValor = ""
-    Else
-      sValor &= c
-    Endif
-    cAnterior = c
-  Next
-
-  aResultado.Add(LimpiarValor(sValor))
-  Return aResultado
-
-End
-
-' ============================================
-' Función   : LimpiarValor
-' Propósito : Elimina comillas y decodifica caracteres
-'             escapados de un valor SQL
-' Parámetros: sValor As String — valor crudo del SQL
-' Retorna   : String — valor limpio y legible
-' ============================================
-Private Function LimpiarValor(sValor As String) As String
-
-  sValor = Trim(sValor)
-
-  If UCase(sValor) = "NULL" Then Return ""
-
-  If Left(sValor, 1) = "'" And Right(sValor, 1) = "'" Then
-    sValor = Mid(sValor, 2, Len(sValor) - 2)
-  Endif
-
-  sValor = Replace(sValor, "\\'", "'")
-  sValor = Replace(sValor, "\\n", "\n")
-  sValor = Replace(sValor, "\\t", "\t")
-  sValor = Replace(sValor, "\\\\", "\\")
-
-  Return sValor
-
-End
-
-' ============================================
-' Función   : btnEliminarBase_Click
-' Propósito : Elimina el archivo de respaldo seleccionado
-'             tras confirmación del usuario
-' ============================================
-Public Sub btnEliminarBase_Click()
-
-  ' --- 1. Verificar selección ---
-  If Not ListarBases.Current Then
+  If aLineas.Count = 0 Then
     m_Sonido.sonar("Warning")
-    Message.Warning("Debe seleccionar un archivo de respaldo para eliminar.")
+    Message.Warning("No se pudieron leer los días de " & aDonde[0] & ".")
     Return
   Endif
 
-  ' --- 2. Confirmar eliminación ---
+  For Each sLinea In aLineas
+    aCampos = Split(sLinea, "\t")
+    If aCampos.Count < 3 Then Continue
+    AgregarDia(aCampos[0], aCampos[1], aCampos[2])
+  Next
+  tvwRespaldos[sClave].Expanded = True
+
+End
+
+' ============================================
+' Función   : tvwRespaldos_Select
+' Propósito : Un mes: carga sus días. Un día: lo saca a un temporal y muestra
+'             sus tablas
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub tvwRespaldos_Select()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sClave As String
+  Dim aDonde As String[]
+  Dim aTablas As String[]
+  Dim sTabla As String
+
+  ' --- 2. ¿QUÉ SE ELIGIÓ? ---
+  If Not tvwRespaldos.Current Then Return
+  sClave = tvwRespaldos.Current.Key
+  If Left$(sClave, 1) = "M" Then
+    CargarDiasMes(sClave)
+    Return
+  Endif
+  If Left$(sClave, 1) <> "D" Then Return
+  If sClave = $sDiaExtraido Then Return
+
+  ' --- 3. EL DÍA, A UN TEMPORAL ---
+  ' UNO SOLO A LA VEZ: SE PISA AL ELEGIR OTRO. Temp$ ES DEL PROCESO (700)
+  LimpiarVisor()
+  aDonde = $cRespaldos[sClave]
+  If $sVolcadoDia = "" Then $sVolcadoDia = Temp$("respaldo") & ".sql"
+  Inc Application.Busy
+  If Not m_RespaldoLocal.Extraer(aDonde[0], aDonde[1], $sVolcadoDia) Then
+    Dec Application.Busy
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo sacar el día " & tvwRespaldos.Current.Text & " de " & aDonde[0] & ", o quedó incompleto.")
+    Return
+  Endif
+  $sDiaExtraido = sClave
+
+  ' --- 4. SUS TABLAS ---
+  aTablas = m_RespaldoLocal.Tablas($sVolcadoDia)
+  Dec Application.Busy
+  For Each sTabla In aTablas
+    lstTablas.Add(sTabla)
+  Next
+  btnRestaurarBase.Enabled = True
+
+End
+
+' ============================================
+' Función   : LimpiarVisor
+' Propósito : Deja la lista de tablas y la grilla vacías, y el botón
+'             «Restaurar» apagado hasta que se elija un día
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub LimpiarVisor()
+
+  $sDiaExtraido = ""
+  lstTablas.Clear()
+  gvContenido.Rows.Count = 0
+  gvContenido.Columns.Count = 0
+  lblDatos.Text = "Datos"
+  btnRestaurarBase.Enabled = False
+
+End
+
+' ============================================
+' Función   : lstTablas_Select
+' Propósito : Muestra en la grilla las filas de la tabla elegida del día
+'             extraído (leer_volcado.pl), como mucho FILAS_VISOR
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub lstTablas_Select()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTabla As String
+  Dim aLineas As String[]
+  Dim aColumnas As String[]
+  Dim aValores As String[]
+  Dim iFilas As Integer
+  Dim iTotal As Integer
+  Dim i As Integer
+  Dim j As Integer
+
+  ' --- 2. VALIDACIÓN ---
+  If lstTablas.Index < 0 Then Return
+  If $sDiaExtraido = "" Then Return
+  sTabla = lstTablas[lstTablas.Index].Text
+
+  ' --- 3. LECTURA ---
+  Inc Application.Busy
+  aLineas = m_RespaldoLocal.Filas($sVolcadoDia, sTabla)
+  Dec Application.Busy
+  gvContenido.Rows.Count = 0
+  gvContenido.Columns.Count = 0
+  If aLineas.Count = 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No se pudo leer la tabla " & sTabla & " del respaldo.")
+    Return
+  Endif
+
+  ' --- 4. COLUMNAS ---
+  aColumnas = Split(aLineas[0], "\t")
+  gvContenido.Columns.Count = aColumnas.Count
+  For i = 0 To aColumnas.Max
+    gvContenido.Columns[i].Title = aColumnas[i]
+  Next
+
+  ' --- 5. FILAS ---
+  ' LA MARCA «#MAS<tab>total» AL FINAL DICE QUE HAY MÁS DE LAS QUE SE MUESTRAN
+  iFilas = aLineas.Count - 1
+  iTotal = iFilas
+  If iFilas > 0 Then
+    If Left$(aLineas[aLineas.Max], 5) = "#MAS\t" Then
+      iTotal = CInt(Mid$(aLineas[aLineas.Max], 6))
+      Dec iFilas
+    Endif
+  Endif
+  gvContenido.Rows.Count = iFilas
+  For i = 0 To iFilas - 1
+    aValores = Split(aLineas[i + 1], "\t")
+    For j = 0 To Min(aValores.Max, aColumnas.Max)
+      gvContenido[i, j].Text = aValores[j]
+    Next
+  Next
+  For i = 0 To aColumnas.Max
+    gvContenido.Columns[i].Width = -1
+  Next
+
+  ' --- 6. CUÁNTAS ---
+  If iTotal > iFilas Then
+    lblDatos.Text = "Datos de " & sTabla & ": se muestran " & iFilas & " de " & iTotal & " filas"
+  Else
+    lblDatos.Text = "Datos de " & sTabla & ": " & iFilas & " filas"
+  Endif
+
+End
+
+' ============================================
+' Función   : btnRestaurarBase_Click
+' Propósito : Restaura la base local al día elegido. Pide confirmación, cierra
+'             las conexiones de la aplicación (la restauración borra la base
+'             y no puede hacerlo con conexiones abiertas) y lanza
+'             restaurar_respaldo.sh con pkexec. Al terminar, se restaure o
+'             no, gbpublisher se cierra
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub btnRestaurarBase_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sDia As String
+
+  ' --- 2. VALIDACIÓN ---
+  If $sDiaExtraido = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Elegí en el árbol el día que querés restaurar.")
+    Return
+  Endif
+  If Not Exist($sVolcadoDia) Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El día elegido ya no está disponible. Elegilo de nuevo.")
+    LimpiarVisor()
+    Return
+  Endif
+  ' UN PROYECTO ABIERTO PUEDE TENER CAMBIOS SIN GUARDAR, Y LA SESIÓN SE CIERRA
+  If m_InicioCierre.IdProyectoEnCurso <> 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Antes de restaurar, guardá y cerrá el proyecto abierto.")
+    Return
+  Endif
+  sDia = tvwRespaldos[$sDiaExtraido].Text
+
+  ' --- 3. CONFIRMACIÓN ---
   m_Sonido.sonar("Question")
-  Dim iRespuesta As Integer = Message.Question(
-    "¿Está seguro de que desea eliminar el archivo de respaldo?" & Chr(10) & Chr(10) &
-    ListarBases.Current.Key & Chr(10) & Chr(10) &
-    "Esta acción no se puede deshacer.",
-    "Sí", "No")
+  If Message.Warning("Restaurar reemplaza TODA la base de datos local por la del día " & sDia & "." & gb.NewLine & gb.NewLine &
+      "Lo que se haya hecho después de ese día se pierde. Antes de restaurar se guarda un respaldo completo del estado actual en ~/gbpublisher-respaldos/." & gb.NewLine & gb.NewLine &
+      "Se va a pedir la contraseña de administrador. Al terminar, se restaure o no, gbpublisher se cierra.",
+      "Restaurar", "Cancelar") <> 1 Then Return
 
-  If iRespuesta <> 1 Then Return
+  ' --- 4. SIN CONEXIONES ABIERTAS ---
+  CerrarConexionesParaRestaurar()
 
-  ' --- 3. Eliminar y actualizar vista ---
-  Dim sRutaRespaldo As String = User.Home &/ ".gbpublisher/respaldo"
-  Dim sArchivoSQL As String = sRutaRespaldo &/ ListarBases.Current.Key
+  ' --- 5. LANZAMIENTO ---
+  LanzarRestauracion(False)
 
-  Try Kill sArchivoSQL
+End
+
+' ============================================
+' Función   : CerrarConexionesParaRestaurar
+' Propósito : Cierra las conexiones de la aplicación con la base: la de este
+'             formulario y la de la sesión (que marca al usuario desconectado).
+'             La restauración borra la base: con una conexión abierta, MySQL
+'             la haría esperar, y el script corta si encuentra alguna
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub CerrarConexionesParaRestaurar()
+
+  ' --- 1. LAS DE ESTE FORMULARIO ---
+  m_FormatosPDF.LiberarConexion()
+  m_ApiCredenciales.LiberarConexion()
+  ' If ANIDADO: And NO CORTA, Y .Opened SOBRE Null FALLA (RC-GM-17)
+  If hConnServidor Then
+    If hConnServidor.Opened Then hConnServidor.Close()
+  Endif
+
+  ' --- 2. LA DE LA SESIÓN ---
+  ' MARCA en_linea = 0 Y CIERRA mConn. NO SE REABRE: AL TERMINAR, LA
+  ' APLICACIÓN SE CIERRA
+  m_ConexionBD.ConexionCerrada()
+
+End
+
+' ============================================
+' Función   : LanzarRestauracion
+' Propósito : Lanza restaurar_respaldo.sh con pkexec, en segundo plano, y
+'             muestra su salida en txaRestauracion
+' Parámetros: bEsquemaAnterior As Boolean — True para restaurar un volcado de
+'             un esquema anterior (la persona ya lo aceptó)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub LanzarRestauracion(bEsquemaAnterior As Boolean)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aComando As String[]
+
+  ' --- 2. LA PANTALLA, MIENTRAS TANTO ---
+  ' NADA SE PUEDE TOCAR: LA SESIÓN YA ESTÁ CERRADA
+  tvwRespaldos.Enabled = False
+  lstTablas.Enabled = False
+  btnRestaurarBase.Enabled = False
+  btnCerrar.Enabled = False
+  txaRestauracion.Visible = True
+  If Not bEsquemaAnterior Then txaRestauracion.Text = ""
+
+  ' --- 3. LANZAMIENTO ---
+  ' pkexec CON /bin/bash Y LA RUTA ABSOLUTA, COMO integridad.sh. LA VENTANA DE
+  ' LA CONTRASEÑA LA ABRE EL AGENTE DE polkit DE LA SESIÓN
+  aComando = ["pkexec", "/bin/bash", m_RespaldoLocal.RutaScript(m_RespaldoLocal.SCRIPT_RESTAURAR), $sVolcadoDia]
+  If bEsquemaAnterior Then aComando.Add("--esquema-anterior")
+  Try $hProcRestaurar = Exec aComando For Read As "ProcRestaurar"
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("Error al eliminar el archivo:" & Chr(10) & Error.Text)
-    Return
+    Message.Error("No se pudo lanzar la restauración:" & gb.NewLine & Error.Text & gb.NewLine & gb.NewLine &
+      "No se restauró nada. gbpublisher se cierra ahora: volvé a abrirlo.")
+    m_ConexionBD.CerrarTodo()
   Endif
 
-  CargarListaRespaldos()
-  ListarTablas.Clear()
-  ListarContenido.Rows.Count = 0
-  ListarContenido.Columns.Count = 0
+End
 
-  m_Sonido.sonar("Info")
-  Message.Info("Archivo de respaldo eliminado correctamente.")
+' ============================================
+' Función   : ProcRestaurar_Read
+' Propósito : Muestra lo que la restauración escribe en stdout
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcRestaurar_Read()
+
+  ' --- 1. AGREGAR ---
+  Dim sTrozo As String
+
+  Try sTrozo = Read #Last, -4096
+  If Not Error Then
+    txaRestauracion.Text &= sTrozo
+    txaRestauracion.Pos = txaRestauracion.Length
+  Endif
+
+End
+
+' ============================================
+' Función   : ProcRestaurar_Error
+' Propósito : Muestra stderr de la restauración: ahí van los motivos de un
+'             fallo (morir)
+' Parámetros: sDatos As String — trozo de stderr
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcRestaurar_Error(sDatos As String)
+
+  txaRestauracion.Text &= sDatos
+  txaRestauracion.Pos = txaRestauracion.Length
+
+End
+
+' ============================================
+' Función   : ProcRestaurar_Kill
+' Propósito : Al terminar la restauración: guarda el registro, dice qué pasó
+'             y cierra gbpublisher. Con un volcado de esquema anterior,
+'             pregunta si restaurar igual
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcRestaurar_Kill()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iCodigo As Integer
+  Dim sRegistro As String
+
+  iCodigo = Last.Value
+
+  ' --- 2. ESQUEMA ANTERIOR: LA PERSONA DECIDE ---
+  ' EL SCRIPT NO TOCÓ NADA; SI ACEPTA, SE VUELVE A LANZAR CON EL PERMISO
+  If iCodigo = m_RespaldoLocal.SALIDA_ESQUEMA_ANTERIOR Then
+    m_Sonido.sonar("Question")
+    If Message.Warning("El respaldo elegido es de una versión anterior de la base de datos." & gb.NewLine & gb.NewLine &
+        "Se puede restaurar, pero después gbpublisher no abre hasta volver a ejecutar el instalador, que actualiza la base a la versión instalada.",
+        "Restaurar igual", "No restaurar") = 1 Then
+      LanzarRestauracion(True)
+      Return
+    Endif
+  Endif
+
+  ' --- 3. EL REGISTRO, PARA QUIEN DA SOPORTE ---
+  sRegistro = User.Home &/ "gbpublisher-respaldos" &/ "restauracion-" & Format(Now, "yyyymmdd-hhnnss") & ".log"
+  Try Mkdir User.Home &/ "gbpublisher-respaldos"
+  Try File.Save(sRegistro, txaRestauracion.Text)
+  If Error Then sRegistro = ""
+
+  ' --- 4. QUÉ PASÓ ---
+  Select Case iCodigo
+    Case m_Lanzadora.SALIDA_OK
+      m_Sonido.sonar("Info")
+      Message.Info("La base de datos quedó restaurada al día " & tvwRespaldos[$sDiaExtraido].Text & "." & gb.NewLine & gb.NewLine &
+        "gbpublisher se cierra ahora. Al volver a abrirlo, trabaja con la base restaurada.")
+    Case m_Lanzadora.SALIDA_AVISOS
+      m_Sonido.sonar("Warning")
+      Message.Warning("La base de datos quedó restaurada al día " & tvwRespaldos[$sDiaExtraido].Text & ", que es de una versión anterior." & gb.NewLine & gb.NewLine &
+        "ANTES de volver a abrir gbpublisher, ejecutá otra vez el instalador: actualiza la base a la versión instalada.")
+    Case m_RespaldoLocal.SALIDA_ESQUEMA_ANTERIOR, m_RespaldoLocal.SALIDA_PKEXEC_CANCELADO
+      m_Sonido.sonar("Info")
+      Message.Info("No se restauró nada: la base quedó como estaba." & gb.NewLine & gb.NewLine &
+        "gbpublisher se cierra ahora (su sesión ya estaba cerrada): volvé a abrirlo.")
+    Case Else
+      m_Sonido.sonar("Error")
+      Message.Error("La restauración no se completó. El motivo está al final del registro" & If(sRegistro = "", ".", ":" & gb.NewLine & sRegistro) & gb.NewLine & gb.NewLine &
+        "gbpublisher se cierra ahora.")
+  End Select
+
+  ' --- 5. CIERRE ---
+  ' LA SESIÓN SE CERRÓ ANTES DE RESTAURAR: LA APLICACIÓN NO SIGUE SIN ELLA
+  m_ConexionBD.CerrarTodo()
 
 End
 
@@ -3076,6 +3229,7 @@ End
 ' ============================================
 ' Función   : tsFSysAdmin_Click
 ' Propósito : AL ENTRAR A UNA PESTAÑA QUE MUESTRA DATOS DEL SERVIDOR, RELEERLOS.
+'             «Respaldos»: LA CARPETA DE RESPALDOS DE LA BASE LOCAL.
 '             «Notas»: UN USUARIO DADO DE BAJA EN «Usuarios» CAMBIA LAS DOS
 '             GRILLAS. «Editorial»: LAS EDITORIALES Y SUS CRÉDITOS.
 '             «Catálogos»: LOS ROLES CRediT Y LAS LICENCIAS
@@ -3084,6 +3238,7 @@ End
 ' ============================================
 Public Sub tsFSysAdmin_Click()
 
+  If tsFSysAdmin.Index = PESTANA_RESPALDOS Then CargarListaRespaldos()
   If tsFSysAdmin.Index = PESTANA_NOTAS Then CargarNotasAdmin()
   If tsFSysAdmin.Index = PESTANA_EDITORIAL Then CargarPestanaEditorial()
   If tsFSysAdmin.Index = PESTANA_CATALOGOS Then CargarPestanaCatalogos()

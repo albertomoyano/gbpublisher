@@ -159,21 +159,48 @@ copiarlo:** las computadoras con el archivo viejo dejan de conectarse.
 
 ### 3.5 Restaurar un respaldo
 
-Restaurar reemplaza la base entera por el contenido del respaldo. Antes,
-cierre gbpublisher en todas las computadoras que la usan. La restauración
-se hace con la cuenta administrativa de MySQL, porque `app_user` no puede
-crear ni borrar tablas:
+Restaurar reemplaza la base entera por el contenido del respaldo: lo hecho
+después de ese día se pierde.
+
+**Un respaldo diario, desde la aplicación.** En el formulario de
+administración, pestaña «Respaldos», se elige el día en el árbol (año, mes,
+día) y se pulsa «Restaurar…». Antes hay que cerrar el proyecto abierto y
+cerrar gbpublisher en las demás computadoras que usan la base. La
+aplicación cierra su propia sesión, pide la contraseña de administrador en
+una ventana y corre `restaurar_respaldo.sh`, que:
+
+- controla que el respaldo esté completo y compara su versión de esquema
+  con la de la base: uno de una versión posterior no se restaura; uno de
+  una versión anterior (desde la 2.0.0) se restaura solo si se acepta, y
+  después hay que volver a ejecutar el instalador, que actualiza la base;
+- corta si hay otra computadora conectada;
+- guarda un respaldo completo del estado actual en
+  `~/gbpublisher-respaldos/gbpublisher-antes-de-restaurar-*.sql`;
+- borra la base, la crea de nuevo, carga el respaldo y repone los
+  disparadores, que el respaldo diario no trae (sección 5.3). Si la carga
+  falla, vuelve sola al estado anterior.
+
+Al terminar, se restaure o no, gbpublisher se cierra. El registro de la
+restauración queda en `~/gbpublisher-respaldos/restauracion-*.log`.
+
+La misma pestaña sirve para mirar un día sin restaurarlo: sus tablas y sus
+filas, por ejemplo para rescatar a mano un dato borrado.
+
+**A mano.** Con la cuenta administrativa de MySQL, porque `app_user` no
+puede crear ni borrar tablas. Un día de un mes cerrado se saca antes de su
+archivo:
 
 ```bash
-sudo mysql gbpublisher < ~/.gbpublisher/respaldo/gbpublisher_AAMMDD.sql
+# un día suelto (del mes en curso)
+sudo bash /usr/share/gbpublisher/engine/restaurar_respaldo.sh ~/.gbpublisher/respaldo/gbpublisher_AAMMDD.sql
+# un día de un mes cerrado
+tar -xJf ~/.gbpublisher/respaldo/gbpublisher_mes_AAMM.tar.xz -C /tmp gbpublisher_AAMMDD.sql
+sudo bash /usr/share/gbpublisher/engine/restaurar_respaldo.sh /tmp/gbpublisher_AAMMDD.sql
 ```
 
-**Después de restaurar un respaldo diario** hay que reponer los
-disparadores, que ese respaldo no incluye (sección 5.3):
-
-```bash
-sudo bash actualizar-esquema-1.23.0.sh
-```
+Cargarlo con `sudo mysql gbpublisher < archivo.sql` también funciona, pero
+no borra lo creado después del respaldo y no repone los disparadores: hay
+que correr después `sudo bash actualizar-esquema-1.23.0.sh`.
 
 **Un respaldo anterior a la 1.32.0** solo se restaura relajando un control
 de MySQL que rechaza las tablas muy anchas del esquema de entonces:
@@ -262,11 +289,24 @@ dice qué hacer. Lo escribe `configurar-conexion.sh`, que se corre **sin
 cambio en MySQL; sin sesión gráfica, por ejemplo por SSH, la pide con
 `sudo` en la terminal.
 
-**El respaldo diario,** `~/.gbpublisher/respaldo/gbpublisher_AAMMDD.sql`.
-Lo hace la aplicación al abrirse, uno por día, legible solo por el usuario.
-El archivo del día se reemplaza solo por un respaldo completo; si el
-respaldo falla, la aplicación lo avisa y deja el anterior. Sus límites
-están en la sección 6.
+**El respaldo diario,** en `~/.gbpublisher/respaldo/`, solo de la base
+local. Lo hace la aplicación en la primera apertura de cada día, en segundo
+plano, con `engine/respaldo_local.sh`; las aperturas siguientes del mismo
+día no lo rehacen. Todo queda legible solo por el usuario:
+
+- `gbpublisher_AAMMDD.sql`: los días del mes en curso, uno por archivo;
+- `gbpublisher_mes_AAMM.tar.xz`: los días de cada mes cerrado. Los
+  volcados de días seguidos son casi iguales y comprimen juntos: diez días
+  de una base de 2,3 MB ocupan 0,7 MB;
+- `gbpublisher_anual_AAAA.tar`: los meses de cada año cerrado;
+- se conservan los tres últimos años cerrados; los anteriores se borran.
+
+Los meses y los años se cierran por lo que hay en la carpeta, no por la
+fecha: si el día 1 no se abrió la aplicación, el mes se cierra la próxima
+vez. Cada archivo se verifica antes de borrar los días que junta. Si el
+respaldo o la rotación fallan, la aplicación lo avisa con el motivo. El
+respaldo no incluye los disparadores (los repone la restauración). Sus
+límites están en la sección 6.
 
 **Los respaldos de las actualizaciones,** `~/gbpublisher-respaldos/`. Cada
 script de actualización deja ahí un respaldo completo antes de empezar, en
@@ -331,10 +371,10 @@ una red de seguridad local, no una política de respaldo:
 - se hace solo en la computadora que tiene la base: en una base compartida,
   los clientes no respaldan nada, y el respaldo depende de que alguien abra
   la aplicación en el servidor;
-- no incluye los disparadores (sección 3.5);
-- conserva todos los archivos diarios, sin borrar ninguno: el espacio que
-  ocupan con el tiempo hay que vigilarlo. Está prevista una rotación que
-  compacte los meses cerrados, todavía no desarrollada.
+- se hace al abrir la aplicación, no a una hora fija: un día en que no se
+  abre no tiene respaldo (en una base local, tampoco tiene cambios);
+- no incluye los disparadores (los repone la restauración, sección 3.5);
+- conserva los tres últimos años cerrados y borra los anteriores.
 
 Las copias fuera de la máquina, cuánto tiempo se guardan y la prueba
 periódica de que se pueden restaurar son responsabilidad de la institución.

@@ -5937,7 +5937,9 @@ DESDE SC-106 (25/11/2026). La credencial ya no se escribe en un temporal. `mysql
 
 LOS PERMISOS QUE DA EL INSTALADOR (27/11/2026, SC-107). Cierra «queda para el bloque de credenciales»: el instalador crea `app_user@localhost` con `SELECT, INSERT, UPDATE, DELETE, SHOW VIEW` sobre `gbpublisher`. Son los que tiene la cuenta en la máquina de trabajo de Alberto, donde la aplicación funciona, más el `SHOW VIEW` de la 1.34.0. Sin `TRIGGER`, a propósito. A una cuenta que ya existe no le cambia los permisos: las instalaciones anteriores pueden seguir con `ALL PRIVILEGES`.
 
-**Relaciones:** apoya:GV-214,vinculo:SC-22,vinculo:SC-81,vinculo:GV-67,vinculo:SC-106,vinculo:SC-107
+DESDE SC-123 (11/12/2026). El respaldo sale de FMain: lo hace `engine/respaldo_local.sh`, lanzado en segundo plano por `m_RespaldoLocal` en la primera apertura del día, con las mismas opciones, la misma credencial y el mismo criterio de completo o ninguno. Ya no rehace el archivo del día en cada apertura, y rota por mes y año. RESTAURAR, arriba, queda como método a mano: la restauración desde la aplicación repone sola los disparadores (SC-123).
+
+**Relaciones:** apoya:GV-214,vinculo:SC-22,vinculo:SC-81,vinculo:GV-67,vinculo:SC-106,vinculo:SC-107,vinculo:SC-123
 
 ### SC-102 — La bibliografía en entrada y pares campo/valor: bibtex, bibtex_campo y el catálogo de campos de biblatex (actualización y baseline 2.0.0)
 
@@ -7294,6 +7296,46 @@ Lote 3, el formulario y el script:
 **Relaciones:** vinculo:GV-249,vinculo:GV-250,vinculo:SC-07,vinculo:SC-06,vinculo:SC-18,vinculo:SC-32,vinculo:SC-53,vinculo:SC-66,vinculo:SC-104,vinculo:SC-118,vinculo:SC-121,vinculo:GV-168,vinculo:SC-13,vinculo:SC-70,vinculo:GV-43
 
 **PENDIENTE:** Recorrer en Mint el circuito completo con dos usuarios: abrir la etapa, clave, bajar el proyecto, traer, entregar, aceptar, empujar, traer de nuevo y cerrar. Verificar ahí: Clipboard.Copy con gb.qt6 (firma leída en gb.gui 3.19, no usada antes en el proyecto) y la primera conexión de un equipo sin github.com en known_hosts (StrictHostKeyChecking=accept-new).
+
+### SC-123 — El respaldo diario local: un script de engine en la primera apertura del día, rotación por mes y por año, tres años; la restauración, con pkexec desde FSysAdmin
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 (contenedor) / bash, GNU tar, xz 5.4.5 (Mint) / Gambas 3.19 gbc3 (contenedor; gb.qt5 en lugar de gb.qt6) / Linux Mint · **Verificado:** 2026-12
+
+DECISIONES CERRADAS (Alberto, 11/12/2026). Solo la base MySQL local: la del servidor de la editorial la respalda el área de sistemas.
+
+EL PROBLEMA. `FMain.RespaldarBaseDatos` (SC-101) corría sincrónico en cada arranque, rehacía el archivo del día en cada apertura y nunca borraba nada: la rotación estaba anotada como pendiente. En FSysAdmin, «Restaurar» no tenía manejador, y el visor cargaba el `.sql` entero con `File.Load` y lo partía en Gambas (se rompía con una barra invertida antes de la comilla de cierre).
+
+POR QUÉ NO cron. La máquina se prende y se apaga varias veces, y algunos días no se prende: cron no recupera la corrida perdida (anacron sí, pero como root y sin la credencial del usuario). En una base local los cambios solo ocurren con la aplicación abierta, así que la apertura es el momento justo.
+
+EL RESPALDO (`engine/respaldo_local.sh`, SC-13)
+- Lo lanza `m_RespaldoLocal.Respaldar` desde `FAvisoLegal.Form_Open` (apartado 8) con `Exec ... For Read`, en segundo plano (GV-17); el aviso sale solo si el código no es 0. Antes prueba que haya base local (`HayBaseLocal`): con la base en el servidor no hace nada.
+- Subcomando `respaldar`: si falta `gbpublisher_AAMMDD.sql` de hoy, lo vuelca (opciones y credencial de SC-101 y SC-106; `.parcial` y `mv`; válido solo con salida 0 y «Dump completed», GV-214). Las aperturas siguientes del mismo día no lo rehacen. Después rota.
+- Subcomandos de lectura para la pestaña: `listar` (años, meses y días, sin descomprimir nada), `dias` (los días de un mes cerrado) y `extraer` (un día a un archivo 600, verificado).
+- Códigos (comun.sh): 0 bien, 1 falla, 3 avisos, 130 interrumpido. Carpeta 700, archivos 600 (umask 077): tienen toda la base.
+
+LA ROTACIÓN (por el estado de la carpeta, no por la fecha de la corrida)
+- Los días del mes en curso, sueltos. Cada mes cerrado con días sueltos va a `gbpublisher_mes_AAMM.tar.xz` (tar + `xz -9 -T1`, GV-251). Cada año cerrado con meses va a `gbpublisher_anual_AAAA.tar`, sin recomprimir. Se conservan los tres últimos años cerrados; `AAAA < año actual - 3` se borra.
+- Sin décadas: solo mes y año (decidido por Alberto). El año se cierra en la primera apertura de enero, sea el día que sea.
+- Antes de borrar lo que junta, el archivo nuevo se verifica: `xz -t` y la lista del tar (nombre y tamaño) contra los originales. Se arma como `.parcial` y se renombra.
+- Idempotente: un corte en cualquier punto se completa en la corrida siguiente. Un día que aparece tarde en un mes ya cerrado rearma el mes (gana el suelto); un mes de un año ya cerrado se saca del año antes de rearmarlo.
+- `flock` sobre `.rotacion.lock`: dos aperturas a la vez no rotan juntas. Los restos de un corte (`.parcial`, carpetas `.mes-*` y `.anio-*`) se limpian al empezar.
+- Solo se aceptan nombres con fecha real (`date -d`); los borrados van con `${DIR:?}/${n:?}` y rechazan nombres con «/».
+- La primera corrida en una carpeta con meses viejos sueltos los compacta todos: puede tardar, en segundo plano.
+
+LA RESTAURACIÓN (`engine/restaurar_respaldo.sh`, como root)
+- FSysAdmin la lanza con `pkexec /bin/bash script volcado` (el patrón de `integridad.sh`; 126 si se cierra la ventana de la contraseña). La carpeta del usuario sale de `PKEXEC_UID` o `SUDO_USER` (GV-235).
+- Exige que no haya un proyecto abierto; la aplicación cierra sus propias conexiones antes y se cierra al terminar, se restaure o no.
+- Pasos: verifica el volcado; compara el nivel de esquema (la versión más alta de `esquema_version`): igual sigue, posterior o anterior a 2.0.0 no se restaura, anterior sale con 4 y se restaura solo si se acepta (`--esquema-anterior`, sale con 3: hay que correr después el instalador); corta si hay conexiones a la base en `PROCESSLIST`; respaldo completo previo en `~/gbpublisher-respaldos/gbpublisher-antes-de-restaurar-*.sql`; guarda disparadores, rutinas y eventos; DROP y CREATE con el mismo juego de caracteres (GV-169; `lock_wait_timeout=30`); carga el volcado y repone los disparadores, que el respaldo diario no trae; si la carga falla, vuelve sola al respaldo previo; controla `esquema_version` y los disparadores.
+- El registro queda en `~/gbpublisher-respaldos/restauracion-*.log`.
+
+LA PESTAÑA «Respaldos» DE FSysAdmin
+- Solo restaura y muestra: el respaldo lo hace la apertura. Árbol `tvwRespaldos` año → mes → día (los días de un mes cerrado se piden al expandir); el día elegido se extrae a un temporal.
+- El visor lee el volcado con `engine/leer_volcado.pl`: `tablas` y `filas` (máximo 5000 filas, valores largos cortados, NULL a la vista), sin cargar el archivo en Gambas.
+- Llamadas con `Exec ... Wait` y `Process.LastValue` (GV-20).
+
+**Relaciones:** vinculo:SC-101,vinculo:SC-106,vinculo:SC-13,vinculo:SC-22,vinculo:GV-214,vinculo:GV-169,vinculo:GV-235,vinculo:GV-17,vinculo:GV-20
+
+**PENDIENTE:** Verificar en Mint: pkexec lanzado desde la aplicación (agente de polkit de Cinnamon), la pestaña con gb.qt6 (evento Select del TreeView, Expand) y el circuito completo: respaldo del día, primera rotación de los meses viejos, restaurar un día de un mes cerrado.
 
 ---
 
@@ -13104,6 +13146,22 @@ core.sshCommand EN LUGAR DE GIT_SSH_COMMAND (MEDIDO EL 11/12/2026, CONTENEDOR, g
 La primera conexión de un equipo con github.com va con `StrictHostKeyChecking=accept-new` (OpenSSH 7.6 o posterior): acepta la clave de host que no conoce y sigue rechazando una distinta de la guardada. No medido en Mint.
 
 **Relaciones:** apoya:SC-122
+
+### GV-251 — Compresión de volcados diarios: un tar de varios días con xz -9 -T1 queda en 2 a 3 % del total; gzip no aprovecha la repetición entre días
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Linux Mint / xz 5.4.5 / zstd 1.5.5 / gzip · **Verificado:** 2026-12
+
+MEDIDO por Alberto en Mint el 11/12/2026 con `minitest-compresion.sh` (Ryzen, 24 núcleos, xz 5.4.5, zstd 1.5.5): los 10 últimos respaldos de la aplicación, y la misma serie con el peso multiplicado por 4.
+
+    serie          total      gzip -9          xz -9 -T1               zstd --long -19
+    10 días x1     23,17 MB   8,21 MB (35 %)   0,67 MB (2,90 %) 3,6 s  0,71 MB 0,8 s
+    10 días x4     92,68 MB   32,8 MB          1,98 MB (2,14 %) 15,4 s 2,28 MB 4,9 s
+
+POR QUÉ. Dos volcados de días seguidos son casi iguales. gzip mira una ventana de 32 KB y no ve el día anterior; xz -9 usa un diccionario de 64 MB y comprime cada día contra el anterior. Con varios hilos xz parte la entrada en bloques independientes y pierde esa repetición: va con `-T1`.
+
+ELECCIÓN. xz: comprime un poco más que zstd, tarda segundos en segundo plano y es prioridad «standard» en Mint (xz-utils), mientras zstd es «optional».
+
+**Relaciones:** apoya:SC-123
 
 ---
 

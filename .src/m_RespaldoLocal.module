@@ -1,0 +1,290 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo    : m_RespaldoLocal
+' Propósito : El respaldo diario de la base LOCAL y lo que necesita la pestaña
+'             «Respaldos» de FSysAdmin para mirarlo y restaurarlo. El trabajo
+'             lo hacen tres scripts de engine/ (SC-13); acá solo se lanzan y
+'             se leen sus respuestas:
+'             - respaldo_local.sh: el volcado del día (primera apertura del
+'               día) y la rotación por mes y por año, con tres años cerrados
+'             - leer_volcado.pl: las tablas y las filas de un volcado, en
+'               líneas con tabuladores, para el visor
+'             - restaurar_respaldo.sh: la restauración, como root con pkexec;
+'               la lanza FSysAdmin, que muestra su salida
+'             DECIDIDO CON ALBERTO (11/12/2026): SIN cron. LA MÁQUINA SE PRENDE
+'             Y SE APAGA Y cron NO RECUPERA LAS CORRIDAS PERDIDAS; EN MODO
+'             LOCAL LA BASE SOLO CAMBIA CON LA APLICACIÓN ABIERTA, ASÍ QUE EL
+'             RESPALDO DE LA PRIMERA APERTURA DEL DÍA CAPTURA LO MISMO.
+'             REEMPLAZA A FMain.RespaldarBaseDatos (SC-101), QUE CORRÍA
+'             SINCRÓNICA EN CADA ARRANQUE Y NUNCA BORRABA NADA.
+' Dependencias: m_ConexionBD (PrepararConexion), m_InicioCierre
+'             (RutaRecursos), m_Lanzadora (códigos de salida), m_Sonido.
+' ==============================================================================
+
+' LOS SCRIPTS: INFRAESTRUCTURA EN engine/, NO SE COPIAN A ~/.gbpublisher (SC-11)
+Private Const CARPETA_ENGINE As String = "engine"
+Public Const SCRIPT_RESPALDO As String = "respaldo_local.sh"
+Public Const SCRIPT_RESTAURAR As String = "restaurar_respaldo.sh"
+Private Const SCRIPT_LECTOR As String = "leer_volcado.pl"
+
+' CÓDIGO PROPIO DE restaurar_respaldo.sh: EL VOLCADO ES DE UN ESQUEMA ANTERIOR Y
+' NO SE TOCÓ NADA. EL MISMO VALOR ESTÁ EN EL SCRIPT (SALIDA_ESQUEMA_ANTERIOR)
+Public Const SALIDA_ESQUEMA_ANTERIOR As Integer = 4
+' LO DA pkexec: SE CERRÓ LA VENTANA DE LA CONTRASEÑA O NO SE AUTENTICÓ
+' (VERIFICADO CON integridad.sh EN MINT 22: 126 AL CERRAR LA VENTANA)
+Public Const SALIDA_PKEXEC_CANCELADO As Integer = 126
+
+' FILAS QUE EL VISOR PIDE COMO MUCHO: UNA TABLA GRANDE NO TRABA LA GRILLA
+Public Const FILAS_VISOR As Integer = 5000
+
+' --- EL RESPALDO EN CURSO (SEGUNDO PLANO, GV-17) ---
+Private $hProcRespaldo As Process
+Private $sSalidaRespaldo As String
+
+' ============================================
+' Función   : RutaScript
+' Propósito : La ruta de un script de engine/: .hidden/engine DESDE EL IDE,
+'             /usr/share/gbpublisher/engine INSTALADO (COMO LA LANZADORA)
+' Parámetros: sNombre As String — el nombre del script
+' Retorna   : String — RUTA ABSOLUTA
+' ============================================
+Public Function RutaScript(sNombre As String) As String
+
+  Return m_InicioCierre.RutaRecursos() &/ CARPETA_ENGINE &/ sNombre
+
+End
+
+' ============================================
+' Función   : HayBaseLocal
+' Propósito : Si este equipo tiene la base en localhost y se puede abrir con
+'             la credencial del usuario. El respaldo es solo de la base
+'             local: en un puesto cliente no hay nada que respaldar
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True si la base local abre
+' ============================================
+Public Function HayBaseLocal() As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConexion As New Connection
+
+  ' --- 2. SONDA ---
+  ' SIN ARCHIVO DE CONEXIÓN NO SE AVISA ACÁ: EL AVISO LO DA EL INICIO DE
+  ' SESIÓN, QUE TAMPOCO PUEDE CONECTAR (SC-106)
+  If Not m_ConexionBD.PrepararConexion(hConexion, "localhost") Then Return False
+  Try hConexion.Open()
+  If Error Then Return False
+  hConexion.Close()
+  Return True
+
+End
+
+' ============================================
+' Función   : Respaldar
+' Propósito : Lanza en segundo plano el respaldo del día y la rotación
+'             (respaldo_local.sh respaldar). Vuelve enseguida: el arranque no
+'             espera. Si el script falla, avisa ProcRespaldo_Kill
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Respaldar()
+
+  ' --- 1. SOLO SI HAY BASE LOCAL ---
+  If Not HayBaseLocal() Then Return
+
+  ' --- 2. UNO POR VEZ ---
+  If Object.IsValid($hProcRespaldo) Then
+    If $hProcRespaldo.State = Process.Running Then Return
+  Endif
+
+  ' --- 3. LANZAMIENTO ---
+  ' Exec CON ARRAY, NUNCA Shell (SC-05). SIN Wait: LOS EVENTOS DRENAN LA SALIDA
+  ' Y AVISAN AL TERMINAR (GV-17)
+  $sSalidaRespaldo = ""
+  Try $hProcRespaldo = Exec ["bash", RutaScript(SCRIPT_RESPALDO), "respaldar"] For Read As "ProcRespaldo"
+  If Error Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No se pudo lanzar el respaldo diario de la base de datos:" & gb.NewLine & gb.NewLine & Error.Text)
+  Endif
+
+End
+
+' ============================================
+' Función   : ProcRespaldo_Read
+' Propósito : Acumula lo que el script escribe en stdout
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcRespaldo_Read()
+
+  ' --- 1. ACUMULAR ---
+  Dim sTrozo As String
+
+  Try sTrozo = Read #Last, -4096
+  If Not Error Then $sSalidaRespaldo &= sTrozo
+
+End
+
+' ============================================
+' Función   : ProcRespaldo_Error
+' Propósito : Acumula stderr: ahí van los motivos de un fallo (morir)
+' Parámetros: sDatos As String — trozo de stderr
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcRespaldo_Error(sDatos As String)
+
+  $sSalidaRespaldo &= sDatos
+
+End
+
+' ============================================
+' Función   : ProcRespaldo_Kill
+' Propósito : Al terminar el script: en silencio si salió bien; si no, avisa
+'             con lo que el script dijo, para quien da soporte
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub ProcRespaldo_Kill()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iCodigo As Integer
+  Dim sDetalle As String
+
+  ' --- 2. BIEN: NO SE DICE NADA ---
+  iCodigo = Last.Value
+  If iCodigo = m_Lanzadora.SALIDA_OK Then Return
+
+  ' SOLO EL FINAL: LO QUE IMPORTA ES EL MOTIVO, NO CADA PASO
+  sDetalle = Trim$($sSalidaRespaldo)
+  If String.Len(sDetalle) > 1500 Then sDetalle = "…" & String.Right(sDetalle, 1500)
+
+  ' --- 3. AVISO ---
+  m_Sonido.sonar("Warning")
+  If iCodigo = m_Lanzadora.SALIDA_AVISOS Then
+    ' EL DEL DÍA ESTÁ; LA ROTACIÓN DEJÓ ALGO PENDIENTE Y SE REINTENTA SOLA
+    Message.Warning("El respaldo de hoy está hecho, pero la rotación de los respaldos anteriores dejó algo pendiente. Se reintenta en el próximo arranque." & gb.NewLine & gb.NewLine &
+      "Si se repite, enviá este mensaje a quien te da soporte:" & gb.NewLine & gb.NewLine & sDetalle)
+  Else
+    Message.Warning("No se pudo hacer el respaldo diario de la base de datos." & gb.NewLine & gb.NewLine &
+      "Los respaldos anteriores quedaron como estaban. Si se repite, enviá este mensaje a quien te da soporte:" & gb.NewLine & gb.NewLine & sDetalle)
+  Endif
+
+End
+
+' ============================================
+' Función   : Listar
+' Propósito : Lo que hay en la carpeta de respaldos, sin descomprimir nada
+'             (respaldo_local.sh listar)
+' Parámetros: (ninguno)
+' Retorna   : String[] — UNA LÍNEA POR ELEMENTO: tipo <tab> fecha <tab>
+'             archivo <tab> miembro (tipo D día, M mes, A año); VACÍO SI NO
+'             HAY NADA O NO SE PUDO LEER
+' ============================================
+Public Function Listar() As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sSalida As String
+
+  ' --- 2. CONSULTA ---
+  ' SALIDA CORTA POR stdout: Exec ... To (GV-20)
+  Try Exec ["bash", RutaScript(SCRIPT_RESPALDO), "listar"] To sSalida
+  If Error Then Return New String[]
+  If Process.LastValue <> 0 Then Return New String[]
+
+  Return Split(Trim$(sSalida), "\n", "", True)
+
+End
+
+' ============================================
+' Función   : Dias
+' Propósito : Los días de un mes, para abrirlo en el árbol
+'             (respaldo_local.sh dias). Un mes en xz se lee entero para saber
+'             sus días: por eso se pide recién cuando se lo elige
+' Parámetros: sArchivo As String — el mes o el año, en la carpeta de respaldos
+'             sMes As String — "-" para un mes suelto; el mes dentro del año
+' Retorna   : String[] — UNA LÍNEA POR DÍA: AAMMDD <tab> archivo <tab> miembro
+' ============================================
+Public Function Dias(sArchivo As String, sMes As String) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sSalida As String
+
+  ' --- 2. CONSULTA ---
+  Try Exec ["bash", RutaScript(SCRIPT_RESPALDO), "dias", sArchivo, sMes] To sSalida
+  If Error Then Return New String[]
+  If Process.LastValue <> 0 Then Return New String[]
+
+  Return Split(Trim$(sSalida), "\n", "", True)
+
+End
+
+' ============================================
+' Función   : Extraer
+' Propósito : Saca un día a un archivo suelto, legible solo por el usuario
+'             (respaldo_local.sh extraer), y controla que esté completo
+' Parámetros: sArchivo As String — en la carpeta de respaldos
+'             sMiembro As String — "-", el día, o mes/día dentro de un año
+'             sDestino As String — el archivo que se escribe
+' Retorna   : Boolean — True si quedó completo
+' ============================================
+Public Function Extraer(sArchivo As String, sMiembro As String, sDestino As String) As Boolean
+
+  ' --- 1. EXTRACCIÓN ---
+  ' SIN SALIDA QUE LEER: Wait Y EL CÓDIGO (Process.LastValue)
+  Try Exec ["bash", RutaScript(SCRIPT_RESPALDO), "extraer", sArchivo, sMiembro, sDestino] Wait
+  If Error Then Return False
+
+  ' --- 2. RESULTADO ---
+  If Process.LastValue <> 0 Then Return False
+  Return Exist(sDestino)
+
+End
+
+' ============================================
+' Función   : Tablas
+' Propósito : Las tablas de un volcado, en su orden (leer_volcado.pl tablas)
+' Parámetros: sVolcado As String — el día extraído
+' Retorna   : String[] — UN NOMBRE POR ELEMENTO; VACÍO SI NO SE PUDO LEER
+' ============================================
+Public Function Tablas(sVolcado As String) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sSalida As String
+
+  ' --- 2. CONSULTA ---
+  ' -CSA: ARGUMENTOS Y SALIDA EN UTF-8, COMO buscar_regex.pl
+  Try Exec ["perl", "-CSA", RutaScript(SCRIPT_LECTOR), "tablas", sVolcado] To sSalida
+  If Error Then Return New String[]
+  If Process.LastValue <> 0 Then Return New String[]
+
+  Return Split(Trim$(sSalida), "\n", "", True)
+
+End
+
+' ============================================
+' Función   : Filas
+' Propósito : Las columnas y las filas de una tabla de un volcado
+'             (leer_volcado.pl filas), como máximo FILAS_VISOR
+' Parámetros: sVolcado As String — el día extraído
+'             sTabla As String — la tabla
+' Retorna   : String[] — LA PRIMERA LÍNEA SON LAS COLUMNAS; DESPUÉS UNA FILA
+'             POR LÍNEA, CON TABULADORES. SI HAY MÁS FILAS QUE FILAS_VISOR,
+'             LA ÚLTIMA ES «#MAS<tab>total». VACÍO SI NO SE PUDO LEER
+' ============================================
+Public Function Filas(sVolcado As String, sTabla As String) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sSalida As String
+
+  ' --- 2. CONSULTA ---
+  Try Exec ["perl", "-CSA", RutaScript(SCRIPT_LECTOR), "filas", sVolcado, sTabla, CStr(FILAS_VISOR)] To sSalida
+  If Error Then Return New String[]
+  If Process.LastValue <> 0 Then Return New String[]
+
+  ' SIN IgnoreVoid: UNA FILA PUEDE SER UNA LÍNEA CON VALORES VACÍOS, PERO NO
+  ' UNA LÍNEA VACÍA; EL ÚLTIMO SALTO SE QUITA ANTES
+  If Right$(sSalida, 1) = "\n" Then sSalida = Left$(sSalida, -1)
+  If sSalida = "" Then Return New String[]
+  Return Split(sSalida, "\n")
+
+End
