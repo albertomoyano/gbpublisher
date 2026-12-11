@@ -7209,6 +7209,74 @@ AVISO DE VERSIÓN NUEVA
 
 **Relaciones:** vinculo:GV-248,vinculo:SC-07,vinculo:SC-107,vinculo:SC-17,vinculo:GV-17,vinculo:GV-43,vinculo:SC-97
 
+### SC-122 — Trabajo compartido de un proyecto: el titular empuja y aprueba por pieza; los colaboradores traen con una clave de solo lectura y entregan un paquete de git por la base (en diseño)
+
+**Estado:** vigente · **Evidencia:** inferida · **Entorno:** gbpublisher / Gambas 3.22 / MySQL 8 / git / GitHub / Linux Mint (en diseño) · **Verificado:** 2026-12
+
+DECISIONES CERRADAS (Alberto, 10 y 11/12/2026), después de discutir las fricciones. En diseño: la mecánica de git y el acceso a GitHub están medidos (GV-249, GV-250); el formulario y las tablas, no.
+
+EL CASO
+
+En un libro o una revista trabajan dos o tres personas, diseñadores y correctores, aunque la editorial tenga más. Se reparten las piezas: A, titular del repositorio, y B, colaborador, acuerdan qué capítulos toma cada uno. B tiene que entregar su trabajo, y A tiene que poder aceptarlo con la seguridad de que no le toca nada suyo. No son programadores: no hay ramas a la vista, ni diffs que leer, ni conflictos que resolver.
+
+LA DIFERENCIA CON EL FLUJO DE LOS PROGRAMADORES
+
+Un programador toca en cualquier lado; la unidad es el cambio, y revisar diffs y resolver conflictos es parte del oficio. Acá la frontera la fija una persona antes de empezar (estos capítulos son tuyos), y la unidad es la pieza, que ya es un archivo propio (SC-104). Lo que A necesita no es leer el trabajo de B, sino la garantía de que B solo tocó lo suyo. Es un problema de permisos por pieza: git queda como transporte e historial, escondido detrás de acciones simples.
+
+EL MODELO DE USUARIO ÚNICO SIGUE SIENDO EL DEFAULT
+
+Todo el trabajo compartido vive en un formulario propio y su módulo, no en FMain. Un proyecto sin colaboradores no se entera de nada. Hay dos roces inevitables con el modelo de siempre, y son dos condiciones:
+
+- La apertura (FMain, apartado 6.3): un colaborador con la etapa abierta abre el proyecto aunque esté ocupado, sin tomar `ocupado` ni pasar a ser `usuario_propietario` (SC-07).
+- La paginación: la compilación de un colaborador es de avance y no escribe en la base. Hoy compilar escribe: `m_GenerarSalidasLibro.GuardarPaginacion` pone en cero y reescribe las páginas de `capitulos` y el total de `libros_md`; en revistas, `GuardarPaginacion` y `AsignarEids`. El PDF de B, con piezas de A vacías o viejas, pisaría la paginación de A.
+
+ROLES Y BASE
+
+- En MySQL, en lugar del bloqueo exclusivo por proyecto: los miembros del proyecto con su rol (titular o colaborador), la asignación de cada pieza a un usuario y el estado de la etapa (abierta o cerrada).
+- Solo el titular empuja al repositorio. El colaborador nunca empuja.
+
+EL COLABORADOR
+
+- Abre en su disco un proyecto con el mismo `.md` principal (`l-ALGO.md`): la apertura lo encuentra por nombre y reusa su registro.
+- Edita y guarda solo sus piezas; las demás, en solo lectura.
+- «Traer lo último» es un pull escondido. No puede ser un pull a secas, porque el proyecto versiona los derivados (`salidas/`, `latex/`…) y el pull frena con «would be overwritten» (GV-249). Hace: bajar lo nuevo; si cambió en el remoto alguna pieza suya, avisar antes de seguir; resguardar sus piezas y las figuras y cuadros de esas piezas, modificados o nuevos; dejar todo lo demás igual al remoto (sus derivados son descartables); reponer lo resguardado. Si el remoto trae una figura con el mismo nombre que una nueva suya, avisa del choque: `reset --hard` la pisaría sin aviso (GV-249).
+- «Entregar mis piezas»: la aplicación arma sola la entrega, que la persona no elige. Commitea en su clon solo los .md asignados, sus cuadros (`cuadros/{id}.md`, SC-66) y sus figuras (los nodos `Image` con ruta `media/…`, SC-32, y la fuente en `graficos/` cuando la figura sale de un gráfico), y arma un `git bundle` desde la última base traída. Va con una nota escrita en el formulario.
+- La identidad de git (`user.name`, `user.email`) la pone el formulario en la configuración del repositorio, desde `usuarios`, sin tocar la global: sin ella el commit falla (SC-118).
+
+EL VIAJE: UNA TABLA DE ENTREGAS EN MYSQL
+
+La entrega viaja en la base, que ya es compartida (decisión de Alberto, 11/12/2026). A ve «entrega pendiente de B» en el formulario sin buscar archivos. Descartada la carpeta común: es otra infraestructura que los usuarios tendrían que tener montada en cada equipo.
+
+EL TITULAR
+
+- Importa el paquete a una referencia aparte (`refs/entregas/…`), sin mezclar nada.
+- Valida por pieza: la lista de archivos de la entrega se cruza con la asignación. Verde, la pieza cambió y A no la tocó desde la base de B; amarillo, A la tocó después (diff desde el `merge-base`). Un archivo fuera de la asignación, o una figura o un cuadro que no nombran las piezas asignadas, no se acepta. La comparación del texto es opcional.
+- Acepta o rechaza cada pieza. Aceptar es `git restore --source=<entrega> -- <archivos>` y un commit con B como autor (`--author`); el committer es A. No hay merge de ramas, así que no hay conflictos que explicar. La historia fina de B queda resumida en un commit por aprobación.
+- La nota de B se agrega al final del `.md` principal, que funciona como bitácora del proyecto, con fecha y usuario. Antes de integrar pasa el guard de cambios sin guardar (SC-06); si el `.md` principal está abierto en el editor, se recarga después (SC-18).
+- Empuja con el botón de siempre (`empujar_remoto.sh`) y compila la salida que sí asienta páginas y e-id.
+- B puede entregar las veces que haga falta: cada aprobación es la nueva base.
+
+EL CIERRE
+
+El titular cierra la etapa: se cierran las asignaciones y B no puede entregar más. El editing final del libro completo, con las correcciones de la primera pasada al autor, lo hace A. El cierre le recuerda borrar la clave de despliegue de B, con el enlace.
+
+EL ACCESO DE B AL REPOSITORIO: UNA CLAVE DE DESPLIEGUE DE SOLO LECTURA
+
+- En un repositorio privado de cuenta personal, un colaborador siempre tiene escritura (GV-250): la regla «solo A empuja» la sostendría solo la aplicación. Descartado.
+- Una organización con el rol Read lo resolvería en GitHub, pero B necesita cuenta y hay que transferir cada repositorio. Descartado.
+- Elegido: una clave de despliegue de solo lectura por proyecto. B no necesita cuenta de GitHub. La vista de B genera el par y deja la parte pública en la base (no es un secreto). La vista de A la muestra con «Copiar» y el enlace a Settings, Deploy keys, del repositorio. A la pega sin marcar «Allow write access»: es el único paso a mano en GitHub. El «Traer» de B usa solo esa clave (`GIT_SSH_COMMAND` con `-F /dev/null`, `-i` e `IdentitiesOnly=yes`), sin tocar su `~/.ssh`.
+
+DESCARTADO EN EL CAMINO
+
+- Una rama de B en el remoto: B no empuja.
+- B sin git, con un esqueleto y archivos sueltos: B hace pull, que era la idea original de Alberto.
+- Una huella por pieza guardada en la base: la da git, comparando contra la última base traída.
+- La bitácora de B viajando en la entrega: el `.md` principal de B no es el de A y lo pisaría.
+
+**Relaciones:** vinculo:GV-249,vinculo:GV-250,vinculo:SC-07,vinculo:SC-06,vinculo:SC-18,vinculo:SC-32,vinculo:SC-53,vinculo:SC-66,vinculo:SC-104,vinculo:SC-118,vinculo:SC-121
+
+**PENDIENTE:** Proponer y acordar los controles del formulario (dos vistas por rol) y las tablas nuevas de MySQL (miembros, asignación, etapa, entregas, clave pública); controlar max_allowed_packet del servidor para el tamaño de las entregas; implementar la excepción de FMain 6.3 y la compilación de avance sin escritura en la base.
+
 ---
 
 ## RF — Referencia de API
@@ -12940,6 +13008,58 @@ DÓNDE SE USA
 `m_InicioCierre.TomarInstanciaUnica` de gbpublisher (09/12/2026): un lock por usuario de Linux en `/tmp/gbpublisher-USUARIO.lock`, y el PID con el usuario de la base en `/tmp/gbpublisher-USUARIO.pid`. Si el lock está ocupado ofrece cerrar la instancia anterior (SIGTERM, 5 s, SIGKILL).
 
 **Relaciones:** apoya:SC-121,vinculo:GV-17,vinculo:GV-246
+
+### GV-249 — git: con derivados versionados, el pull de un colaborador frena; fetch, resguardo, reset --hard y reposición lo reemplazan; reset --hard pisa sin aviso un archivo no versionado con el mismo nombre; bundle, restore --source y --author integran por pieza
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** git 2.43.0 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+MEDIDO el 11/12/2026 con `minitest-git.sh`: un remoto bare hace de GitHub, A y B son dos clones, el proyecto versiona un PDF binario y un `.tex` derivados. Sin configuración global de git (`GIT_CONFIG_GLOBAL=/dev/null`).
+
+    caso                                                     resultado
+    commit sin user.name ni user.email                       falla
+    pull de B con derivados regenerados por los dos          frena: «Your local changes to the following files would be overwritten by merge»
+    fetch + resguardo + reset --hard origin/main + reponer   B ve lo nuevo de A, conserva su pieza, su figura nueva y su cuadro; sus derivados quedan iguales al remoto
+    git diff --quiet BASE origin/main -- <piezas de B>       detecta si A tocó una pieza de B
+    add acotado a la asignación                              un capítulo de A vaciado por B no entra en el commit
+    bundle create BASE..entrega                              A lo verifica aunque haya avanzado (tiene la base)
+    fetch <bundle> entrega:refs/entregas/b-1                 la entrega queda aparte, sin mezclar
+    diff --name-only merge-base..refs/entregas/b-1           la lista de archivos de la entrega
+    diff --quiet merge-base HEAD -- <pieza>                  verde si A no la tocó; amarillo si la tocó
+    restore --source=refs/entregas/b-1 + commit --author     autor B, committer A; el trabajo posterior de A queda intacto; la figura nueva entra
+    reset --hard con una figura no versionada de B           la pisa sin aviso si el remoto trae una con el mismo nombre
+
+CONSECUENCIAS
+
+- Un colaborador no puede hacer un pull a secas mientras el proyecto versione los derivados.
+- El resguardo antes del `reset --hard` es obligatorio, y el choque de nombres hay que detectarlo antes, no después.
+- La validación tiene que restringir `media/` y `cuadros/` a lo que nombran las piezas asignadas: con el filtro por carpeta, B podría cambiar una figura de A.
+
+**Relaciones:** apoya:SC-122,vinculo:GV-178,vinculo:SC-118
+
+### GV-250 — GitHub: en un repositorio privado de cuenta personal el colaborador siempre tiene escritura; una clave de despliegue de solo lectura clona y trae, y el push se rechaza
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** GitHub (repositorio privado de cuenta personal) / OpenSSH / git / Linux Mint; documentación de GitHub · **Verificado:** 2026-12
+
+DOCUMENTACIÓN DE GITHUB (consultada el 11/12/2026)
+
+- Permission levels for a personal account repository: un repositorio de cuenta personal tiene dos niveles, dueño y colaboradores. «Collaborators can't have read-only access to repositories owned by a personal account»; en uno privado, el dueño solo puede dar escritura.
+- Repository roles for an organization: el rol Read puede hacer pull y no puede empujar. La página no dice si el plan gratuito de organización lo incluye: no verificado.
+- Managing deploy keys: las claves de despliegue son de solo lectura por defecto; se puede dar escritura al agregarlas. Una clave sirve para un solo repositorio y no se puede reusar en otro. No vencen. Se cuelgan del repositorio y no de una cuenta personal.
+
+MEDIDO por Alberto en Mint el 11/12/2026, con `minitest-deploy-key.sh` sobre un repositorio privado de prueba. La clave se generó con `ssh-keygen -t ed25519 -N ""` y se agregó en Settings, Deploy keys, sin «Allow write access». Se usó solo esa clave:
+
+    GIT_SSH_COMMAND="ssh -F /dev/null -i CLAVE -o IdentitiesOnly=yes -o BatchMode=yes"
+
+`-F /dev/null` ignora `~/.ssh/config` e `IdentitiesOnly=yes` ignora el agente: la prueba no se apoya en la clave personal del dueño.
+
+    paso            resultado
+    git clone       clona
+    git fetch       trae
+    git push        rechazado: «ERROR: The key you are authenticating with has been marked as read only.»
+
+El rechazo lo hace GitHub, no la aplicación.
+
+**Relaciones:** apoya:SC-122
 
 ---
 

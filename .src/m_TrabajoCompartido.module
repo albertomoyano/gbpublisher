@@ -1,0 +1,124 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_TrabajoCompartido
+' Propósito : TRABAJO COMPARTIDO DE UN PROYECTO (SC-122): UN TITULAR QUE
+'             EMPUJA Y APRUEBA POR PIEZA, Y COLABORADORES QUE TRAEN Y
+'             ENTREGAN. ESTE LOTE TRAE SOLO LAS CONSULTAS QUE NECESITA EL
+'             MODELO DE USUARIO ÚNICO PARA DEJAR PASAR A UN COLABORADOR:
+'             LA APERTURA (FMain, APARTADO 6.3) Y EL GUARDADO DEL EDITOR.
+'             EL FORMULARIO Y EL RESTO DEL FLUJO LLEGAN EN EL LOTE 3.
+'             LAS PIEZAS SE IDENTIFICAN POR SU RUTA RELATIVA A LA RAÍZ DEL
+'             PROYECTO (articulos/a-01-NOMBRE.md): ES LO QUE git NECESITA
+'             PARA ACOTAR UN add, Y LA MISMA RUTA EN LA COPIA DE A Y DE B.
+' ============================================
+
+' --- RESULTADOS DE LAS CONSULTAS (UN ERROR NO SE CONFUNDE CON UN NO) ---
+Public Const CONSULTA_SI As Integer = 1
+Public Const CONSULTA_NO As Integer = 0
+Public Const CONSULTA_ERROR As Integer = -1
+
+' ============================================
+' Función   : EsColaboradorEnEtapaAbierta
+' Propósito : DICE SI EL USUARIO ES MIEMBRO DE LA ETAPA ABIERTA DEL PROYECTO.
+'             UN MIEMBRO ABRE EL PROYECTO AUNQUE ESTÉ OCUPADO, SIN TOMARLO, Y
+'             COMPILA SIN ESCRIBIR EN LA BASE (SC-122)
+' Parámetros: iIdProyecto As Integer — proyectos.id
+'             iIdUsuario As Integer — usuarios.id del usuario en curso
+' Retorna   : Integer — CONSULTA_SI, CONSULTA_NO O CONSULTA_ERROR (YA AVISADO)
+' ============================================
+Public Function EsColaboradorEnEtapaAbierta(iIdProyecto As Integer, iIdUsuario As Integer) As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rCuenta As Result
+
+  ' --- 2. VALIDACIÓN ---
+  If iIdProyecto = 0 Then Return CONSULTA_NO
+  If iIdUsuario = 0 Then Return CONSULTA_NO
+
+  ' --- 3. CONSULTA ---
+  ' EL TITULAR NO ES MIEMBRO: ESTÁ EN proyecto_etapa.id_titular Y ABRE COMO
+  ' SIEMPRE, TOMANDO EL PROYECTO
+  Try rCuenta = m_ConexionBD.mConn.Exec(
+    "SELECT COUNT(*) AS total FROM proyecto_etapa e " &
+    "JOIN etapa_miembro m ON m.id_etapa = e.id_etapa " &
+    "WHERE e.id_proyecto = &1 AND e.estado = 'abierta' AND m.id_usuario = &2",
+    iIdProyecto, iIdUsuario)
+  ' RC-GM-02: UN ERROR ACÁ NO PUEDE LEERSE COMO «NO ES COLABORADOR»: ESO LO
+  ' DEJARÍA TOMAR EL PROYECTO Y ESCRIBIR PÁGINAS EN LA BASE
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo consultar el trabajo compartido del proyecto:" & gb.NewLine & Error.Text)
+    Return CONSULTA_ERROR
+  Endif
+  If Not rCuenta.Available Then Return CONSULTA_NO
+
+  ' --- 4. RETORNO ---
+  If CInt(rCuenta!total) > 0 Then Return CONSULTA_SI
+  Return CONSULTA_NO
+
+End
+
+' ============================================
+' Función   : PiezaAsignada
+' Propósito : DICE SI UN ARCHIVO DEL PROYECTO ES UNA PIEZA ASIGNADA AL
+'             USUARIO EN LA ETAPA ABIERTA. EL COLABORADOR SOLO GUARDA SUS
+'             PIEZAS: LO DEMÁS SE REEMPLAZA AL TRAER Y NO VIAJA EN LA ENTREGA
+' Parámetros: sRutaAbsoluta As String — el archivo abierto en el editor
+'             iIdProyecto As Integer — proyectos.id
+'             iIdUsuario As Integer — usuarios.id del usuario en curso
+' Retorna   : Integer — CONSULTA_SI, CONSULTA_NO O CONSULTA_ERROR (YA AVISADO)
+' ============================================
+Public Function PiezaAsignada(sRutaAbsoluta As String, iIdProyecto As Integer, iIdUsuario As Integer) As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRelativa As String
+  Dim rCuenta As Result
+
+  ' --- 2. LA RUTA RELATIVA A LA RAÍZ ---
+  sRelativa = RutaRelativa(sRutaAbsoluta)
+  If sRelativa = "" Then Return CONSULTA_NO
+
+  ' --- 3. CONSULTA ---
+  Try rCuenta = m_ConexionBD.mConn.Exec(
+    "SELECT COUNT(*) AS total FROM proyecto_etapa e " &
+    "JOIN etapa_pieza p ON p.id_etapa = e.id_etapa " &
+    "WHERE e.id_proyecto = &1 AND e.estado = 'abierta' AND p.id_usuario = &2 AND p.nombre_archivo = &3",
+    iIdProyecto, iIdUsuario, sRelativa)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo consultar la asignación de piezas:" & gb.NewLine & Error.Text)
+    Return CONSULTA_ERROR
+  Endif
+  If Not rCuenta.Available Then Return CONSULTA_NO
+
+  ' --- 4. RETORNO ---
+  If CInt(rCuenta!total) > 0 Then Return CONSULTA_SI
+  Return CONSULTA_NO
+
+End
+
+' ============================================
+' Función   : RutaRelativa
+' Propósito : CONVIERTE UNA RUTA ABSOLUTA DEL PROYECTO EN RELATIVA A SU RAÍZ
+'             (articulos/a-01-NOMBRE.md), LA FORMA EN QUE etapa_pieza GUARDA
+'             LAS PIEZAS
+' Parámetros: sRutaAbsoluta As String — una ruta dentro del proyecto abierto
+' Retorna   : String — LA RUTA RELATIVA; VACÍA SI NO CUELGA DE LA RAÍZ
+' ============================================
+Public Function RutaRelativa(sRutaAbsoluta As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRaiz As String
+
+  ' --- 2. LA RAÍZ SIN BARRA FINAL, PARA COMPARAR CON «RAÍZ/» ---
+  sRaiz = m_InicioCierre.RutaProyectoEnCurso
+  If sRaiz = "" Then Return ""
+  If String.Right(sRaiz, 1) = "/" Then sRaiz = String.Left(sRaiz, String.Len(sRaiz) - 1)
+
+  ' --- 3. QUITAR EL PREFIJO ---
+  ' String.Len Y String.Mid: LA RUTA PUEDE TENER CARACTERES MULTIBYTE (SC-02)
+  If String.Left(sRutaAbsoluta, String.Len(sRaiz) + 1) <> sRaiz & "/" Then Return ""
+  Return String.Mid(sRutaAbsoluta, String.Len(sRaiz) + 2)
+
+End

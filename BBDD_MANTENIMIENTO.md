@@ -297,6 +297,14 @@ de arranque exige la cantidad exacta de columnas, así que la nueva no abre
 una base sin la 2.7.0 y la anterior no abre una base con ella. El plazo se
 cuenta desde el alta de cada proyecto: los más viejos aparecen vencidos.
 
+**2.8.0.** Crea las cuatro tablas del trabajo compartido de un proyecto
+(`proyecto_etapa`, `etapa_miembro`, `etapa_pieza` y `etapa_entrega`), con las
+que el titular reparte piezas entre colaboradores y recibe sus entregas. No
+toca ninguna tabla existente. Se aplica **antes** de instalar la aplicación
+nueva, en todos los puestos: la anterior ignora las tablas que sobran y la
+nueva no abre una base sin ellas. La vuelta atrás borra las cuatro tablas en
+orden inverso; el script muestra el comando.
+
 ---
 
 ## 4. Cuándo conviene rebasear

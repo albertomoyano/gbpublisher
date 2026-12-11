@@ -605,6 +605,7 @@ End
 Public Sub btnGuardarCambiosEditor_Click()
 
   Dim sContenidoActual As String
+  Dim iAsignada As Integer
 
   ' --- 1. VALIDACIÓN DE ARCHIVO ABIERTO ---
   ' SE REQUIERE UNA RUTA NO VACÍA Y QUE EL ARCHIVO EXISTA EN DISCO
@@ -612,6 +613,21 @@ Public Sub btnGuardarCambiosEditor_Click()
     m_Sonido.sonar("Warning")
     Message.Warning("No hay un archivo válido cargado para guardar.")
     Return
+  Endif
+
+  ' --- 1.B. EL COLABORADOR GUARDA SOLO SUS PIEZAS (SC-122) ---
+  ' LO DEMÁS SE REEMPLAZA AL TRAER Y NO VIAJA EN LA ENTREGA: GUARDARLO SERÍA
+  ' TRABAJO QUE SE PIERDE SIN AVISO
+  If m_InicioCierre.ColaboradorEnCurso Then
+    iAsignada = m_TrabajoCompartido.PiezaAsignada(sRutaArchivoAbierto, m_InicioCierre.IdProyectoEnCurso, m_InicioCierre.IdUsuarioEnCurso)
+    If iAsignada = m_TrabajoCompartido.CONSULTA_ERROR Then Return
+    If iAsignada <> m_TrabajoCompartido.CONSULTA_SI Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("Este archivo no es una de tus piezas: no se guarda." & gb.NewLine & gb.NewLine &
+        "Como colaborador podés guardar solo las piezas que te asignaron." & gb.NewLine &
+        "Lo demás lo trae «Traer lo último» desde el trabajo del titular.")
+      Return
+    Endif
   Endif
 
   ' --- 2. GUARDAR EN DISCO ---
@@ -4914,6 +4930,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   Dim sMotivoInvalido As String
   Dim sNombreProyectoNuevo As String
   Dim sArchivoBiblio As String
+  Dim iColaborador As Integer
 
   ' --- 1. CAPTURAR LA RUTA ELEGIDA EN EL DIÁLOGO ---
   sRutaSeleccionada = Dialog.Path
@@ -5010,12 +5027,21 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
     ' LIBERA Y EL 8 LO VUELVE A TOMAR. LA EXENCIÓN ES ESTRICTA: NO ALCANZA CON
     ' QUE EL PROPIETARIO SEA ESTE USUARIO, TIENE QUE SER EL PROYECTO PREVIO DE
     ' ESTA SESIÓN. IF ANIDADO PORQUE And NO ES SHORT-CIRCUIT (RC-GM-17)
+    ' 6.3.B EL COLABORADOR DE UNA ETAPA ABIERTA (SC-122) ABRE AUNQUE ESTÉ
+    ' OCUPADO, Y NO LO TOMA (APARTADO 8): EL TITULAR TIENE QUE PODER ABRIRLO
+    ' IGUAL. UN ERROR DE LA CONSULTA ABORTA: LEÍDO COMO «NO ES COLABORADOR»
+    ' TOMARÍA EL PROYECTO Y SU PDF DE AVANCE ESCRIBIRÍA PÁGINAS EN LA BASE
+    iColaborador = m_TrabajoCompartido.EsColaboradorEnEtapaAbierta(Contenido["id"], m_InicioCierre.IdUsuarioEnCurso)
+    If iColaborador = m_TrabajoCompartido.CONSULTA_ERROR Then Return False
+
     If Contenido["ocupado"] Then
       If sProyectoPrevio <> sNombreProyectoNuevo Then
-        m_Sonido.sonar("Warning")
-        Message.Warning("El proyecto '" & sNombreProyectoNuevo & "' está ocupado en otra máquina." & gb.NewLine &
-          "Lo puede abrir en modo parcial o espere a que se libere.")
-        Return False
+        If iColaborador <> m_TrabajoCompartido.CONSULTA_SI Then
+          m_Sonido.sonar("Warning")
+          Message.Warning("El proyecto '" & sNombreProyectoNuevo & "' está ocupado en otra máquina." & gb.NewLine &
+            "Lo puede abrir en modo parcial o espere a que se libere.")
+          Return False
+        Endif
       Endif
     Endif
 
@@ -5110,16 +5136,20 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
 
   ' --- 8. INICIALIZAR ESTRUCTURAS Y MARCAR EL PROYECTO COMO OCUPADO ---
   ' SE COMBINA EN UN ÚNICO UPDATE PARA QUE LA OPERACIÓN SEA ATÓMICA
-  ' (ANTES SE HACÍAN DOS UPDATES CON DOS COMMITS, INNECESARIO)
-  Try m_ConexionBD.mConn.Exec(
-    "UPDATE proyectos SET ocupado = 1, usuario_propietario = &1 WHERE id = &2",
-    m_InicioCierre.UsuarioEnCurso, nuevoID)
-  If Error Then
-    m_Sonido.sonar("Error")
-    Message.Error("No se pudo marcar el proyecto como ocupado:" & gb.NewLine &
-      Error.Text & gb.NewLine & gb.NewLine &
-      "Abortando apertura.")
-    Return False
+  ' (ANTES SE HACÍAN DOS UPDATES CON DOS COMMITS, INNECESARIO).
+  ' EL COLABORADOR NO LO TOMA (SC-122): SI LO TOMARA, EL TITULAR NO PODRÍA
+  ' ABRIRLO. id_proyecto_actual SÍ SE ESCRIBE, PARA EL PANEL DE EN LÍNEA
+  If iColaborador <> m_TrabajoCompartido.CONSULTA_SI Then
+    Try m_ConexionBD.mConn.Exec(
+      "UPDATE proyectos SET ocupado = 1, usuario_propietario = &1 WHERE id = &2",
+      m_InicioCierre.UsuarioEnCurso, nuevoID)
+    If Error Then
+      m_Sonido.sonar("Error")
+      Message.Error("No se pudo marcar el proyecto como ocupado:" & gb.NewLine &
+        Error.Text & gb.NewLine & gb.NewLine &
+        "Abortando apertura.")
+      Return False
+    Endif
   Endif
 
   ' REGISTRAR EL PROYECTO ABIERTO COMO PROYECTO ACTUAL DEL USUARIO.
@@ -5157,6 +5187,15 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   m_InicioCierre.NombreProyectoEnCurso = sNombreProyectoNuevo
   m_InicioCierre.RutaProyectoEnCurso = File.Dir(sRutaSeleccionada)
   m_InicioCierre.IdProyectoEnCurso = nuevoID
+  ' DESPUÉS DEL RESET, QUE LO APAGA (SC-122)
+  m_InicioCierre.ColaboradorEnCurso = (iColaborador = m_TrabajoCompartido.CONSULTA_SI)
+  If m_InicioCierre.ColaboradorEnCurso Then
+    m_Sonido.sonar("Info")
+    Message.Info("Abriste el proyecto como colaborador." & gb.NewLine & gb.NewLine &
+      "Podés guardar solo las piezas que te asignaron. Los PDF que compongas" & gb.NewLine &
+      "son de avance: no guardan páginas en la base." & gb.NewLine & gb.NewLine &
+      "Para traer lo último y entregar: Archivo → Trabajo compartido.")
+  Endif
 
   txtProyecto.Text = sRutaSeleccionada
   id_proyecto.Value = nuevoID
