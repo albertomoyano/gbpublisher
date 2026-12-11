@@ -1,0 +1,1706 @@
+' Gambas class file
+
+' ============================================
+' Formulario: FTrabajoCompartido
+' Propósito : «Trabajo compartido» (Archivo). Dos vistas según quién lo abre
+'             (SC-122):
+'             - TITULAR: CON UN PROYECTO ABIERTO QUE NO ES DE COLABORADOR.
+'               ABRE Y CIERRA LA ETAPA, SUMA COLABORADORES (Y LLEVA SU CLAVE
+'               A GITHUB), ASIGNA PIEZAS Y ACEPTA O RECHAZA ENTREGAS POR PIEZA
+'             - COLABORADOR: SIN PROYECTO ABIERTO (PARA EL PRIMER CLON) O CON
+'               EL PROYECTO ABIERTO COMO COLABORADOR. GENERA SU CLAVE, BAJA EL
+'               PROYECTO, TRAE LO ÚLTIMO Y ENTREGA SUS PIEZAS
+'             LA LÓGICA DE LA BASE ESTÁ EN m_TrabajoCompartido (SC-70); git LO
+'             HACE engine/trabajo_compartido.sh, LANZADO ACÁ EN SEGUNDO PLANO
+'             (Exec CON EVENTOS, SIN Wait, GV-17) Y NO POR LA LANZADORA: EL
+'             PRIMER CLON OCURRE SIN PROYECTO, Y POR LO TANTO SIN SU TERMINAL.
+'             LA SALIDA DEL SCRIPT VA A txaRegistro; EL RESULTADO, A UN TSV.
+' ============================================
+
+' --- PESTAÑAS ---
+Private Const PESTANA_MIEMBROS As Integer = 0
+Private Const PESTANA_PIEZAS As Integer = 1
+Private Const PESTANA_ENTREGAS As Integer = 2
+Private Const PESTANA_MI_TRABAJO As Integer = 3
+
+' --- VISTA DEL TITULAR ---
+Private $iIdEtapa As Integer
+Private $sUrl As String
+' FILAS DE LAS GRILLAS Y LOS COMBOS → IDS (LAS GRILLAS SOLO MUESTRAN TEXTO)
+Private $aIdsUsuario As New Integer[]
+Private $aIdsMiembro As New Integer[]
+Private $aClaveMiembro As New String[]
+Private $aPiezasMiembro As New Integer[]
+Private $aIdsAsignable As New Integer[]
+Private $aPiezas As New String[]
+Private $aIdsEntrega As New Integer[]
+Private $aIdsAutor As New Integer[]
+Private $aAutor As New String[]
+Private $aNotaEntrega As New String[]
+' LA ENTREGA IMPORTADA Y SU CONTENIDO POR PIEZA
+Private $iEntregaActual As Integer
+Private $iFilaEntregaActual As Integer
+Private $aFilaPieza As New String[]
+Private $aFilaEstado As New String[]
+Private $aFilaAcepta As New Boolean[]
+
+' --- VISTA DEL COLABORADOR ---
+Private $aCEtapa As New Integer[]
+Private $aCIdProyecto As New Integer[]
+Private $aCNombre As New String[]
+Private $aCUrl As New String[]
+Private $aCClave As New String[]
+
+' --- EL SCRIPT EN CURSO ---
+Private $hProc As Process
+' QUÉ SE LANZÓ: clave, clonar, traer, entregar, importar, aceptar, descartar,
+' diferencias. ProcTC_Kill DESPACHA POR ACÁ
+Private $sAccion As String
+Private $sResultado As String
+Private $sModoTraer As String
+' EL RESUMEN DE UNA ACEPTACIÓN: SE ARMA AL LANZAR Y SE GUARDA AL TERMINAR
+Private $sResumen As String
+Private $sPaquete As String
+Private $sClonDestino As String
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Aplicar la configuración de botones del marco (SC-20)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Open
+' Propósito : ELIGE LA VISTA: TITULAR SI HAY UN PROYECTO ABIERTO QUE NO ES DE
+'             COLABORADOR; COLABORADOR EN LOS OTROS CASOS
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. ESTADO INICIAL ---
+  ' EL FORMULARIO SE REUSA ENTRE APERTURAS: NADA DE LA ANTERIOR QUEDA
+  $sAccion = ""
+  $iIdEtapa = 0
+  $iEntregaActual = 0
+  txaRegistro.Clear()
+  lblEstado.Text = ""
+  DisenarGrillas()
+
+  ' --- 2. LA VISTA ---
+  If m_InicioCierre.RutaProyectoEnCurso <> "" Then
+    If Not m_InicioCierre.ColaboradorEnCurso Then
+      VistaTitular()
+      Return
+    Endif
+  Endif
+  VistaColaborador()
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : NO SE CIERRA CON UN SCRIPT CORRIENDO: SU RESULTADO TIENE QUE
+'             LLEGAR A LA BASE (UNA ENTREGA, UNA ACEPTACIÓN)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Close()
+
+  If ScriptEnCurso() Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Espere a que termine la operación en curso.")
+    Stop Event
+  Endif
+
+End
+
+' ============================================
+' Función   : btnCerrar_Click
+' Propósito : CIERRA EL FORMULARIO (Form_Close FRENA SI HAY UN SCRIPT CORRIENDO)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCerrar_Click()
+
+  Me.Close()
+
+End
+
+' ============================================
+' Función   : DisenarGrillas
+' Propósito : COLUMNAS FIJAS DE LAS CINCO GRILLAS. LA CARGA NO LAS TOCA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub DisenarGrillas()
+
+  ' --- 1. COLABORADORES ---
+  gvMiembros.Columns.Count = 4
+  gvMiembros.Columns[0].Title = "Colaborador"
+  gvMiembros.Columns[0].Width = 220
+  gvMiembros.Columns[1].Title = "Clave"
+  gvMiembros.Columns[1].Width = 260
+  gvMiembros.Columns[2].Title = "Piezas"
+  gvMiembros.Columns[2].Width = 120
+  gvMiembros.Columns[3].Title = "Entregas pendientes"
+  gvMiembros.Columns[3].Width = 180
+
+  ' --- 2. PIEZAS ---
+  gvPiezas.Columns.Count = 2
+  gvPiezas.Columns[0].Title = "Pieza"
+  gvPiezas.Columns[0].Width = 520
+  gvPiezas.Columns[1].Title = "Asignada a"
+  gvPiezas.Columns[1].Width = 260
+
+  ' --- 3. ENTREGAS ---
+  gvEntregas.Columns.Count = 3
+  gvEntregas.Columns[0].Title = "Fecha"
+  gvEntregas.Columns[0].Width = 120
+  gvEntregas.Columns[1].Title = "De"
+  gvEntregas.Columns[1].Width = 100
+  gvEntregas.Columns[2].Title = "KB"
+  gvEntregas.Columns[2].Width = 60
+
+  ' --- 4. CONTENIDO DE UNA ENTREGA ---
+  gvContenido.Columns.Count = 4
+  gvContenido.Columns[0].Title = "Acepta"
+  gvContenido.Columns[0].Width = 60
+  gvContenido.Columns[1].Title = "Pieza"
+  gvContenido.Columns[1].Width = 210
+  gvContenido.Columns[2].Title = "Estado"
+  gvContenido.Columns[2].Width = 170
+  gvContenido.Columns[3].Title = "Con"
+  gvContenido.Columns[3].Width = 300
+
+  ' --- 5. MIS PIEZAS ---
+  gvMisPiezas.Columns.Count = 1
+  gvMisPiezas.Columns[0].Title = "Mis piezas"
+  gvMisPiezas.Columns[0].Width = 800
+
+End
+
+' ============================================================================
+' VISTA DEL TITULAR
+' ============================================================================
+
+' ============================================
+' Función   : VistaTitular
+' Propósito : MUESTRA LAS PESTAÑAS DEL TITULAR Y CARGA LA ETAPA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub VistaTitular()
+
+  ' --- 1. PESTAÑAS ---
+  tsCompartido[PESTANA_MIEMBROS].Visible = True
+  tsCompartido[PESTANA_PIEZAS].Visible = True
+  tsCompartido[PESTANA_ENTREGAS].Visible = True
+  tsCompartido[PESTANA_MI_TRABAJO].Visible = False
+  tsCompartido.Index = PESTANA_MIEMBROS
+  btnAbrirEtapa.Visible = True
+  btnCerrarEtapa.Visible = True
+  lblProyecto.Text = m_InicioCierre.NombreProyectoEnCurso
+
+  ' --- 2. LA ETAPA ---
+  CargarEtapa()
+
+End
+
+' ============================================
+' Función   : CargarEtapa
+' Propósito : LEE LA ETAPA ABIERTA Y HABILITA SEGÚN QUIÉN LA ABRIÓ: SOLO EL
+'             TITULAR LA ADMINISTRA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarEtapa()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rEtapa As Result
+
+  $iIdEtapa = 0
+  $sUrl = ""
+  btnAbrirEtapa.Enabled = False
+  btnCerrarEtapa.Enabled = False
+  tsCompartido.Enabled = False
+
+  ' --- 2. CONSULTA ---
+  rEtapa = m_TrabajoCompartido.EtapaAbierta(m_InicioCierre.IdProyectoEnCurso)
+  If rEtapa = Null Then
+    lblEtapa.Text = "No se pudo leer la etapa"
+    Return
+  Endif
+
+  ' --- 3. SIN ETAPA: SE PUEDE ABRIR ---
+  If Not rEtapa.Available Then
+    lblEtapa.Text = "Sin trabajo compartido"
+    btnAbrirEtapa.Enabled = True
+    LimpiarTitular()
+    Return
+  Endif
+
+  ' --- 4. LA ABRIÓ OTRO: SOLO LO VE ---
+  If rEtapa!id_titular <> m_InicioCierre.IdUsuarioEnCurso Then
+    lblEtapa.Text = "Etapa de " & rEtapa!titular & ": solo el titular la administra"
+    LimpiarTitular()
+    Return
+  Endif
+
+  ' --- 5. ES SUYA ---
+  $iIdEtapa = rEtapa!id_etapa
+  If Not IsNull(rEtapa!url_remoto) Then $sUrl = rEtapa!url_remoto
+  lblEtapa.Text = "Etapa abierta el " & Format(rEtapa!fecha_apertura, "dd/mm/yyyy")
+  btnCerrarEtapa.Enabled = True
+  tsCompartido.Enabled = True
+  CargarMiembros()
+  CargarPiezas()
+  CargarEntregas()
+
+End
+
+' ============================================
+' Función   : LimpiarTitular
+' Propósito : VACÍA LAS GRILLAS DEL TITULAR
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub LimpiarTitular()
+
+  gvMiembros.Rows.Count = 0
+  gvPiezas.Rows.Count = 0
+  gvEntregas.Rows.Count = 0
+  LimpiarContenido()
+
+End
+
+' ============================================
+' Función   : btnAbrirEtapa_Click
+' Propósito : ABRE LA ETAPA CON QUIEN LA ABRE COMO TITULAR. EXIGE UN REMOTO
+'             SSH DE GITHUB: ES LO QUE CLONAN LOS COLABORADORES CON SU CLAVE
+'             DE DESPLIEGUE (GV-250)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAbrirEtapa_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sUrl As String
+
+  ' --- 2. EL REMOTO (GV-178) ---
+  sUrl = m_TrabajoCompartido.UrlRemoto(m_InicioCierre.RutaProyectoEnCurso)
+  If sUrl = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El proyecto todavía no está en GitHub." & gb.NewLine & gb.NewLine &
+      "Empújelo primero con el botón de siempre: los colaboradores bajan el proyecto desde ahí.")
+    Return
+  Endif
+  ' SOLO SSH DE GITHUB: LA CLAVE DE DESPLIEGUE ES SSH, Y EL ENLACE A
+  ' «Deploy keys» SALE DE LA URL
+  If String.Left(sUrl, 15) <> "git@github.com:" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El remoto del proyecto no es una dirección SSH de GitHub:" & gb.NewLine & sUrl)
+    Return
+  Endif
+
+  ' --- 3. CONFIRMAR ---
+  m_Sonido.sonar("Question")
+  If Message.Question("Se abre una etapa de trabajo compartido y usted queda como titular:" & gb.NewLine &
+      "el único que empuja al repositorio y acepta las entregas." & gb.NewLine & gb.NewLine &
+      "¿Abrir la etapa?", "Abrir", "Cancelar") <> 1 Then Return
+
+    ' --- 4. ALTA Y RECARGA ---
+    If Not m_TrabajoCompartido.AbrirEtapa(m_InicioCierre.IdProyectoEnCurso, m_InicioCierre.IdUsuarioEnCurso, sUrl) Then Return
+    CargarEtapa()
+
+End
+
+' ============================================
+' Función   : btnCerrarEtapa_Click
+' Propósito : CIERRA LA ETAPA Y RECUERDA BORRAR LAS CLAVES DE DESPLIEGUE EN
+'             GITHUB, QUE NO VENCEN (GV-250)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCerrarEtapa_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iPendientes As Integer
+  Dim sAviso As String
+
+  ' --- 2. LO QUE QUEDA SIN RESOLVER ---
+  iPendientes = m_TrabajoCompartido.EntregasPendientesDeEtapa($iIdEtapa)
+  If iPendientes = m_TrabajoCompartido.CONSULTA_ERROR Then Return
+  sAviso = "Al cerrar la etapa los colaboradores ya no pueden entregar."
+  If iPendientes > 0 Then sAviso &= gb.NewLine & gb.NewLine & "Hay " & CStr(iPendientes) & " entrega(s) sin resolver: quedan cerradas sin aceptar."
+
+  ' --- 3. CONFIRMAR ---
+  m_Sonido.sonar("Question")
+  If Message.Question(sAviso & gb.NewLine & gb.NewLine & "¿Cerrar la etapa?", "Cerrar la etapa", "Cancelar") <> 1 Then Return
+  If Not m_TrabajoCompartido.CerrarEtapa($iIdEtapa) Then Return
+
+  ' --- 4. LAS CLAVES DE DESPLIEGUE NO VENCEN: HAY QUE BORRARLAS ---
+  m_Sonido.sonar("Info")
+  If Message.Question("Etapa cerrada." & gb.NewLine & gb.NewLine &
+      "Borre en GitHub las claves de despliegue de los colaboradores:" & gb.NewLine &
+      "no vencen, y con ellas se puede seguir bajando el proyecto.", "Abrir GitHub", "Después") = 1 Then
+    AbrirClavesGitHub()
+  Endif
+  CargarEtapa()
+
+End
+
+' ============================================
+' Función   : CargarMiembros
+' Propósito : LLENA LA GRILLA DE COLABORADORES Y LOS DOS COMBOS (LOS QUE SE
+'             PUEDEN SUMAR Y A QUIÉN SE ASIGNA UNA PIEZA)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarMiembros()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rMiembros As Result
+  Dim rUsuarios As Result
+  Dim iFila As Integer
+
+  gvMiembros.Rows.Count = 0
+  $aIdsMiembro.Clear()
+  $aClaveMiembro.Clear()
+  $aPiezasMiembro.Clear()
+  $aIdsAsignable.Clear()
+  cmbAsignarA.Clear()
+  cmbUsuario.Clear()
+  $aIdsUsuario.Clear()
+
+  ' --- 2. COLABORADORES ---
+  rMiembros = m_TrabajoCompartido.Miembros($iIdEtapa)
+  If rMiembros = Null Then Return
+  gvMiembros.Rows.Count = rMiembros.Count
+  iFila = 0
+  For Each rMiembros
+    $aIdsMiembro.Add(rMiembros!id_usuario)
+    $aPiezasMiembro.Add(CInt(rMiembros!piezas))
+    ' NULL CHECK ANIDADO (RC-GM-17): SIN CLAVE TODAVÍA
+    If IsNull(rMiembros!clave_publica) Then
+      $aClaveMiembro.Add("")
+    Else
+      $aClaveMiembro.Add(rMiembros!clave_publica)
+    Endif
+    gvMiembros[iFila, 0].Text = rMiembros!usuario
+    If $aClaveMiembro[iFila] = "" Then
+      gvMiembros[iFila, 1].Text = "Falta: la genera en su equipo"
+    Else
+      gvMiembros[iFila, 1].Text = "Generada: cárguela en GitHub"
+    Endif
+    gvMiembros[iFila, 2].Text = CStr(rMiembros!piezas)
+    gvMiembros[iFila, 3].Text = CStr(rMiembros!pendientes)
+    cmbAsignarA.Add(rMiembros!usuario)
+    $aIdsAsignable.Add(rMiembros!id_usuario)
+    Inc iFila
+  Next
+
+  ' --- 3. LOS QUE SE PUEDEN SUMAR ---
+  rUsuarios = m_TrabajoCompartido.UsuariosDisponibles($iIdEtapa, m_InicioCierre.IdUsuarioEnCurso)
+  If rUsuarios = Null Then Return
+  For Each rUsuarios
+    cmbUsuario.Add(rUsuarios!usuario)
+    $aIdsUsuario.Add(rUsuarios!id)
+  Next
+
+End
+
+' ============================================
+' Función   : FilaElegida
+' Propósito : LA FILA ELEGIDA DE UNA GRILLA, O -1 SI NO HAY (CON AVISO)
+' Parámetros: gvGrilla As GridView; sQue As String — QUÉ HAY QUE ELEGIR
+' Retorna   : Integer — LA FILA, O -1
+' ============================================
+Private Function FilaElegida(gvGrilla As GridView, sQue As String) As Integer
+
+  If gvGrilla.Row < 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info("Elija " & sQue & " en la lista.")
+    Return -1
+  Endif
+
+  Return gvGrilla.Row
+
+End
+
+' ============================================
+' Función   : btnAgregar_Click
+' Propósito : SUMA A LA ETAPA EL USUARIO ELEGIDO EN EL COMBO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAgregar_Click()
+
+  If cmbUsuario.Index < 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info("Elija un usuario para sumar.")
+    Return
+  Endif
+  If Not m_TrabajoCompartido.AgregarMiembro($iIdEtapa, $aIdsUsuario[cmbUsuario.Index]) Then Return
+  CargarMiembros()
+
+End
+
+' ============================================
+' Función   : btnQuitar_Click
+' Propósito : SACA DE LA ETAPA AL COLABORADOR ELEGIDO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnQuitar_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iFila As Integer
+
+  ' --- 2. FILA Y CONFIRMACIÓN ---
+  iFila = FilaElegida(gvMiembros, "un colaborador")
+  If iFila < 0 Then Return
+  m_Sonido.sonar("Question")
+  If Message.Question("¿Quitar a " & gvMiembros[iFila, 0].Text & " de la etapa?", "Quitar", "Cancelar") <> 1 Then Return
+
+  ' --- 3. BAJA ---
+  If Not m_TrabajoCompartido.QuitarMiembro($iIdEtapa, $aIdsMiembro[iFila], $aPiezasMiembro[iFila]) Then Return
+  CargarMiembros()
+
+End
+
+' ============================================
+' Función   : btnCopiarClave_Click
+' Propósito : COPIA LA CLAVE PÚBLICA DEL COLABORADOR ELEGIDO, PARA PEGARLA EN
+'             GITHUB. Clipboard.Copy(Data, [Format]): FIRMA LEÍDA EN gb.gui
+'             (3.19); NO SE USABA EN EL PROYECTO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCopiarClave_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iFila As Integer
+
+  ' --- 2. FILA ---
+  iFila = FilaElegida(gvMiembros, "un colaborador")
+  If iFila < 0 Then Return
+  If $aClaveMiembro[iFila] = "" Then
+    m_Sonido.sonar("Info")
+    Message.Info(gvMiembros[iFila, 0].Text & " todavía no generó su clave." & gb.NewLine &
+      "La genera en su equipo, en Archivo → Trabajo compartido.")
+    Return
+  Endif
+
+  ' --- 3. COPIA ---
+  Try Clipboard.Copy($aClaveMiembro[iFila])
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo copiar la clave:" & gb.NewLine & Error.Text)
+    Return
+  Endif
+  lblEstado.Text = "Clave de " & gvMiembros[iFila, 0].Text & " copiada. Péguela en GitHub sin marcar «Allow write access»."
+
+End
+
+' ============================================
+' Función   : btnAbrirClavesGitHub_Click
+' Propósito : ABRE Settings → Deploy keys DEL REPOSITORIO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAbrirClavesGitHub_Click()
+
+  AbrirClavesGitHub()
+
+End
+
+' ============================================
+' Función   : AbrirClavesGitHub
+' Propósito : ABRE EN EL NAVEGADOR LA PÁGINA DE CLAVES DE DESPLIEGUE. SIN
+'             ESPERA NO INFORMA FALLOS (GV-43): POR ESO LA DIRECCIÓN TAMBIÉN
+'             QUEDA ESCRITA EN EL REGISTRO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub AbrirClavesGitHub()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sDireccion As String
+
+  ' --- 2. LA DIRECCIÓN ---
+  sDireccion = m_TrabajoCompartido.DireccionClavesGitHub($sUrl)
+  If sDireccion = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No se pudo armar la dirección de GitHub desde el remoto:" & gb.NewLine & $sUrl)
+    Return
+  Endif
+
+  ' --- 3. APERTURA ---
+  txaRegistro.Insert(sDireccion & gb.NewLine)
+  Try Desktop.Open(sDireccion)
+
+End
+
+' ============================================
+' Función   : CargarPiezas
+' Propósito : LAS PIEZAS DEL PROYECTO CON SU ASIGNACIÓN
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarPiezas()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim cAsignadas As Collection
+  Dim iFila As Integer
+
+  gvPiezas.Rows.Count = 0
+
+  ' --- 2. DATOS ---
+  cAsignadas = m_TrabajoCompartido.Asignaciones($iIdEtapa)
+  If cAsignadas = Null Then Return
+  $aPiezas = m_TrabajoCompartido.PiezasDelProyecto()
+
+  ' --- 3. GRILLA ---
+  gvPiezas.Rows.Count = $aPiezas.Count
+  For iFila = 0 To $aPiezas.Count - 1
+    gvPiezas[iFila, 0].Text = $aPiezas[iFila]
+    If cAsignadas.Exist($aPiezas[iFila]) Then
+      gvPiezas[iFila, 1].Text = cAsignadas[$aPiezas[iFila]]
+    Else
+      gvPiezas[iFila, 1].Text = ""
+    Endif
+  Next
+
+End
+
+' ============================================
+' Función   : btnAsignar_Click
+' Propósito : ASIGNA LA PIEZA ELEGIDA AL COLABORADOR DEL COMBO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAsignar_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iFila As Integer
+
+  ' --- 2. VALIDACIÓN ---
+  iFila = FilaElegida(gvPiezas, "una pieza")
+  If iFila < 0 Then Return
+  If cmbAsignarA.Index < 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info("Elija a quién asignar la pieza. Si la lista está vacía, sume antes un colaborador.")
+    Return
+  Endif
+
+  ' --- 3. ASIGNACIÓN ---
+  If Not m_TrabajoCompartido.AsignarPieza($iIdEtapa, $aPiezas[iFila], $aIdsAsignable[cmbAsignarA.Index]) Then Return
+  CargarPiezas()
+  CargarMiembros()
+  gvPiezas.Row = iFila
+
+End
+
+' ============================================
+' Función   : btnLiberar_Click
+' Propósito : LA PIEZA ELEGIDA VUELVE A SER SOLO DEL TITULAR
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnLiberar_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iFila As Integer
+
+  ' --- 2. VALIDACIÓN ---
+  iFila = FilaElegida(gvPiezas, "una pieza")
+  If iFila < 0 Then Return
+  If gvPiezas[iFila, 1].Text = "" Then Return
+
+  ' --- 3. LIBERACIÓN ---
+  If Not m_TrabajoCompartido.LiberarPieza($iIdEtapa, $aPiezas[iFila]) Then Return
+  CargarPiezas()
+  CargarMiembros()
+  gvPiezas.Row = iFila
+
+End
+
+' ============================================
+' Función   : CargarEntregas
+' Propósito : LAS ENTREGAS PENDIENTES, LA MÁS VIEJA PRIMERO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarEntregas()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rEntregas As Result
+  Dim iFila As Integer
+
+  gvEntregas.Rows.Count = 0
+  $aIdsEntrega.Clear()
+  $aIdsAutor.Clear()
+  $aAutor.Clear()
+  $aNotaEntrega.Clear()
+  txaNotaEntrega.Clear()
+  LimpiarContenido()
+
+  ' --- 2. CONSULTA ---
+  rEntregas = m_TrabajoCompartido.EntregasPendientes($iIdEtapa)
+  If rEntregas = Null Then Return
+
+  ' --- 3. GRILLA ---
+  gvEntregas.Rows.Count = rEntregas.Count
+  iFila = 0
+  For Each rEntregas
+    $aIdsEntrega.Add(rEntregas!id_entrega)
+    $aIdsAutor.Add(rEntregas!id_usuario)
+    $aAutor.Add(rEntregas!usuario)
+    If IsNull(rEntregas!nota) Then
+      $aNotaEntrega.Add("")
+    Else
+      $aNotaEntrega.Add(rEntregas!nota)
+    Endif
+    gvEntregas[iFila, 0].Text = Format(rEntregas!fecha, "dd/mm hh:nn")
+    gvEntregas[iFila, 1].Text = rEntregas!usuario
+    gvEntregas[iFila, 2].Text = Format(CLong(rEntregas!bytes) / 1024, "0")
+    Inc iFila
+  Next
+  tsCompartido[PESTANA_ENTREGAS].Text = "Entregas (" & CStr(rEntregas.Count) & ")"
+
+End
+
+' ============================================
+' Función   : LimpiarContenido
+' Propósito : VACÍA EL CONTENIDO DE LA ENTREGA ELEGIDA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub LimpiarContenido()
+
+  gvContenido.Rows.Count = 0
+  $aFilaPieza.Clear()
+  $aFilaEstado.Clear()
+  $aFilaAcepta.Clear()
+  $iEntregaActual = 0
+  $iFilaEntregaActual = -1
+
+End
+
+' ============================================
+' Función   : gvEntregas_Click
+' Propósito : AL ELEGIR UNA ENTREGA, MUESTRA SU NOTA Y LA IMPORTA PARA VER
+'             SU CONTENIDO POR PIEZA. IMPORTAR NO MEZCLA NADA: DEJA LA
+'             ENTREGA EN UNA REFERENCIA APARTE (refs/gbp/entregas/<id>)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvEntregas_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iFila As Integer
+  Dim sCarpeta As String
+  Dim aPiezasAutor As String[]
+  Dim aIdentidad As String[]
+
+  ' --- 2. FILA ---
+  If ScriptEnCurso() Then Return
+  iFila = gvEntregas.Row
+  If iFila < 0 Then Return
+  If $aIdsEntrega[iFila] = $iEntregaActual Then Return
+  LimpiarContenido()
+  txaNotaEntrega.Text = $aNotaEntrega[iFila]
+
+  ' --- 3. LO QUE ES DEL AUTOR: SUS PIEZAS Y SU CORREO ---
+  aPiezasAutor = m_TrabajoCompartido.PiezasDe($iIdEtapa, $aIdsAutor[iFila])
+  If aPiezasAutor = Null Then Return
+  aIdentidad = m_TrabajoCompartido.IdentidadGit($aIdsAutor[iFila])
+  If aIdentidad = Null Then Return
+
+  ' --- 4. EL PAQUETE A DISCO, LA LISTA Y EL LANZAMIENTO ---
+  sCarpeta = m_TrabajoCompartido.CarpetaTrabajo()
+  If sCarpeta = "" Then Return
+  $sPaquete = sCarpeta &/ "entrega-" & CStr($aIdsEntrega[iFila]) & ".bundle"
+  If Not m_TrabajoCompartido.BajarPaquete($aIdsEntrega[iFila], $sPaquete) Then Return
+  If Not m_TrabajoCompartido.EscribirLista(aPiezasAutor, sCarpeta &/ "piezas.txt") Then Return
+  $iFilaEntregaActual = iFila
+  Lanzar("importar", [m_InicioCierre.RutaProyectoEnCurso, $sPaquete, CStr($aIdsEntrega[iFila]), aIdentidad[1], sCarpeta &/ "piezas.txt", RutaResultado()])
+
+End
+
+' ============================================
+' Función   : MostrarContenido
+' Propósito : LLENA LA GRILLA DEL CONTENIDO CON EL RESULTADO DE «importar»,
+'             UNA FILA POR PIEZA. VERDE SE MARCA PARA ACEPTAR; AMARILLO NO
+'             (EL TITULAR LA TOCÓ DESPUÉS DE LA BASE DEL COLABORADOR); FUERA
+'             NO SE PUEDE ACEPTAR
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarContenido()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aFilas As String[]
+  Dim aCampos As String[]
+  Dim iFila As Integer
+
+  ' --- 2. AGRUPAR POR PIEZA ---
+  aFilas = m_TrabajoCompartido.ContenidoDeImportacion(m_TrabajoCompartido.LeerResultado($sResultado))
+  $iEntregaActual = $aIdsEntrega[$iFilaEntregaActual]
+
+  ' --- 3. GRILLA ---
+  gvContenido.Rows.Count = aFilas.Count
+  For iFila = 0 To aFilas.Count - 1
+    aCampos = Split(aFilas[iFila], Chr(9))
+    $aFilaPieza.Add(aCampos[0])
+    $aFilaEstado.Add(aCampos[1])
+    $aFilaAcepta.Add(aCampos[1] = "verde")
+    gvContenido[iFila, 1].Text = aCampos[0]
+    gvContenido[iFila, 3].Text = aCampos[2]
+    Select Case aCampos[1]
+      Case "verde"
+        gvContenido[iFila, 2].Text = "Solo la cambió el colaborador"
+        gvContenido[iFila, 2].Background = Color.RGB(200, 240, 200)
+      Case "amarillo"
+        gvContenido[iFila, 2].Text = "Usted también la tocó"
+        gvContenido[iFila, 2].Background = Color.RGB(255, 236, 160)
+      Case Else
+        gvContenido[iFila, 2].Text = "Fuera de su asignación"
+        gvContenido[iFila, 2].Background = Color.RGB(240, 200, 200)
+    End Select
+    PintarAcepta(iFila)
+  Next
+
+End
+
+' ============================================
+' Función   : PintarAcepta
+' Propósito : LA COLUMNA «Acepta» DE UNA FILA
+' Parámetros: iFila As Integer
+' Retorna   : nada
+' ============================================
+Private Sub PintarAcepta(iFila As Integer)
+
+  If $aFilaEstado[iFila] = "fuera" Then
+    gvContenido[iFila, 0].Text = "—"
+  Else If $aFilaAcepta[iFila] Then
+    gvContenido[iFila, 0].Text = "Sí"
+  Else
+    gvContenido[iFila, 0].Text = "No"
+  Endif
+
+End
+
+' ============================================
+' Función   : btnAlternar_Click
+' Propósito : MARCA O DESMARCA LA PIEZA ELEGIDA PARA ACEPTAR
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAlternar_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iFila As Integer
+
+  ' --- 2. FILA ---
+  iFila = FilaElegida(gvContenido, "una pieza de la entrega")
+  If iFila < 0 Then Return
+  ' UN ARCHIVO FUERA DE LA ASIGNACIÓN NO SE ACEPTA (SC-122)
+  If $aFilaEstado[iFila] = "fuera" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Ese archivo no es de las piezas asignadas a quien entregó: no se puede aceptar.")
+    Return
+  Endif
+
+  ' --- 3. ALTERNAR ---
+  $aFilaAcepta[iFila] = Not $aFilaAcepta[iFila]
+  PintarAcepta(iFila)
+
+End
+
+' ============================================
+' Función   : gvContenido_Activate
+' Propósito : EL DOBLE CLIC ALTERNA, COMO EL BOTÓN
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvContenido_Activate()
+
+  btnAlternar_Click()
+
+End
+
+' ============================================
+' Función   : btnVerCambios_Click
+' Propósito : MUESTRA EN EL REGISTRO LOS CAMBIOS DE LA PIEZA ELEGIDA
+'             RESPECTO DE LA BASE DEL COLABORADOR. ES OPCIONAL (SC-122)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnVerCambios_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iFila As Integer
+
+  ' --- 2. FILA ---
+  iFila = FilaElegida(gvContenido, "una pieza de la entrega")
+  If iFila < 0 Then Return
+
+  ' --- 3. LANZAMIENTO ---
+  txaRegistro.Clear()
+  Lanzar("diferencias", [m_InicioCierre.RutaProyectoEnCurso, CStr($iEntregaActual), $aFilaPieza[iFila]])
+
+End
+
+' ============================================
+' Función   : btnAceptar_Click
+' Propósito : ACEPTA LAS PIEZAS MARCADAS: TOMA SUS ARCHIVOS DE LA ENTREGA,
+'             AGREGA EL ASIENTO A LA BITÁCORA Y COMMITEA CON EL COLABORADOR
+'             COMO AUTOR. ANTES PASA EL GUARD DE CAMBIOS SIN GUARDAR (SC-06)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAceptar_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aAceptadas As New String[]
+  Dim aRechazadas As New String[]
+  Dim aIdentidad As String[]
+  Dim sCarpeta As String
+  Dim iFila As Integer
+
+  ' --- 2. VALIDACIÓN ---
+  If $iEntregaActual = 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info("Elija una entrega y espere a que se muestre su contenido.")
+    Return
+  Endif
+  For iFila = 0 To $aFilaPieza.Count - 1
+    If $aFilaAcepta[iFila] Then
+      aAceptadas.Add($aFilaPieza[iFila])
+    Else
+      aRechazadas.Add($aFilaPieza[iFila])
+    Endif
+  Next
+  If aAceptadas.Count = 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info("No hay piezas marcadas para aceptar. Para no aceptar nada use «Rechazar todo».")
+    Return
+  Endif
+
+  ' --- 3. GUARD: EL EDITOR PUEDE TENER ABIERTA UNA DE ESAS PIEZAS (SC-06) ---
+  If Not FMain.ConfirmarDescartarCambios() Then Return
+
+  ' --- 4. LISTAS PARA EL SCRIPT ---
+  aIdentidad = m_TrabajoCompartido.IdentidadGit($aIdsAutor[$iFilaEntregaActual])
+  If aIdentidad = Null Then Return
+  sCarpeta = m_TrabajoCompartido.CarpetaTrabajo()
+  If sCarpeta = "" Then Return
+  If Not m_TrabajoCompartido.EscribirLista(m_TrabajoCompartido.ArchivosDePiezas(aAceptadas), sCarpeta &/ "aceptados.txt") Then Return
+  Try File.Save(sCarpeta &/ "nota.txt", m_TrabajoCompartido.TextoBitacora($aAutor[$iFilaEntregaActual], $iEntregaActual, $aNotaEntrega[$iFilaEntregaActual], aAceptadas, aRechazadas))
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo preparar la nota:" & gb.NewLine & Error.Text)
+    Return
+  Endif
+
+  ' --- 5. LANZAMIENTO ---
+  ' EL .md PRINCIPAL ESTÁ EN LA RAÍZ Y SE LLAMA COMO EL PROYECTO (l-ALGO.md)
+  $sResumen = "Aceptado: " & aAceptadas.Join(", ") & "."
+  If aRechazadas.Count > 0 Then $sResumen &= " No aceptado: " & aRechazadas.Join(", ") & "."
+  Lanzar("aceptar", [m_InicioCierre.RutaProyectoEnCurso, CStr($iEntregaActual), m_TrabajoCompartido.AutorGit(aIdentidad), sCarpeta &/ "aceptados.txt", sCarpeta &/ "nota.txt", m_InicioCierre.NombreProyectoEnCurso])
+
+End
+
+' ============================================
+' Función   : btnRechazar_Click
+' Propósito : NO ACEPTA NADA DE LA ENTREGA: SE DESCARTA SU REFERENCIA Y QUEDA
+'             RESUELTA. NO SE ESCRIBE EN LA BITÁCORA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnRechazar_Click()
+
+  ' --- 1. VALIDACIÓN ---
+  If gvEntregas.Row < 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info("Elija una entrega.")
+    Return
+  Endif
+  m_Sonido.sonar("Question")
+  If Message.Question("¿Rechazar toda la entrega de " & $aAutor[gvEntregas.Row] & "?" & gb.NewLine &
+      "Su trabajo sigue en su equipo: puede volver a entregar.", "Rechazar", "Cancelar") <> 1 Then Return
+
+    ' --- 2. LANZAMIENTO ---
+    $iFilaEntregaActual = gvEntregas.Row
+    Lanzar("descartar", [m_InicioCierre.RutaProyectoEnCurso, CStr($aIdsEntrega[gvEntregas.Row])])
+
+End
+
+' ============================================================================
+' VISTA DEL COLABORADOR
+' ============================================================================
+
+' ============================================
+' Función   : VistaColaborador
+' Propósito : MUESTRA SOLO «Mi trabajo» Y CARGA LAS ETAPAS DONDE EL USUARIO
+'             ES COLABORADOR
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub VistaColaborador()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rEtapas As Result
+  Dim iElegida As Integer
+
+  ' --- 2. PESTAÑAS ---
+  tsCompartido[PESTANA_MI_TRABAJO].Visible = True
+  tsCompartido.Index = PESTANA_MI_TRABAJO
+  tsCompartido[PESTANA_MIEMBROS].Visible = False
+  tsCompartido[PESTANA_PIEZAS].Visible = False
+  tsCompartido[PESTANA_ENTREGAS].Visible = False
+  btnAbrirEtapa.Visible = False
+  btnCerrarEtapa.Visible = False
+  lblEtapa.Text = ""
+  If m_InicioCierre.ColaboradorEnCurso Then
+    lblProyecto.Text = m_InicioCierre.NombreProyectoEnCurso & " (colaborador)"
+  Else
+    lblProyecto.Text = "Sin proyecto abierto"
+  Endif
+
+  ' --- 3. MIS ETAPAS ---
+  cmbEtapa.Clear()
+  $aCEtapa.Clear()
+  $aCIdProyecto.Clear()
+  $aCNombre.Clear()
+  $aCUrl.Clear()
+  $aCClave.Clear()
+  rEtapas = m_TrabajoCompartido.EtapasDelColaborador(m_InicioCierre.IdUsuarioEnCurso)
+  If rEtapas = Null Then Return
+  iElegida = -1
+  For Each rEtapas
+    $aCEtapa.Add(rEtapas!id_etapa)
+    $aCIdProyecto.Add(rEtapas!id_proyecto)
+    $aCNombre.Add(rEtapas!nombre)
+    If IsNull(rEtapas!url_remoto) Then
+      $aCUrl.Add("")
+    Else
+      $aCUrl.Add(rEtapas!url_remoto)
+    Endif
+    If IsNull(rEtapas!clave_publica) Then
+      $aCClave.Add("")
+    Else
+      $aCClave.Add(rEtapas!clave_publica)
+    Endif
+    cmbEtapa.Add(rEtapas!nombre & " · titular: " & rEtapas!titular)
+    If rEtapas!id_proyecto = m_InicioCierre.IdProyectoEnCurso Then iElegida = $aCEtapa.Count - 1
+  Next
+
+  ' --- 4. SIN ETAPAS ---
+  If $aCEtapa.Count = 0 Then
+    lblBase.Text = "No participa de ningún trabajo compartido abierto."
+    HabilitarColaborador(-1)
+    Return
+  Endif
+
+  ' --- 5. CON EL PROYECTO ABIERTO COMO COLABORADOR, ES ESE Y NO OTRO ---
+  If m_InicioCierre.ColaboradorEnCurso Then
+    If iElegida < 0 Then
+      lblBase.Text = "La etapa de este proyecto ya no está abierta."
+      cmbEtapa.Enabled = False
+      HabilitarColaborador(-1)
+      Return
+    Endif
+    cmbEtapa.Index = iElegida
+    cmbEtapa.Enabled = False
+  Else
+    cmbEtapa.Enabled = True
+    cmbEtapa.Index = 0
+  Endif
+  MostrarEtapaColaborador()
+
+End
+
+' ============================================
+' Función   : cmbEtapa_Click
+' Propósito : AL ELEGIR OTRO PROYECTO, MUESTRA SU CLAVE Y SUS PIEZAS
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub cmbEtapa_Click()
+
+  MostrarEtapaColaborador()
+
+End
+
+' ============================================
+' Función   : EtapaElegida
+' Propósito : EL ÍNDICE DE LA ETAPA ELEGIDA EN EL COMBO, O -1
+' Parámetros: ninguno
+' Retorna   : Integer
+' ============================================
+Private Function EtapaElegida() As Integer
+
+  If cmbEtapa.Index < 0 Then Return -1
+  If cmbEtapa.Index >= $aCEtapa.Count Then Return -1
+  Return cmbEtapa.Index
+
+End
+
+' ============================================
+' Función   : EnSuProyecto
+' Propósito : DICE SI EL PROYECTO ABIERTO ES EL DE LA ETAPA ELEGIDA, ABIERTO
+'             COMO COLABORADOR: TRAER Y ENTREGAR LO NECESITAN
+' Parámetros: iEtapa As Integer — ÍNDICE EN EL COMBO
+' Retorna   : Boolean
+' ============================================
+Private Function EnSuProyecto(iEtapa As Integer) As Boolean
+
+  If iEtapa < 0 Then Return False
+  If Not m_InicioCierre.ColaboradorEnCurso Then Return False
+  Return $aCIdProyecto[iEtapa] = m_InicioCierre.IdProyectoEnCurso
+
+End
+
+' ============================================
+' Función   : MostrarEtapaColaborador
+' Propósito : LA CLAVE, LAS PIEZAS Y LA BASE DE LA ETAPA ELEGIDA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarEtapaColaborador()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iEtapa As Integer
+  Dim aMias As String[]
+  Dim iFila As Integer
+  Dim sBase As String
+
+  gvMisPiezas.Rows.Count = 0
+  txtClavePublica.Text = ""
+  iEtapa = EtapaElegida()
+  If iEtapa < 0 Then
+    HabilitarColaborador(-1)
+    Return
+  Endif
+
+  ' --- 2. LA CLAVE PÚBLICA: LA DE LA BASE ---
+  txtClavePublica.Text = $aCClave[iEtapa]
+
+  ' --- 3. MIS PIEZAS ---
+  aMias = m_TrabajoCompartido.PiezasDe($aCEtapa[iEtapa], m_InicioCierre.IdUsuarioEnCurso)
+  If aMias <> Null Then
+    gvMisPiezas.Rows.Count = aMias.Count
+    For iFila = 0 To aMias.Count - 1
+      gvMisPiezas[iFila, 0].Text = aMias[iFila]
+    Next
+  Endif
+
+  ' --- 4. LA BASE: QUÉ VERSIÓN DEL TITULAR TIENE ---
+  If EnSuProyecto(iEtapa) Then
+    sBase = m_TrabajoCompartido.DescripcionBase(m_InicioCierre.RutaProyectoEnCurso)
+    If sBase = "" Then
+      lblBase.Text = "Esta copia no se bajó desde aquí: no se puede traer ni entregar."
+    Else
+      lblBase.Text = "Versión del titular: " & sBase
+    Endif
+  Else If $aCClave[iEtapa] = "" Then
+    lblBase.Text = "Primero genere su clave; el titular la carga en GitHub."
+  Else
+    lblBase.Text = "Para traer y entregar, abra el proyecto bajado (Archivo → Abrir)."
+  Endif
+
+  HabilitarColaborador(iEtapa)
+
+End
+
+' ============================================
+' Función   : HabilitarColaborador
+' Propósito : QUÉ SE PUEDE HACER CON LA ETAPA ELEGIDA. BAJAR EL PROYECTO, SIN
+'             PROYECTO ABIERTO; TRAER Y ENTREGAR, CON EL SUYO ABIERTO Y
+'             BAJADO DESDE ACÁ (TIENE BASE)
+' Parámetros: iEtapa As Integer — ÍNDICE EN EL COMBO, O -1
+' Retorna   : nada
+' ============================================
+Private Sub HabilitarColaborador(iEtapa As Integer)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim bEnSuProyecto As Boolean
+  Dim bConBase As Boolean
+
+  ' --- 2. SIN ETAPA, NADA ---
+  If iEtapa < 0 Then
+    btnGenerarClave.Enabled = False
+    btnCopiarMiClave.Enabled = False
+    btnClonar.Enabled = False
+    btnTraer.Enabled = False
+    btnEntregar.Enabled = False
+    txaNota.Enabled = False
+    Return
+  Endif
+
+  ' --- 3. SEGÚN DÓNDE ESTÁ ---
+  bEnSuProyecto = EnSuProyecto(iEtapa)
+  bConBase = False
+  If bEnSuProyecto Then bConBase = (m_TrabajoCompartido.DescripcionBase(m_InicioCierre.RutaProyectoEnCurso) <> "")
+  btnGenerarClave.Enabled = ($aCClave[iEtapa] = "")
+  btnCopiarMiClave.Enabled = ($aCClave[iEtapa] <> "")
+  btnClonar.Enabled = (m_InicioCierre.RutaProyectoEnCurso = "") And ($aCClave[iEtapa] <> "")
+  btnTraer.Enabled = bConBase
+  btnEntregar.Enabled = bConBase
+  txaNota.Enabled = bConBase
+
+End
+
+' ============================================
+' Función   : btnGenerarClave_Click
+' Propósito : GENERA LA CLAVE DE DESPLIEGUE DE ESTE PROYECTO EN ESTE EQUIPO
+'             (SIN FRASE DE PASO: LA USA UN PROCESO SIN TERMINAL). LA PARTE
+'             PÚBLICA VA A LA BASE AL TERMINAR
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnGenerarClave_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iEtapa As Integer
+
+  iEtapa = EtapaElegida()
+  If iEtapa < 0 Then Return
+
+  ' --- 2. LANZAMIENTO ---
+  ' SI LA CLAVE YA EXISTE EN EL EQUIPO, EL SCRIPT NO LA PISA: SOLO SE SUBE
+  Lanzar("clave", [m_TrabajoCompartido.RutaClave($aCNombre[iEtapa])])
+
+End
+
+' ============================================
+' Función   : btnCopiarMiClave_Click
+' Propósito : COPIA LA CLAVE PÚBLICA PROPIA, POR SI EL TITULAR LA PIDE APARTE
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCopiarMiClave_Click()
+
+  If txtClavePublica.Text = "" Then Return
+  Try Clipboard.Copy(txtClavePublica.Text)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo copiar la clave:" & gb.NewLine & Error.Text)
+    Return
+  Endif
+  lblEstado.Text = "Clave copiada."
+
+End
+
+' ============================================
+' Función   : btnClonar_Click
+' Propósito : BAJA EL PROYECTO DEL TITULAR POR PRIMERA VEZ, CON LA CLAVE DE
+'             DESPLIEGUE, A UNA CARPETA NUEVA CON EL NOMBRE DEL PROYECTO. LA
+'             IDENTIDAD DE git QUEDA EN EL REPOSITORIO, DESDE usuarios
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnClonar_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iEtapa As Integer
+  Dim aIdentidad As String[]
+
+  ' --- 2. VALIDACIÓN ---
+  iEtapa = EtapaElegida()
+  If iEtapa < 0 Then Return
+  If $aCUrl[iEtapa] = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("La etapa no tiene la dirección del repositorio del titular.")
+    Return
+  Endif
+  aIdentidad = m_TrabajoCompartido.IdentidadGit(m_InicioCierre.IdUsuarioEnCurso)
+  If aIdentidad = Null Then Return
+
+  ' --- 3. DÓNDE: LA CARPETA ELEGIDA, Y ADENTRO UNA NUEVA CON EL NOMBRE ---
+  Dialog.Title = "Carpeta donde bajar el proyecto"
+  Dialog.Path = User.Home
+  If Dialog.SelectDirectory() Then Return
+  $sClonDestino = Dialog.Path &/ File.BaseName($aCNombre[iEtapa])
+  If Exist($sClonDestino) Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Ya existe la carpeta:" & gb.NewLine & $sClonDestino & gb.NewLine & gb.NewLine & "Elija otro lugar.")
+    Return
+  Endif
+
+  ' --- 4. LANZAMIENTO ---
+  Lanzar("clonar", [$aCUrl[iEtapa], $sClonDestino, m_TrabajoCompartido.RutaClave($aCNombre[iEtapa]), aIdentidad[0], aIdentidad[1]])
+
+End
+
+' ============================================
+' Función   : btnTraer_Click
+' Propósito : TRAE LO ÚLTIMO DEL TITULAR SIN TOCAR LO PROPIO. PRIMERO EN MODO
+'             «revisar»: SI HAY ALGO QUE DECIDIR, EL SCRIPT NO CAMBIA NADA Y
+'             SE PREGUNTA (ProcTC_Kill). ANTES PASA EL GUARD DE CAMBIOS SIN
+'             GUARDAR (SC-06): EL DISCO VA A CAMBIAR
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnTraer_Click()
+
+  If Not FMain.ConfirmarDescartarCambios() Then Return
+  LanzarTraer("revisar")
+
+End
+
+' ============================================
+' Función   : LanzarTraer
+' Propósito : ESCRIBE LA LISTA DE PIEZAS PROPIAS Y LANZA «traer» EN UN MODO
+' Parámetros: sModo As String — revisar, conservar O remoto
+' Retorna   : nada
+' ============================================
+Private Sub LanzarTraer(sModo As String)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iEtapa As Integer
+  Dim aMias As String[]
+  Dim sCarpeta As String
+
+  ' --- 2. LISTA ---
+  iEtapa = EtapaElegida()
+  If iEtapa < 0 Then Return
+  aMias = m_TrabajoCompartido.PiezasDe($aCEtapa[iEtapa], m_InicioCierre.IdUsuarioEnCurso)
+  If aMias = Null Then Return
+  sCarpeta = m_TrabajoCompartido.CarpetaTrabajo()
+  If sCarpeta = "" Then Return
+  If Not m_TrabajoCompartido.EscribirLista(aMias, sCarpeta &/ "piezas.txt") Then Return
+
+  ' --- 3. LANZAMIENTO ---
+  $sModoTraer = sModo
+  Lanzar("traer", [m_InicioCierre.RutaProyectoEnCurso, sCarpeta &/ "piezas.txt", sModo, RutaResultado()])
+
+End
+
+' ============================================
+' Función   : btnEntregar_Click
+' Propósito : ARMA LA ENTREGA (SUS PIEZAS, CUADROS E IMÁGENES CAMBIADOS) Y LA
+'             SUBE A LA BASE CON LA NOTA. EL SCRIPT NO TOCA LA COPIA DE
+'             TRABAJO. ANTES PASA EL GUARD (SC-06): LO NO GUARDADO NO VIAJA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnEntregar_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iEtapa As Integer
+  Dim aMias As String[]
+  Dim sCarpeta As String
+
+  ' --- 2. GUARD Y LISTA ---
+  If Not FMain.ConfirmarDescartarCambios() Then Return
+  iEtapa = EtapaElegida()
+  If iEtapa < 0 Then Return
+  aMias = m_TrabajoCompartido.PiezasDe($aCEtapa[iEtapa], m_InicioCierre.IdUsuarioEnCurso)
+  If aMias = Null Then Return
+  If aMias.Count = 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info("No tiene piezas asignadas en este proyecto.")
+    Return
+  Endif
+  sCarpeta = m_TrabajoCompartido.CarpetaTrabajo()
+  If sCarpeta = "" Then Return
+  If Not m_TrabajoCompartido.EscribirLista(aMias, sCarpeta &/ "piezas.txt") Then Return
+
+  ' --- 3. LANZAMIENTO ---
+  $sPaquete = sCarpeta &/ "mi-entrega.bundle"
+  Lanzar("entregar", [m_InicioCierre.RutaProyectoEnCurso, sCarpeta &/ "piezas.txt", $sPaquete, RutaResultado()])
+
+End
+
+' ============================================================================
+' EL SCRIPT EN SEGUNDO PLANO
+' ============================================================================
+
+' ============================================
+' Función   : RutaResultado
+' Propósito : EL TSV DONDE EL SCRIPT DEJA SU RESULTADO (SC-13, CRITERIO 2)
+' Parámetros: ninguno
+' Retorna   : String — RUTA ABSOLUTA (LA CARPETA LA CREÓ CarpetaTrabajo)
+' ============================================
+Private Function RutaResultado() As String
+
+  $sResultado = m_TrabajoCompartido.CarpetaTrabajo() &/ "resultado.tsv"
+  Return $sResultado
+
+End
+
+' ============================================
+' Función   : ScriptEnCurso
+' Propósito : DICE SI HAY UN SCRIPT CORRIENDO
+' Parámetros: ninguno
+' Retorna   : Boolean
+' ============================================
+Private Function ScriptEnCurso() As Boolean
+
+  If Not Object.IsValid($hProc) Then Return False
+  Return $hProc.State = Process.Running
+
+End
+
+' ============================================
+' Función   : Lanzar
+' Propósito : LANZA engine/trabajo_compartido.sh CON UN SUBCOMANDO, EN
+'             SEGUNDO PLANO. Exec CON ARRAY, NUNCA Shell (SC-05); bash
+'             EXPLÍCITO, COMO LA LANZADORA. MIENTRAS CORRE, LAS PESTAÑAS Y LA
+'             ETAPA QUEDAN DESHABILITADAS
+' Parámetros: sAccion As String — EL SUBCOMANDO
+'             aArgumentos As String[] — SUS ARGUMENTOS (NINGUNO VACÍO, SC-53)
+' Retorna   : nada
+' ============================================
+Private Sub Lanzar(sAccion As String, aArgumentos As String[])
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aComando As New String[]
+  Dim sArgumento As String
+
+  ' --- 2. UNO POR VEZ ---
+  If ScriptEnCurso() Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Espere a que termine la operación en curso.")
+    Return
+  Endif
+
+  ' --- 3. EL COMANDO ---
+  aComando.Add("bash")
+  aComando.Add(m_TrabajoCompartido.RutaScript())
+  aComando.Add(sAccion)
+  For Each sArgumento In aArgumentos
+    aComando.Add(sArgumento)
+  Next
+
+  ' --- 4. LANZAMIENTO ---
+  $sAccion = sAccion
+  If sAccion <> "diferencias" Then txaRegistro.Insert(gb.NewLine & "» " & sAccion & gb.NewLine)
+  lblEstado.Text = "Trabajando…"
+  tsCompartido.Enabled = False
+  hbxEtapa.Enabled = False
+  Try $hProc = Exec aComando For Read As "ProcTC"
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo lanzar el script:" & gb.NewLine & Error.Text)
+    Terminado()
+  Endif
+
+End
+
+' ============================================
+' Función   : ProcTC_Read
+' Propósito : LA SALIDA DEL SCRIPT, AL REGISTRO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ProcTC_Read()
+
+  ' --- 1. ACUMULAR ---
+  Dim sTrozo As String
+
+  Try sTrozo = Read #Last, -4096
+  If Not Error Then
+    txaRegistro.Insert(sTrozo)
+    txaRegistro.EnsureVisible()
+  Endif
+
+End
+
+' ============================================
+' Función   : ProcTC_Error
+' Propósito : LOS ERRORES DEL SCRIPT (morir ESCRIBE EN stderr), AL REGISTRO.
+'             LA FIRMA CON PARÁMETRO ES LA VERIFICADA EN m_AuditarJats
+' Parámetros: sDatos As String — TROZO DE stderr
+' Retorna   : nada
+' ============================================
+Public Sub ProcTC_Error(sDatos As String)
+
+  txaRegistro.Insert(sDatos)
+  txaRegistro.EnsureVisible()
+
+End
+
+' ============================================
+' Función   : Terminado
+' Propósito : VUELVE A HABILITAR EL FORMULARIO
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Terminado()
+
+  $sAccion = ""
+  lblEstado.Text = ""
+  hbxEtapa.Enabled = True
+  ' EL TITULAR SIN ETAPA PROPIA NO TIENE PESTAÑAS HABILITADAS
+  If tsCompartido[PESTANA_MI_TRABAJO].Visible Then
+    tsCompartido.Enabled = True
+  Else
+    tsCompartido.Enabled = ($iIdEtapa > 0)
+  Endif
+
+End
+
+' ============================================
+' Función   : ProcTC_Kill
+' Propósito : AL TERMINAR EL SCRIPT, DESPACHA SEGÚN LO QUE SE LANZÓ CON SU
+'             CÓDIGO (0 HECHO, 3 HECHO CON AVISOS O ALGO QUE DECIDIR, 1 NO)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ProcTC_Kill()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iCodigo As Integer
+  Dim sAccion As String
+
+  iCodigo = Last.Value
+  sAccion = $sAccion
+  Terminado()
+
+  ' --- 2. DESPACHO ---
+  Select Case sAccion
+    Case "clave"
+      AlTerminarClave(iCodigo)
+    Case "clonar"
+      AlTerminarClonar(iCodigo)
+    Case "traer"
+      AlTerminarTraer(iCodigo)
+    Case "entregar"
+      AlTerminarEntregar(iCodigo)
+    Case "importar"
+      AlTerminarImportar(iCodigo)
+    Case "aceptar"
+      AlTerminarAceptar(iCodigo)
+    Case "descartar"
+      AlTerminarDescartar(iCodigo)
+    Case "diferencias"
+      If iCodigo <> m_Lanzadora.SALIDA_OK Then lblEstado.Text = "No se pudieron mostrar los cambios."
+  End Select
+
+End
+
+' ============================================
+' Función   : AlTerminarClave
+' Propósito : SUBE A LA BASE LA PARTE PÚBLICA DE LA CLAVE RECIÉN GENERADA
+' Parámetros: iCodigo As Integer — CÓDIGO DEL SCRIPT
+' Retorna   : nada
+' ============================================
+Private Sub AlTerminarClave(iCodigo As Integer)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iEtapa As Integer
+  Dim sPublica As String
+
+  ' --- 2. RESULTADO ---
+  If iCodigo = m_Lanzadora.SALIDA_FALLO Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo generar la clave. El motivo está en el registro.")
+    Return
+  Endif
+  iEtapa = EtapaElegida()
+  If iEtapa < 0 Then Return
+  Try sPublica = Trim(File.Load(m_TrabajoCompartido.RutaClave($aCNombre[iEtapa]) & ".pub"))
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer la clave pública:" & gb.NewLine & Error.Text)
+    Return
+  Endif
+
+  ' --- 3. A LA BASE ---
+  If Not m_TrabajoCompartido.GuardarClavePublica($aCEtapa[iEtapa], m_InicioCierre.IdUsuarioEnCurso, sPublica) Then Return
+  $aCClave[iEtapa] = sPublica
+  MostrarEtapaColaborador()
+  m_Sonido.sonar("Info")
+  Message.Info("Clave generada." & gb.NewLine & gb.NewLine &
+    "Avísele al titular: la ve en su lista de colaboradores y la carga en GitHub." & gb.NewLine &
+    "Cuando la haya cargado, baje el proyecto.")
+
+End
+
+' ============================================
+' Función   : AlTerminarClonar
+' Propósito : INFORMA DÓNDE QUEDÓ EL PROYECTO Y CÓMO ABRIRLO
+' Parámetros: iCodigo As Integer — CÓDIGO DEL SCRIPT
+' Retorna   : nada
+' ============================================
+Private Sub AlTerminarClonar(iCodigo As Integer)
+
+  If iCodigo = m_Lanzadora.SALIDA_FALLO Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo bajar el proyecto. El motivo está en el registro." & gb.NewLine & gb.NewLine &
+      "Si dice que no hay permiso, el titular todavía no cargó la clave en GitHub.")
+    Return
+  Endif
+  m_Sonido.sonar("Info")
+  Message.Info("Proyecto bajado en:" & gb.NewLine & $sClonDestino & gb.NewLine & gb.NewLine &
+    "Ábralo con Archivo → Abrir, eligiendo el .md principal de esa carpeta." & gb.NewLine &
+    "Se abre como colaborador: guarda solo sus piezas.")
+
+End
+
+' ============================================
+' Función   : AlTerminarTraer
+' Propósito : SI EL MODO «revisar» ENCONTRÓ ALGO QUE DECIDIR, PREGUNTA QUÉ
+'             VERSIÓN QUEDA Y RELANZA; SI SE APLICÓ, RECARGA EL EDITOR (SC-18)
+' Parámetros: iCodigo As Integer — CÓDIGO DEL SCRIPT
+' Retorna   : nada
+' ============================================
+Private Sub AlTerminarTraer(iCodigo As Integer)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aLineas As String[]
+  Dim aConflictos As String[]
+  Dim aChoques As String[]
+  Dim sDetalle As String
+  Dim iRespuesta As Integer
+
+  ' --- 2. NO SE PUDO ---
+  If iCodigo = m_Lanzadora.SALIDA_FALLO Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo traer lo último. El motivo está en el registro.")
+    Return
+  Endif
+
+  ' --- 3. ¿SE APLICÓ? EL SCRIPT ESCRIBE «base» SOLO SI LA COPIA QUEDÓ AL DÍA ---
+  aLineas = m_TrabajoCompartido.LeerResultado($sResultado)
+  aConflictos = m_TrabajoCompartido.FilasDeResultado(aLineas, "conflicto_pieza")
+  aChoques = m_TrabajoCompartido.FilasDeResultado(aLineas, "choque_imagen")
+  If m_TrabajoCompartido.ValorResultado(aLineas, "base") = "" Then
+    ' MODO revisar CON ALGO QUE DECIDIR: NO SE CAMBIÓ NADA
+    sDetalle = ""
+    If aConflictos.Count > 0 Then sDetalle &= "El titular también cambió:" & gb.NewLine & "  " & aConflictos.Join(gb.NewLine & "  ") & gb.NewLine & gb.NewLine
+    If aChoques.Count > 0 Then sDetalle &= "Trae un archivo con el mismo nombre que uno nuevo suyo:" & gb.NewLine & "  " & aChoques.Join(gb.NewLine & "  ") & gb.NewLine & gb.NewLine
+    m_Sonido.sonar("Question")
+    iRespuesta = Message.Question(sDetalle & "¿Qué versión queda en esos archivos?", "La mía", "La del titular", "Cancelar")
+    Select Case iRespuesta
+      Case 1
+        LanzarTraer("conservar")
+      Case 2
+        LanzarTraer("remoto")
+    End Select
+    Return
+  Endif
+
+  ' --- 4. SE APLICÓ: EL EDITOR PUEDE TENER UN ARCHIVO QUE CAMBIÓ EN DISCO (SC-18) ---
+  FMain.RecargarArchivoAbierto()
+  MostrarEtapaColaborador()
+  m_Sonido.sonar("Info")
+  If aLineas.Find("sin_novedades") >= 0 Then
+    lblEstado.Text = "No había novedades del titular."
+  Else
+    lblEstado.Text = "Copia al día con el titular; sus piezas siguen como estaban."
+  Endif
+
+End
+
+' ============================================
+' Función   : AlTerminarEntregar
+' Propósito : SUBE EL PAQUETE A LA BASE CON LA NOTA
+' Parámetros: iCodigo As Integer — CÓDIGO DEL SCRIPT
+' Retorna   : nada
+' ============================================
+Private Sub AlTerminarEntregar(iCodigo As Integer)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aLineas As String[]
+  Dim iEtapa As Integer
+  Dim aArchivos As String[]
+
+  ' --- 2. RESULTADO DEL SCRIPT ---
+  If iCodigo = m_Lanzadora.SALIDA_FALLO Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo armar la entrega. El motivo está en el registro.")
+    Return
+  Endif
+  If iCodigo = m_Lanzadora.SALIDA_AVISOS Then
+    m_Sonido.sonar("Info")
+    Message.Info("No hay nada que entregar: sus piezas están igual que en la última versión traída.")
+    Return
+  Endif
+  aLineas = m_TrabajoCompartido.LeerResultado($sResultado)
+  aArchivos = m_TrabajoCompartido.FilasDeResultado(aLineas, "archivo")
+
+  ' --- 3. A LA BASE ---
+  iEtapa = EtapaElegida()
+  If iEtapa < 0 Then Return
+  If Not m_TrabajoCompartido.RegistrarEntrega($aCEtapa[iEtapa], m_InicioCierre.IdUsuarioEnCurso, Trim(txaNota.Text), m_TrabajoCompartido.ValorResultado(aLineas, "base"), $sPaquete) Then Return
+  txaNota.Clear()
+  m_Sonido.sonar("Info")
+  Message.Info("Entrega enviada al titular: " & CStr(aArchivos.Count) & " archivo(s)." & gb.NewLine & gb.NewLine &
+    "Puede seguir trabajando; si vuelve a entregar, va todo lo cambiado desde la última versión traída.")
+
+End
+
+' ============================================
+' Función   : AlTerminarImportar
+' Propósito : MUESTRA EL CONTENIDO DE LA ENTREGA IMPORTADA
+' Parámetros: iCodigo As Integer — CÓDIGO DEL SCRIPT (3: HAY ARCHIVOS FUERA)
+' Retorna   : nada
+' ============================================
+Private Sub AlTerminarImportar(iCodigo As Integer)
+
+  If iCodigo = m_Lanzadora.SALIDA_FALLO Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo abrir la entrega. El motivo está en el registro." & gb.NewLine & gb.NewLine &
+      "Si falta la base, empuje el proyecto y pídale al colaborador que traiga lo último y vuelva a entregar.")
+    Return
+  Endif
+  MostrarContenido()
+
+End
+
+' ============================================
+' Función   : AlTerminarAceptar
+' Propósito : MARCA LA ENTREGA COMO RESUELTA, RECARGA EL EDITOR (SC-18) Y
+'             RECUERDA EMPUJAR: SIN EMPUJE EL COLABORADOR NO LO VE
+' Parámetros: iCodigo As Integer — CÓDIGO DEL SCRIPT
+' Retorna   : nada
+' ============================================
+Private Sub AlTerminarAceptar(iCodigo As Integer)
+
+  If iCodigo = m_Lanzadora.SALIDA_FALLO Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se aceptó la entrega. El motivo está en el registro; la entrega sigue pendiente.")
+    Return
+  Endif
+  ' EL RESUMEN SE ARMÓ AL LANZAR (btnAceptar_Click)
+  If Not m_TrabajoCompartido.ResolverEntrega($iEntregaActual, $sResumen) Then Return
+  FMain.RecargarArchivoAbierto()
+  CargarEntregas()
+  CargarMiembros()
+  m_Sonido.sonar("Info")
+  Message.Info("Entrega aceptada y commiteada a nombre del colaborador." & gb.NewLine & gb.NewLine &
+    "Empuje el proyecto con el botón de siempre para que le llegue cuando traiga lo último.")
+
+End
+
+' ============================================
+' Función   : AlTerminarDescartar
+' Propósito : MARCA LA ENTREGA RECHAZADA COMO RESUELTA. EL SCRIPT NO FALLA SI
+'             LA ENTREGA NO ESTABA IMPORTADA: SOLO BORRA SU REFERENCIA
+' Parámetros: iCodigo As Integer — CÓDIGO DEL SCRIPT
+' Retorna   : nada
+' ============================================
+Private Sub AlTerminarDescartar(iCodigo As Integer)
+
+  If iCodigo = m_Lanzadora.SALIDA_FALLO Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo descartar la entrega. El motivo está en el registro.")
+    Return
+  Endif
+  If Not m_TrabajoCompartido.ResolverEntrega($aIdsEntrega[$iFilaEntregaActual], "Rechazada") Then Return
+  CargarEntregas()
+  CargarMiembros()
+
+End

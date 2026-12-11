@@ -7209,11 +7209,11 @@ AVISO DE VERSIÓN NUEVA
 
 **Relaciones:** vinculo:GV-248,vinculo:SC-07,vinculo:SC-107,vinculo:SC-17,vinculo:GV-17,vinculo:GV-43,vinculo:SC-97
 
-### SC-122 — Trabajo compartido de un proyecto: el titular empuja y aprueba por pieza; los colaboradores traen con una clave de solo lectura y entregan un paquete de git por la base (en diseño)
+### SC-122 — Trabajo compartido de un proyecto: el titular empuja y aprueba por pieza; los colaboradores traen con una clave de solo lectura y entregan un paquete de git por la base
 
-**Estado:** vigente · **Evidencia:** inferida · **Entorno:** gbpublisher / Gambas 3.22 / MySQL 8 / git / GitHub / Linux Mint (en diseño) · **Verificado:** 2026-12
+**Estado:** vigente · **Evidencia:** inferida · **Entorno:** gbpublisher / Gambas 3.22 / MySQL 8.0.46 / esquema 2.8.0 / git 2.43 / GitHub / Linux Mint · **Verificado:** 2026-12
 
-DECISIONES CERRADAS (Alberto, 10 y 11/12/2026), después de discutir las fricciones. En diseño: la mecánica de git y el acceso a GitHub están medidos (GV-249, GV-250); el formulario y las tablas, no.
+DECISIONES CERRADAS (Alberto, 10 y 11/12/2026), después de discutir las fricciones. Implementado en tres lotes (11/12/2026; ver LA IMPLEMENTACIÓN, al final). La mecánica de git y el acceso a GitHub están medidos (GV-249, GV-250); falta recorrer el circuito completo en Mint con dos usuarios.
 
 EL CASO
 
@@ -7238,9 +7238,9 @@ ROLES Y BASE
 EL COLABORADOR
 
 - Abre en su disco un proyecto con el mismo `.md` principal (`l-ALGO.md`): la apertura lo encuentra por nombre y reusa su registro.
-- Edita y guarda solo sus piezas; las demás, en solo lectura.
+- Edita, pero guarda solo sus piezas (el guardado del editor lo frena en las otras): lo demás se reemplaza al traer y no viaja en la entrega.
 - «Traer lo último» es un pull escondido. No puede ser un pull a secas, porque el proyecto versiona los derivados (`salidas/`, `latex/`…) y el pull frena con «would be overwritten» (GV-249). Hace: bajar lo nuevo; si cambió en el remoto alguna pieza suya, avisar antes de seguir; resguardar sus piezas y las figuras y cuadros de esas piezas, modificados o nuevos; dejar todo lo demás igual al remoto (sus derivados son descartables); reponer lo resguardado. Si el remoto trae una figura con el mismo nombre que una nueva suya, avisa del choque: `reset --hard` la pisaría sin aviso (GV-249).
-- «Entregar mis piezas»: la aplicación arma sola la entrega, que la persona no elige. Commitea en su clon solo los .md asignados, sus cuadros (`cuadros/{id}.md`, SC-66) y sus figuras (los nodos `Image` con ruta `media/…`, SC-32, y la fuente en `graficos/` cuando la figura sale de un gráfico), y arma un `git bundle` desde la última base traída. Va con una nota escrita en el formulario.
+- «Entregar mis piezas»: la aplicación arma sola la entrega, que la persona no elige. Arma un commit fuera de su rama, con un índice temporal, con solo los .md asignados, sus cuadros (`cuadros/{id}.md`, SC-66) y sus figuras (los nodos `Image` con ruta `media/…`, SC-32, y la fuente en `graficos/` cuando la figura sale de un gráfico), y arma un `git bundle` desde la última base traída. Va con una nota escrita en el formulario.
 - La identidad de git (`user.name`, `user.email`) la pone el formulario en la configuración del repositorio, desde `usuarios`, sin tocar la global: sin ella el commit falla (SC-118).
 
 EL VIAJE: UNA TABLA DE ENTREGAS EN MYSQL
@@ -7249,8 +7249,8 @@ La entrega viaja en la base, que ya es compartida (decisión de Alberto, 11/12/2
 
 EL TITULAR
 
-- Importa el paquete a una referencia aparte (`refs/entregas/…`), sin mezclar nada.
-- Valida por pieza: la lista de archivos de la entrega se cruza con la asignación. Verde, la pieza cambió y A no la tocó desde la base de B; amarillo, A la tocó después (diff desde el `merge-base`). Un archivo fuera de la asignación, o una figura o un cuadro que no nombran las piezas asignadas, no se acepta. La comparación del texto es opcional.
+- Importa el paquete a una referencia aparte (`refs/gbp/entregas/<id>`), sin mezclar nada.
+- Valida por pieza: la lista de archivos de la entrega se cruza con la asignación. Verde, nadie más que B la tocó desde su base; amarillo, otro autor la tocó después (se mira el autor de los commits: lo que A aceptó de B lleva a B como autor y no cuenta, GV-249) o A tiene cambios sin commitear en ella. Un archivo fuera de la asignación, o una figura o un cuadro que no nombran las piezas asignadas, no se acepta. La comparación del texto es opcional.
 - Acepta o rechaza cada pieza. Aceptar es `git restore --source=<entrega> -- <archivos>` y un commit con B como autor (`--author`); el committer es A. No hay merge de ramas, así que no hay conflictos que explicar. La historia fina de B queda resumida en un commit por aprobación.
 - La nota de B se agrega al final del `.md` principal, que funciona como bitácora del proyecto, con fecha y usuario. Antes de integrar pasa el guard de cambios sin guardar (SC-06); si el `.md` principal está abierto en el editor, se recarga después (SC-18).
 - Empuja con el botón de siempre (`empujar_remoto.sh`) y compila la salida que sí asienta páginas y e-id.
@@ -7264,7 +7264,7 @@ EL ACCESO DE B AL REPOSITORIO: UNA CLAVE DE DESPLIEGUE DE SOLO LECTURA
 
 - En un repositorio privado de cuenta personal, un colaborador siempre tiene escritura (GV-250): la regla «solo A empuja» la sostendría solo la aplicación. Descartado.
 - Una organización con el rol Read lo resolvería en GitHub, pero B necesita cuenta y hay que transferir cada repositorio. Descartado.
-- Elegido: una clave de despliegue de solo lectura por proyecto. B no necesita cuenta de GitHub. La vista de B genera el par y deja la parte pública en la base (no es un secreto). La vista de A la muestra con «Copiar» y el enlace a Settings, Deploy keys, del repositorio. A la pega sin marcar «Allow write access»: es el único paso a mano en GitHub. El «Traer» de B usa solo esa clave (`GIT_SSH_COMMAND` con `-F /dev/null`, `-i` e `IdentitiesOnly=yes`), sin tocar su `~/.ssh`.
+- Elegido: una clave de despliegue de solo lectura por proyecto. B no necesita cuenta de GitHub. La vista de B genera el par y deja la parte pública en la base (no es un secreto). La vista de A la muestra con «Copiar» y el enlace a Settings, Deploy keys, del repositorio. A la pega sin marcar «Allow write access»: es el único paso a mano en GitHub. El «Traer» de B usa solo esa clave (`core.sshCommand` del clon, con `-F /dev/null`, `-i` e `IdentitiesOnly=yes`, GV-250), sin tocar su `~/.ssh`.
 
 DESCARTADO EN EL CAMINO
 
@@ -7273,9 +7273,27 @@ DESCARTADO EN EL CAMINO
 - Una huella por pieza guardada en la base: la da git, comparando contra la última base traída.
 - La bitácora de B viajando en la entrega: el `.md` principal de B no es el de A y lo pisaría.
 
-**Relaciones:** vinculo:GV-249,vinculo:GV-250,vinculo:SC-07,vinculo:SC-06,vinculo:SC-18,vinculo:SC-32,vinculo:SC-53,vinculo:SC-66,vinculo:SC-104,vinculo:SC-118,vinculo:SC-121
+LA IMPLEMENTACIÓN (11/12/2026)
 
-**PENDIENTE:** Proponer y acordar los controles del formulario (dos vistas por rol) y las tablas nuevas de MySQL (miembros, asignación, etapa, entregas, clave pública); controlar max_allowed_packet del servidor para el tamaño de las entregas; implementar la excepción de FMain 6.3 y la compilación de avance sin escritura en la base.
+Lote 1, el esquema 2.8.0 (`actualizar-esquema-2.8.0.sh`, antes de instalar la versión que lo usa): `proyecto_etapa` (la etapa, su titular, `abierta` o `cerrada` y la URL del remoto), `etapa_miembro` (el colaborador y su clave pública), `etapa_pieza` (la pieza por su ruta relativa a la raíz, `articulos/a-01-NOMBRE.md`, con una clave foránea al miembro: no se asigna a quien no es miembro) y `etapa_entrega` (el paquete en LONGBLOB, la nota, la base y el estado). El tope del paquete es de 60 MB: `max_allowed_packet` del servidor es de 64 MB.
+
+Lote 2, los dos roces con el modelo de usuario único: `m_InicioCierre.ColaboradorEnCurso`, que fija la apertura; FMain 6.3 y 8 (el colaborador abre ocupado y no toma el proyecto; un error de la consulta aborta la apertura); el guardado del editor, solo de piezas asignadas; el PDF del libro, de avance, sin `GuardarPaginacion`. En revistas el PDF del número lo compone solo el titular (asigna e-id, que no se renumeran); el colaborador usa el PDF de prueba por artículo, que no escribe en la base (decidido por Alberto, 11/12/2026).
+
+Lote 3, el formulario y el script:
+
+- `FTrabajoCompartido` (Archivo → Trabajo compartido…) con dos vistas. Titular, con un proyecto abierto que no es de colaborador: abrir y cerrar la etapa, colaboradores (copiar su clave y abrir Deploy keys del repositorio), piezas, entregas. Colaborador, sin proyecto abierto o con el suyo abierto como colaborador: generar la clave, bajar el proyecto, traer lo último, entregar sus piezas con una nota. La lógica de la base está en `m_TrabajoCompartido` (SC-70).
+- `engine/trabajo_compartido.sh` hace todo lo que toca git; Gambas arma las listas y lee un TSV de resultado (SC-13, criterio 2). Lo lanza el formulario con `Exec` en segundo plano, no la lanzadora: el primer clon ocurre sin proyecto abierto. Subcomandos: `clave`, `clonar`, `traer` (modos `revisar`, `conservar`, `remoto`), `entregar`, `importar`, `aceptar`, `descartar`, `diferencias`.
+- Lo que arrastra una pieza: sus cuadros (`::: {.cuadro #tbl-x}`), sus imágenes (`](media/…`) y, de un gráfico, su fuente y su salida HTML (`graficos/fig-x.md`, `media/fig-x.html`, SC-69).
+- Referencias propias: `refs/gbp/base` (lo último traído por B; HEAD de B no se mueve de ahí), `refs/gbp/entrega` (el commit de la entrega) y `refs/gbp/entregas/<id>` (en A, hasta resolverla).
+- La clave de B vive en `~/.gbpublisher/claves/<proyecto>`; las listas, resultados y paquetes de paso, en `~/.gbpublisher/compartido/`.
+- La identidad de git sale de `usuarios`; sin correo, `<usuario>@gbpublisher.local`, igual en las dos puntas: el correo es lo que distingue al autor.
+- Al aceptar, la nota va al final del `.md` principal como un asiento (entrega, usuario, fecha, qué se aceptó y qué no). El script frena si el titular tiene cambios sin commitear en un archivo aceptado o en el `.md` principal: se commitearían a nombre del colaborador.
+- Rechazar toda una entrega no escribe en la bitácora. Cerrar la etapa deja resueltas sin aceptar las pendientes y recuerda borrar las claves de despliegue.
+- `m_GitHub`: con `ColaboradorEnCurso` no hay commit local ni empuje. La clave de despliegue es de solo lectura, pero `empujar_remoto.sh` usa las claves de `~/.ssh`.
+
+**Relaciones:** vinculo:GV-249,vinculo:GV-250,vinculo:SC-07,vinculo:SC-06,vinculo:SC-18,vinculo:SC-32,vinculo:SC-53,vinculo:SC-66,vinculo:SC-104,vinculo:SC-118,vinculo:SC-121,vinculo:GV-168,vinculo:SC-13,vinculo:SC-70,vinculo:GV-43
+
+**PENDIENTE:** Recorrer en Mint el circuito completo con dos usuarios: abrir la etapa, clave, bajar el proyecto, traer, entregar, aceptar, empujar, traer de nuevo y cerrar. Verificar ahí: Clipboard.Copy con gb.qt6 (firma leída en gb.gui 3.19, no usada antes en el proyecto) y la primera conexión de un equipo sin github.com en known_hosts (StrictHostKeyChecking=accept-new).
 
 ---
 
@@ -13034,11 +13052,31 @@ CONSECUENCIAS
 - El resguardo antes del `reset --hard` es obligatorio, y el choque de nombres hay que detectarlo antes, no después.
 - La validación tiene que restringir `media/` y `cuadros/` a lo que nombran las piezas asignadas: con el filtro por carpeta, B podría cambiar una figura de A.
 
+EL SCRIPT, MEDIDO EL 11/12/2026
+
+`engine/trabajo_compartido.sh` probado de punta a punta en el contenedor (git 2.43.0, OpenSSH 9.6, sin configuración global de git): un remoto bare, A y B; 44 casos, todos bien. Los que agregan algo a lo de arriba:
+
+    caso                                                          resultado
+    A cambió una pieza de B que B no tocó                         traer la toma del remoto sin preguntar
+    A y B cambiaron la misma pieza                                revisar sale con 3, la lista y no cambia nada
+    imagen nueva de B con el mismo nombre que una de A            choque; con los mismos bytes no lo es
+    conservar / remoto                                            gana B / gana A; el cuadro nuevo de B queda igual
+    entrega con índice temporal y commit-tree                     HEAD y la copia de trabajo de B no cambian
+    entrega                                                       solo lo cambiado de sus piezas, sus cuadros, sus imágenes y el gráfico (fuente, PNG y HTML); un derivado cambiado no viaja
+    importar con la base empujada                                 la verifica y clasifica pieza, adjunto o fuera
+    A commiteó una imagen de B después de la base                 amarillo
+    A tiene la pieza sin commitear                                amarillo; aceptar frena
+    aceptar                                                       commit con solo lo aceptado y el .md principal; autor B, committer A; lo demás de A queda sin commitear
+    B trae después de aceptar                                     sin conflicto: el commit es de B
+    B trae y entrega sin cambios nuevos                           nada que entregar (3)
+
+DETECTAR POR AUTOR Y NO POR DIFERENCIA: la versión que A aceptó de B es distinta de la base de B, pero no es un cambio ajeno. Mirar el autor de los commits entre la base y la versión nueva la separa de un cambio de A. Y si la copia de B ya es igual al remoto, no hay nada que decidir aunque A haya tocado el archivo en el medio.
+
 **Relaciones:** apoya:SC-122,vinculo:GV-178,vinculo:SC-118
 
 ### GV-250 — GitHub: en un repositorio privado de cuenta personal el colaborador siempre tiene escritura; una clave de despliegue de solo lectura clona y trae, y el push se rechaza
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** GitHub (repositorio privado de cuenta personal) / OpenSSH / git / Linux Mint; documentación de GitHub · **Verificado:** 2026-12
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** GitHub (repositorio privado de cuenta personal) / OpenSSH / git / Linux Mint; documentación de GitHub / git 2.43.0 (contenedor) · **Verificado:** 2026-12
 
 DOCUMENTACIÓN DE GITHUB (consultada el 11/12/2026)
 
@@ -13058,6 +13096,12 @@ MEDIDO por Alberto en Mint el 11/12/2026, con `minitest-deploy-key.sh` sobre un 
     git push        rechazado: «ERROR: The key you are authenticating with has been marked as read only.»
 
 El rechazo lo hace GitHub, no la aplicación.
+
+core.sshCommand EN LUGAR DE GIT_SSH_COMMAND (MEDIDO EL 11/12/2026, CONTENEDOR, git 2.43.0)
+
+`git clone -c core.sshCommand="ssh -F /dev/null -i CLAVE -o IdentitiesOnly=yes …"` usa ese comando para clonar y lo deja en el `.git/config` del clon; los `fetch` posteriores lo usan sin variables de entorno. Así el «Traer» de B no depende de quién lo lance. Según la documentación de git-config, la variable de entorno `GIT_SSH_COMMAND` tiene precedencia sobre `core.sshCommand`: `empujar_remoto.sh` la exporta, pero lo usa solo el titular.
+
+La primera conexión de un equipo con github.com va con `StrictHostKeyChecking=accept-new` (OpenSSH 7.6 o posterior): acepta la clave de host que no conoce y sigue rechazando una distinta de la guardada. No medido en Mint.
 
 **Relaciones:** apoya:SC-122
 

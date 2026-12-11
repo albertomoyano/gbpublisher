@@ -4,19 +4,39 @@
 ' Módulo    : m_TrabajoCompartido
 ' Propósito : TRABAJO COMPARTIDO DE UN PROYECTO (SC-122): UN TITULAR QUE
 '             EMPUJA Y APRUEBA POR PIEZA, Y COLABORADORES QUE TRAEN Y
-'             ENTREGAN. ESTE LOTE TRAE SOLO LAS CONSULTAS QUE NECESITA EL
-'             MODELO DE USUARIO ÚNICO PARA DEJAR PASAR A UN COLABORADOR:
-'             LA APERTURA (FMain, APARTADO 6.3) Y EL GUARDADO DEL EDITOR.
-'             EL FORMULARIO Y EL RESTO DEL FLUJO LLEGAN EN EL LOTE 3.
+'             ENTREGAN. LA LÓGICA DE FTrabajoCompartido (SC-70): LA BASE
+'             (ETAPA, MIEMBROS, PIEZAS, ENTREGAS), LAS LISTAS QUE RECIBE EL
+'             SCRIPT Y LA LECTURA DE SU RESULTADO. TODO LO QUE TOCA git LO
+'             HACE engine/trabajo_compartido.sh (SC-13, CRITERIO 2); ACÁ NO
+'             SE LLAMA A git SALVO PARA LEER (LA URL DEL REMOTO Y LA BASE).
+'             TAMBIÉN TIENE LAS CONSULTAS QUE NECESITA EL MODELO DE USUARIO
+'             ÚNICO PARA DEJAR PASAR A UN COLABORADOR: LA APERTURA (FMain,
+'             APARTADO 6.3) Y EL GUARDADO DEL EDITOR.
 '             LAS PIEZAS SE IDENTIFICAN POR SU RUTA RELATIVA A LA RAÍZ DEL
 '             PROYECTO (articulos/a-01-NOMBRE.md): ES LO QUE git NECESITA
 '             PARA ACOTAR UN add, Y LA MISMA RUTA EN LA COPIA DE A Y DE B.
+' Dependencias: m_ConexionBD, m_InicioCierre, m_FuncionesGenericas
+'             (ObtenerArchivosMD), m_Sonido.
 ' ============================================
 
 ' --- RESULTADOS DE LAS CONSULTAS (UN ERROR NO SE CONFUNDE CON UN NO) ---
 Public Const CONSULTA_SI As Integer = 1
 Public Const CONSULTA_NO As Integer = 0
 Public Const CONSULTA_ERROR As Integer = -1
+
+' --- EL SCRIPT Y SU LUGAR (SC-11: INFRAESTRUCTURA DEL PAQUETE) ---
+Private Const CARPETA_ENGINE As String = "engine"
+Private Const SCRIPT As String = "trabajo_compartido.sh"
+
+' --- TOPE DE UNA ENTREGA ---
+' max_allowed_packet DEL SERVIDOR ES 64 MB (MySQL 8.0.46, MEDIDO EL 11/12/2026):
+' UN PAQUETE MÁS GRANDE NO ENTRA EN UN INSERT. SE DEJA MARGEN PARA LA NOTA Y
+' LA SENTENCIA
+Public Const TOPE_ENTREGA_BYTES As Long = 62914560
+
+' --- LA ÚLTIMA ENTREGA IMPORTADA POR EL TITULAR (RC-GM-16) ---
+' PIEZA → SUS ARCHIVOS (LA PIEZA Y SUS ADJUNTOS): LO QUE SE ACEPTA JUNTO
+Private $cArchivosPorPieza As Collection
 
 ' ============================================
 ' Función   : EsColaboradorEnEtapaAbierta
@@ -120,5 +140,1102 @@ Public Function RutaRelativa(sRutaAbsoluta As String) As String
   ' String.Len Y String.Mid: LA RUTA PUEDE TENER CARACTERES MULTIBYTE (SC-02)
   If String.Left(sRutaAbsoluta, String.Len(sRaiz) + 1) <> sRaiz & "/" Then Return ""
   Return String.Mid(sRutaAbsoluta, String.Len(sRaiz) + 2)
+
+End
+
+' ============================================================================
+' RUTAS E IDENTIDAD
+' ============================================================================
+
+' ============================================
+' Función   : RutaScript
+' Propósito : LA RUTA DE engine/trabajo_compartido.sh: .hidden/engine DESDE EL
+'             IDE, /usr/share/gbpublisher/engine INSTALADO (COMO LA LANZADORA)
+' Parámetros: (ninguno)
+' Retorna   : String — RUTA ABSOLUTA DEL SCRIPT
+' ============================================
+Public Function RutaScript() As String
+
+  Return m_InicioCierre.RutaRecursos() &/ CARPETA_ENGINE &/ SCRIPT
+
+End
+
+' ============================================
+' Función   : CarpetaTrabajo
+' Propósito : LA CARPETA DONDE VAN LAS LISTAS, LOS RESULTADOS Y LOS PAQUETES
+'             DE PASO (~/.gbpublisher/compartido). NO ES LA DEL PROYECTO: EL
+'             PRIMER CLON DE B OCURRE SIN PROYECTO ABIERTO
+' Parámetros: (ninguno)
+' Retorna   : String — RUTA ABSOLUTA; VACÍA SI NO SE PUDO CREAR (YA AVISADO)
+' ============================================
+Public Function CarpetaTrabajo() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sCarpeta As String
+
+  sCarpeta = m_InicioCierre.RutaPrograma() &/ "compartido"
+
+  ' --- 2. CREARLA SI FALTA ---
+  If Not Exist(sCarpeta) Then
+    Try Mkdir sCarpeta
+    If Error Then
+      m_Sonido.sonar("Error")
+      Message.Error("No se pudo crear la carpeta de trabajo:" & gb.NewLine & sCarpeta & gb.NewLine & Error.Text)
+      Return ""
+    Endif
+  Endif
+
+  Return sCarpeta
+
+End
+
+' ============================================
+' Función   : RutaClave
+' Propósito : DÓNDE VIVE LA CLAVE DE DESPLIEGUE DE UN PROYECTO EN EL EQUIPO
+'             DEL COLABORADOR: ~/.gbpublisher/claves/<proyecto sin .md>.
+'             UNA POR PROYECTO, COMO EN GITHUB (UNA CLAVE, UN REPOSITORIO)
+' Parámetros: sNombreProyecto As String — proyectos.nombre (l-ALGO.md)
+' Retorna   : String — RUTA ABSOLUTA DE LA CLAVE PRIVADA (.pub AL LADO)
+' ============================================
+Public Function RutaClave(sNombreProyecto As String) As String
+
+  Return m_InicioCierre.RutaPrograma() &/ "claves" &/ File.BaseName(sNombreProyecto)
+
+End
+
+' ============================================
+' Función   : IdentidadGit
+' Propósito : NOMBRE Y CORREO CON LOS QUE EL USUARIO FIRMA EN git. EL CORREO
+'             ES LO QUE DISTINGUE AL AUTOR: EL «TRAER» DE B Y EL SEMÁFORO
+'             DE A COMPARAN CORREOS. SIN CORREO EN usuarios SE ARMA UNO FIJO
+'             DESDE EL NOMBRE DE USUARIO, EL MISMO EN LAS DOS PUNTAS
+' Parámetros: iIdUsuario As Integer — usuarios.id
+' Retorna   : String[] — [NOMBRE, CORREO]; Null SI FALLÓ LA CONSULTA (YA AVISADO)
+' ============================================
+Public Function IdentidadGit(iIdUsuario As Integer) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rUsuario As Result
+  Dim sNombre As String
+  Dim sCorreo As String
+
+  ' --- 2. CONSULTA ---
+  Try rUsuario = m_ConexionBD.mConn.Exec("SELECT usuario, email FROM usuarios WHERE id = &1", iIdUsuario)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer el usuario:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+  If Not rUsuario.Available Then
+    m_Sonido.sonar("Error")
+    Message.Error("El usuario no está en la base.")
+    Return Null
+  Endif
+
+  ' --- 3. ARMADO ---
+  sNombre = rUsuario!usuario
+  ' NULL CHECK ANIDADO (RC-GM-17)
+  sCorreo = ""
+  If Not IsNull(rUsuario!email) Then sCorreo = Trim(rUsuario!email)
+  If sCorreo = "" Then sCorreo = LCase(sNombre) & "@gbpublisher.local"
+
+  Return [sNombre, sCorreo]
+
+End
+
+' ============================================
+' Función   : AutorGit
+' Propósito : LA IDENTIDAD EN LA FORMA QUE PIDE git commit --author
+' Parámetros: aIdentidad As String[] — LO QUE DEVOLVIÓ IdentidadGit
+' Retorna   : String — «Nombre <correo>»
+' ============================================
+Public Function AutorGit(aIdentidad As String[]) As String
+
+  Return aIdentidad[0] & " <" & aIdentidad[1] & ">"
+
+End
+
+' ============================================================================
+' git: SOLO LECTURAS CORTAS (Exec ... To, COMO m_Git)
+' ============================================================================
+
+' ============================================
+' Función   : UrlRemoto
+' Propósito : LA DIRECCIÓN DEL REMOTO DEL PROYECTO DEL TITULAR, TAL COMO ESTÁ
+'             GUARDADA (GV-178). ES LA QUE CLONA EL COLABORADOR
+' Parámetros: sRaiz As String — RAÍZ DEL PROYECTO (Y DEL REPOSITORIO)
+' Retorna   : String — LA URL; VACÍA SI NO HAY origin
+' ============================================
+Public Function UrlRemoto(sRaiz As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sSalida As String
+
+  ' --- 2. CONSULTA ---
+  If Not Exist(sRaiz &/ ".git") Then Return ""
+  Try Exec ["git", "-C", sRaiz, "config", "--get", "remote.origin.url"] To sSalida
+  If Error Then Return ""
+  If Process.LastValue <> 0 Then Return ""
+
+  Return Trim(sSalida)
+
+End
+
+' ============================================
+' Función   : DescripcionBase
+' Propósito : QUÉ VERSIÓN DEL REMOTO TIENE EL COLABORADOR: LA ÚLTIMA TRAÍDA
+'             (refs/gbp/base, LA PONE EL SCRIPT)
+' Parámetros: sRaiz As String — RAÍZ DEL CLON DEL COLABORADOR
+' Retorna   : String — «abc1234 · 11/12/2026 18:40»; VACÍA SI NO HAY BASE
+' ============================================
+Public Function DescripcionBase(sRaiz As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sSalida As String
+
+  ' --- 2. CONSULTA ---
+  If Not Exist(sRaiz &/ ".git") Then Return ""
+  Try Exec ["git", "-C", sRaiz, "log", "-1", "--format=%h · %cd", "--date=format:%d/%m/%Y %H:%M", "refs/gbp/base"] To sSalida
+  If Error Then Return ""
+  If Process.LastValue <> 0 Then Return ""
+
+  Return Trim(sSalida)
+
+End
+
+' ============================================
+' Función   : DireccionClavesGitHub
+' Propósito : LA PÁGINA DE GITHUB DONDE EL TITULAR CARGA UNA CLAVE DE
+'             DESPLIEGUE (Settings → Deploy keys) DEL REPOSITORIO
+' Parámetros: sUrl As String — git@github.com:usuario/repo.git O https://…
+' Retorna   : String — https://github.com/usuario/repo/settings/keys;
+'             VACÍA SI LA URL NO ES DE GITHUB
+' ============================================
+Public Function DireccionClavesGitHub(sUrl As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRuta As String
+
+  ' --- 2. QUITAR EL PREFIJO (SSH O HTTPS) ---
+  sUrl = Trim(sUrl)
+  If String.Left(sUrl, 15) = "git@github.com:" Then
+    sRuta = String.Mid(sUrl, 16)
+  Else If String.Left(sUrl, 19) = "https://github.com/" Then
+    sRuta = String.Mid(sUrl, 20)
+  Else
+    Return ""
+  Endif
+
+  ' --- 3. QUITAR EL .git FINAL ---
+  If String.Right(sRuta, 4) = ".git" Then sRuta = String.Left(sRuta, String.Len(sRuta) - 4)
+  If sRuta = "" Then Return ""
+
+  Return "https://github.com/" & sRuta & "/settings/keys"
+
+End
+
+' ============================================================================
+' LA ETAPA (TITULAR)
+' ============================================================================
+
+' ============================================
+' Función   : EtapaAbierta
+' Propósito : LA ETAPA ABIERTA DEL PROYECTO, CON EL NOMBRE DEL TITULAR
+' Parámetros: iIdProyecto As Integer — proyectos.id
+' Retorna   : Result — id_etapa, id_titular, titular, url_remoto,
+'             fecha_apertura; SIN FILAS SI NO HAY; Null SI FALLÓ (YA AVISADO)
+' ============================================
+Public Function EtapaAbierta(iIdProyecto As Integer) As Result
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rEtapa As Result
+
+  ' --- 2. CONSULTA ---
+  ' UNA SOLA ABIERTA POR PROYECTO: LO CONTROLA AbrirEtapa. SI HUBIERA DOS,
+  ' SE TOMA LA MÁS NUEVA
+  Try rEtapa = m_ConexionBD.mConn.Exec(
+    "SELECT e.id_etapa, e.id_titular, u.usuario AS titular, e.url_remoto, e.fecha_apertura " &
+    "FROM proyecto_etapa e JOIN usuarios u ON u.id = e.id_titular " &
+    "WHERE e.id_proyecto = &1 AND e.estado = 'abierta' ORDER BY e.id_etapa DESC LIMIT 1",
+    iIdProyecto)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo consultar la etapa de trabajo compartido:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  Return rEtapa
+
+End
+
+' ============================================
+' Función   : AbrirEtapa
+' Propósito : ABRE UNA ETAPA DE TRABAJO COMPARTIDO: QUIEN LA ABRE ES EL
+'             TITULAR, EL ÚNICO QUE EMPUJA Y APRUEBA (SC-122). GUARDA LA URL
+'             DEL REMOTO, QUE ES LA QUE CLONAN LOS COLABORADORES
+' Parámetros: iIdProyecto As Integer — proyectos.id
+'             iIdTitular As Integer — usuarios.id de quien la abre
+'             sUrl As String — remote.origin.url DEL PROYECTO
+' Retorna   : Boolean — True SI QUEDÓ ABIERTA (UN FALLO YA AVISADO)
+' ============================================
+Public Function AbrirEtapa(iIdProyecto As Integer, iIdTitular As Integer, sUrl As String) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rEtapa As Result
+
+  ' --- 2. UNA SOLA ABIERTA POR PROYECTO ---
+  rEtapa = EtapaAbierta(iIdProyecto)
+  If rEtapa = Null Then Return False
+  If rEtapa.Available Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El proyecto ya tiene una etapa abierta, de " & rEtapa!titular & ".")
+    Return False
+  Endif
+
+  ' --- 3. ALTA ---
+  Try m_ConexionBD.mConn.Exec(
+    "INSERT INTO proyecto_etapa (id_proyecto, id_titular, estado, url_remoto) VALUES (&1, &2, 'abierta', &3)",
+    iIdProyecto, iIdTitular, sUrl)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo abrir la etapa:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar la apertura de la etapa:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EntregasPendientesDeEtapa
+' Propósito : CUÁNTAS ENTREGAS SIN RESOLVER TIENE LA ETAPA, PARA AVISAR ANTES
+'             DE CERRARLA
+' Parámetros: iIdEtapa As Integer — proyecto_etapa.id_etapa
+' Retorna   : Integer — LA CANTIDAD; CONSULTA_ERROR SI FALLÓ (YA AVISADO)
+' ============================================
+Public Function EntregasPendientesDeEtapa(iIdEtapa As Integer) As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rCuenta As Result
+
+  ' --- 2. CONSULTA ---
+  Try rCuenta = m_ConexionBD.mConn.Exec(
+    "SELECT COUNT(*) AS total FROM etapa_entrega WHERE id_etapa = &1 AND estado = 'pendiente'", iIdEtapa)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron contar las entregas pendientes:" & gb.NewLine & Error.Text)
+    Return CONSULTA_ERROR
+  Endif
+  If Not rCuenta.Available Then Return 0
+
+  Return CInt(rCuenta!total)
+
+End
+
+' ============================================
+' Función   : CerrarEtapa
+' Propósito : CIERRA LA ETAPA: LOS COLABORADORES DEJAN DE PODER ABRIR EL
+'             PROYECTO OCUPADO Y DE ENTREGAR. LA ASIGNACIÓN QUEDA COMO
+'             REGISTRO. LAS ENTREGAS PENDIENTES QUEDAN RESUELTAS SIN ACEPTAR
+' Parámetros: iIdEtapa As Integer — proyecto_etapa.id_etapa
+' Retorna   : Boolean — True SI QUEDÓ CERRADA (UN FALLO YA AVISADO)
+' ============================================
+Public Function CerrarEtapa(iIdEtapa As Integer) As Boolean
+
+  ' --- 1. LAS PENDIENTES, RESUELTAS SIN ACEPTAR ---
+  Try m_ConexionBD.mConn.Exec(
+    "UPDATE etapa_entrega SET estado = 'resuelta', resumen = 'Sin resolver al cerrar la etapa', fecha_resolucion = NOW() " &
+    "WHERE id_etapa = &1 AND estado = 'pendiente'", iIdEtapa)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron cerrar las entregas pendientes:" & gb.NewLine & Error.Text)
+    Try m_ConexionBD.mConn.Rollback
+    Return False
+  Endif
+
+  ' --- 2. LA ETAPA ---
+  Try m_ConexionBD.mConn.Exec(
+    "UPDATE proyecto_etapa SET estado = 'cerrada', fecha_cierre = NOW() WHERE id_etapa = &1", iIdEtapa)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo cerrar la etapa:" & gb.NewLine & Error.Text)
+    Try m_ConexionBD.mConn.Rollback
+    Return False
+  Endif
+
+  ' --- 3. CONFIRMAR LOS DOS JUNTOS ---
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar el cierre de la etapa:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================================================
+' MIEMBROS (TITULAR)
+' ============================================================================
+
+' ============================================
+' Función   : Miembros
+' Propósito : LOS COLABORADORES DE LA ETAPA, CON SU CLAVE, SUS PIEZAS Y SUS
+'             ENTREGAS PENDIENTES
+' Parámetros: iIdEtapa As Integer — proyecto_etapa.id_etapa
+' Retorna   : Result — id_usuario, usuario, clave_publica, piezas,
+'             pendientes; Null SI FALLÓ (YA AVISADO)
+' ============================================
+Public Function Miembros(iIdEtapa As Integer) As Result
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rMiembros As Result
+
+  ' --- 2. CONSULTA ---
+  Try rMiembros = m_ConexionBD.mConn.Exec(
+    "SELECT m.id_usuario, u.usuario, m.clave_publica, " &
+    "(SELECT COUNT(*) FROM etapa_pieza p WHERE p.id_etapa = m.id_etapa AND p.id_usuario = m.id_usuario) AS piezas, " &
+    "(SELECT COUNT(*) FROM etapa_entrega x WHERE x.id_etapa = m.id_etapa AND x.id_usuario = m.id_usuario AND x.estado = 'pendiente') AS pendientes " &
+    "FROM etapa_miembro m JOIN usuarios u ON u.id = m.id_usuario " &
+    "WHERE m.id_etapa = &1 ORDER BY u.usuario", iIdEtapa)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron leer los colaboradores:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  Return rMiembros
+
+End
+
+' ============================================
+' Función   : UsuariosDisponibles
+' Propósito : LOS USUARIOS ACTIVOS QUE SE PUEDEN SUMAR A LA ETAPA: NI EL
+'             TITULAR NI LOS QUE YA SON MIEMBROS
+' Parámetros: iIdEtapa As Integer — proyecto_etapa.id_etapa
+'             iIdTitular As Integer — usuarios.id del titular
+' Retorna   : Result — id, usuario; Null SI FALLÓ (YA AVISADO)
+' ============================================
+Public Function UsuariosDisponibles(iIdEtapa As Integer, iIdTitular As Integer) As Result
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rUsuarios As Result
+
+  ' --- 2. CONSULTA ---
+  Try rUsuarios = m_ConexionBD.mConn.Exec(
+    "SELECT u.id, u.usuario FROM usuarios u " &
+    "WHERE u.activo = 1 AND u.id <> &2 " &
+    "AND u.id NOT IN (SELECT m.id_usuario FROM etapa_miembro m WHERE m.id_etapa = &1) " &
+    "ORDER BY u.usuario", iIdEtapa, iIdTitular)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron leer los usuarios:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  Return rUsuarios
+
+End
+
+' ============================================
+' Función   : AgregarMiembro
+' Propósito : SUMA UN COLABORADOR A LA ETAPA. SU CLAVE LLEGA DESPUÉS, CUANDO
+'             LA GENERA EN SU EQUIPO
+' Parámetros: iIdEtapa As Integer; iIdUsuario As Integer — usuarios.id
+' Retorna   : Boolean — True SI QUEDÓ (UN FALLO YA AVISADO)
+' ============================================
+Public Function AgregarMiembro(iIdEtapa As Integer, iIdUsuario As Integer) As Boolean
+
+  Try m_ConexionBD.mConn.Exec("INSERT INTO etapa_miembro (id_etapa, id_usuario) VALUES (&1, &2)", iIdEtapa, iIdUsuario)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo sumar al colaborador:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar el alta:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : QuitarMiembro
+' Propósito : SACA A UN COLABORADOR DE LA ETAPA. SOLO SI NO TIENE PIEZAS NI
+'             ENTREGAS: LAS CLAVES FORÁNEAS LO IMPIDEN, Y ACÁ SE EXPLICA ANTES
+' Parámetros: iIdEtapa As Integer; iIdUsuario As Integer — usuarios.id
+'             iPiezas As Integer — LAS PIEZAS QUE TIENE (DE LA GRILLA)
+' Retorna   : Boolean — True SI SE QUITÓ (UN FALLO O UN NO YA AVISADOS)
+' ============================================
+Public Function QuitarMiembro(iIdEtapa As Integer, iIdUsuario As Integer, iPiezas As Integer) As Boolean
+
+  ' --- 1. CON PIEZAS NO SE QUITA: PRIMERO SE LIBERAN ---
+  If iPiezas > 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El colaborador tiene piezas asignadas: liberalas primero en la pestaña Piezas.")
+    Return False
+  Endif
+
+  ' --- 2. BAJA ---
+  ' UNA ENTREGA SUYA (AUNQUE ESTÉ RESUELTA) LA FRENA LA CLAVE FORÁNEA: QUEDA
+  ' COMO REGISTRO DE LA ETAPA
+  Try m_ConexionBD.mConn.Exec("DELETE FROM etapa_miembro WHERE id_etapa = &1 AND id_usuario = &2", iIdEtapa, iIdUsuario)
+  If Error Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No se pudo quitar al colaborador. Si ya entregó trabajo en esta etapa, queda como registro hasta cerrarla." & gb.NewLine & gb.NewLine & Error.Text)
+    Try m_ConexionBD.mConn.Rollback
+    Return False
+  Endif
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar la baja:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================================================
+' PIEZAS (TITULAR)
+' ============================================================================
+
+' ============================================
+' Función   : PiezasDelProyecto
+' Propósito : LAS PIEZAS QUE SE PUEDEN ASIGNAR: LOS .md DE LAS CARPETAS DEL
+'             PROYECTO (front-matter, articulos, back-matter), NO LOS DE LA
+'             RAÍZ: EL .md PRINCIPAL ES LA BITÁCORA DEL TITULAR
+' Parámetros: (ninguno) — EL PROYECTO EN CURSO
+' Retorna   : String[] — RUTAS RELATIVAS A LA RAÍZ, EN ORDEN DE LECTURA
+' ============================================
+Public Function PiezasDelProyecto() As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aRutas As New String[]
+  Dim aEtiquetas As New String[]
+  Dim aPiezas As New String[]
+  Dim sRelativa As String
+  Dim iFila As Integer
+
+  ' --- 2. LOS .md DEL PROYECTO (EL MISMO RECORRIDO QUE LAS VERIFICACIONES) ---
+  If Not m_FuncionesGenericas.ObtenerArchivosMD(aRutas, aEtiquetas) Then Return aPiezas
+
+  ' --- 3. SOLO LOS QUE CUELGAN DE UNA CARPETA ---
+  For iFila = 0 To aRutas.Count - 1
+    sRelativa = RutaRelativa(aRutas[iFila])
+    If InStr(sRelativa, "/") > 0 Then aPiezas.Add(sRelativa)
+  Next
+
+  Return aPiezas
+
+End
+
+' ============================================
+' Función   : Asignaciones
+' Propósito : A QUIÉN ESTÁ ASIGNADA CADA PIEZA EN LA ETAPA
+' Parámetros: iIdEtapa As Integer — proyecto_etapa.id_etapa
+' Retorna   : Collection — RUTA RELATIVA → NOMBRE DE USUARIO; Null SI FALLÓ
+' ============================================
+Public Function Asignaciones(iIdEtapa As Integer) As Collection
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rPiezas As Result
+  Dim cAsignadas As New Collection
+
+  ' --- 2. CONSULTA ---
+  Try rPiezas = m_ConexionBD.mConn.Exec(
+    "SELECT p.nombre_archivo, u.usuario FROM etapa_pieza p JOIN usuarios u ON u.id = p.id_usuario WHERE p.id_etapa = &1",
+    iIdEtapa)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer la asignación de piezas:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  ' --- 3. ARMADO ---
+  For Each rPiezas
+    cAsignadas[rPiezas!nombre_archivo] = rPiezas!usuario
+  Next
+
+  Return cAsignadas
+
+End
+
+' ============================================
+' Función   : AsignarPieza
+' Propósito : ASIGNA (O REASIGNA) UNA PIEZA A UN COLABORADOR
+' Parámetros: iIdEtapa As Integer; sRuta As String — RUTA RELATIVA;
+'             iIdUsuario As Integer — usuarios.id (MIEMBRO DE LA ETAPA)
+' Retorna   : Boolean — True SI QUEDÓ (UN FALLO YA AVISADO)
+' ============================================
+Public Function AsignarPieza(iIdEtapa As Integer, sRuta As String, iIdUsuario As Integer) As Boolean
+
+  ' UNA PIEZA TIENE UN SOLO DUEÑO: LA CLAVE PRIMARIA ES (ETAPA, ARCHIVO)
+  Try m_ConexionBD.mConn.Exec(
+    "INSERT INTO etapa_pieza (id_etapa, nombre_archivo, id_usuario) VALUES (&1, &2, &3) " &
+    "ON DUPLICATE KEY UPDATE id_usuario = &3, fecha_asignacion = NOW()",
+    iIdEtapa, sRuta, iIdUsuario)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo asignar la pieza:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar la asignación:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LiberarPieza
+' Propósito : QUITA LA ASIGNACIÓN DE UNA PIEZA: VUELVE A SER SOLO DEL TITULAR
+' Parámetros: iIdEtapa As Integer; sRuta As String — RUTA RELATIVA
+' Retorna   : Boolean — True SI QUEDÓ (UN FALLO YA AVISADO)
+' ============================================
+Public Function LiberarPieza(iIdEtapa As Integer, sRuta As String) As Boolean
+
+  Try m_ConexionBD.mConn.Exec("DELETE FROM etapa_pieza WHERE id_etapa = &1 AND nombre_archivo = &2", iIdEtapa, sRuta)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo liberar la pieza:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar la liberación:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : PiezasDe
+' Propósito : LAS PIEZAS ASIGNADAS A UN COLABORADOR EN LA ETAPA. ES LA LISTA
+'             QUE RECIBE EL SCRIPT: DEFINE LO QUE ES SUYO
+' Parámetros: iIdEtapa As Integer; iIdUsuario As Integer — usuarios.id
+' Retorna   : String[] — RUTAS RELATIVAS; Null SI FALLÓ (YA AVISADO)
+' ============================================
+Public Function PiezasDe(iIdEtapa As Integer, iIdUsuario As Integer) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rPiezas As Result
+  Dim aPiezas As New String[]
+
+  ' --- 2. CONSULTA ---
+  Try rPiezas = m_ConexionBD.mConn.Exec(
+    "SELECT nombre_archivo FROM etapa_pieza WHERE id_etapa = &1 AND id_usuario = &2 ORDER BY nombre_archivo",
+    iIdEtapa, iIdUsuario)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron leer las piezas asignadas:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  ' --- 3. ARMADO ---
+  For Each rPiezas
+    aPiezas.Add(rPiezas!nombre_archivo)
+  Next
+
+  Return aPiezas
+
+End
+
+' ============================================================================
+' EL COLABORADOR
+' ============================================================================
+
+' ============================================
+' Función   : EtapasDelColaborador
+' Propósito : LAS ETAPAS ABIERTAS DONDE EL USUARIO ES COLABORADOR, CON LO QUE
+'             HACE FALTA PARA CLONAR: EL PROYECTO, LA URL Y SU CLAVE
+' Parámetros: iIdUsuario As Integer — usuarios.id
+' Retorna   : Result — id_etapa, id_proyecto, nombre, url_remoto, titular,
+'             clave_publica; Null SI FALLÓ (YA AVISADO)
+' ============================================
+Public Function EtapasDelColaborador(iIdUsuario As Integer) As Result
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rEtapas As Result
+
+  ' --- 2. CONSULTA ---
+  Try rEtapas = m_ConexionBD.mConn.Exec(
+    "SELECT e.id_etapa, e.id_proyecto, p.nombre, e.url_remoto, u.usuario AS titular, m.clave_publica " &
+    "FROM etapa_miembro m " &
+    "JOIN proyecto_etapa e ON e.id_etapa = m.id_etapa " &
+    "JOIN proyectos p ON p.id = e.id_proyecto " &
+    "JOIN usuarios u ON u.id = e.id_titular " &
+    "WHERE m.id_usuario = &1 AND e.estado = 'abierta' ORDER BY p.nombre", iIdUsuario)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron leer tus etapas de trabajo compartido:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  Return rEtapas
+
+End
+
+' ============================================
+' Función   : GuardarClavePublica
+' Propósito : DEJA EN LA BASE LA PARTE PÚBLICA DE LA CLAVE DEL COLABORADOR,
+'             PARA QUE EL TITULAR LA CARGUE EN GITHUB. NO ES UN SECRETO: LA
+'             PRIVADA NO SALE DEL EQUIPO
+' Parámetros: iIdEtapa As Integer; iIdUsuario As Integer; sClave As String
+' Retorna   : Boolean — True SI QUEDÓ (UN FALLO YA AVISADO)
+' ============================================
+Public Function GuardarClavePublica(iIdEtapa As Integer, iIdUsuario As Integer, sClave As String) As Boolean
+
+  Try m_ConexionBD.mConn.Exec(
+    "UPDATE etapa_miembro SET clave_publica = &3 WHERE id_etapa = &1 AND id_usuario = &2",
+    iIdEtapa, iIdUsuario, Trim(sClave))
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo guardar la clave pública:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar la clave pública:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : RegistrarEntrega
+' Propósito : SUBE A LA BASE EL PAQUETE QUE ARMÓ EL SCRIPT, CON LA NOTA Y LA
+'             BASE SOBRE LA QUE TRABAJÓ EL COLABORADOR. EL PAQUETE VA COMO
+'             String CON &N (GV-168, gb.db2)
+' Parámetros: iIdEtapa As Integer; iIdUsuario As Integer
+'             sNota As String — LO QUE ESCRIBIÓ (PUEDE IR VACÍA)
+'             sBase As String — EL COMMIT BASE (DEL RESULTADO DEL SCRIPT)
+'             sPaquete As String — RUTA DEL git bundle
+' Retorna   : Boolean — True SI QUEDÓ (UN FALLO YA AVISADO)
+' ============================================
+Public Function RegistrarEntrega(iIdEtapa As Integer, iIdUsuario As Integer, sNota As String, sBase As String, sPaquete As String) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sDatos As String
+
+  ' --- 2. TAMAÑO: UN PAQUETE MAYOR QUE max_allowed_packet NO ENTRA ---
+  If Stat(sPaquete).Size > TOPE_ENTREGA_BYTES Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("La entrega pesa " & Format(Stat(sPaquete).Size / 1048576, "0.0") & " MB y el tope es " &
+      Format(TOPE_ENTREGA_BYTES / 1048576, "0") & " MB." & gb.NewLine & gb.NewLine &
+      "Suelen ser las imágenes: revisá su tamaño o entregá en partes, liberando piezas con el titular.")
+    Return False
+  Endif
+
+  ' --- 3. LECTURA DEL PAQUETE ---
+  Try sDatos = File.Load(sPaquete)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer el paquete de la entrega:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  ' --- 4. ALTA ---
+  Try m_ConexionBD.mConn.Exec(
+    "INSERT INTO etapa_entrega (id_etapa, id_usuario, nota, base_commit, paquete, estado) VALUES (&1, &2, &3, &4, &5, 'pendiente')",
+    iIdEtapa, iIdUsuario, sNota, sBase, sDatos)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo subir la entrega a la base:" & gb.NewLine & Error.Text)
+    Try m_ConexionBD.mConn.Rollback
+    Return False
+  Endif
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar la entrega:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================================================
+' LAS ENTREGAS (TITULAR)
+' ============================================================================
+
+' ============================================
+' Función   : EntregasPendientes
+' Propósito : LAS ENTREGAS SIN RESOLVER DE LA ETAPA, LA MÁS VIEJA PRIMERO:
+'             SE RESUELVEN EN ORDEN
+' Parámetros: iIdEtapa As Integer — proyecto_etapa.id_etapa
+' Retorna   : Result — id_entrega, id_usuario, usuario, fecha, nota, bytes;
+'             Null SI FALLÓ (YA AVISADO). EL PAQUETE NO SE TRAE ACÁ
+' ============================================
+Public Function EntregasPendientes(iIdEtapa As Integer) As Result
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rEntregas As Result
+
+  ' --- 2. CONSULTA ---
+  Try rEntregas = m_ConexionBD.mConn.Exec(
+    "SELECT x.id_entrega, x.id_usuario, u.usuario, x.fecha, x.nota, LENGTH(x.paquete) AS bytes " &
+    "FROM etapa_entrega x JOIN usuarios u ON u.id = x.id_usuario " &
+    "WHERE x.id_etapa = &1 AND x.estado = 'pendiente' ORDER BY x.fecha, x.id_entrega", iIdEtapa)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron leer las entregas:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  Return rEntregas
+
+End
+
+' ============================================
+' Función   : BajarPaquete
+' Propósito : ESCRIBE EN DISCO EL PAQUETE DE UNA ENTREGA, PARA IMPORTARLO.
+'             EN gb.db2 UN LONGBLOB SE LEE COMO String (GV-168)
+' Parámetros: iIdEntrega As Integer; sArchivo As String — DESTINO
+' Retorna   : Boolean — True SI QUEDÓ ESCRITO (UN FALLO YA AVISADO)
+' ============================================
+Public Function BajarPaquete(iIdEntrega As Integer, sArchivo As String) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rPaquete As Result
+
+  ' --- 2. CONSULTA ---
+  Try rPaquete = m_ConexionBD.mConn.Exec("SELECT paquete FROM etapa_entrega WHERE id_entrega = &1", iIdEntrega)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer el paquete de la entrega:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  If Not rPaquete.Available Then
+    m_Sonido.sonar("Error")
+    Message.Error("La entrega ya no está en la base.")
+    Return False
+  Endif
+
+  ' --- 3. ESCRITURA ---
+  Try File.Save(sArchivo, rPaquete!paquete)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo escribir el paquete:" & gb.NewLine & sArchivo & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : ResolverEntrega
+' Propósito : MARCA UNA ENTREGA COMO RESUELTA, CON EL RESUMEN DE LO ACEPTADO
+'             Y LO RECHAZADO
+' Parámetros: iIdEntrega As Integer; sResumen As String
+' Retorna   : Boolean — True SI QUEDÓ (UN FALLO YA AVISADO)
+' ============================================
+Public Function ResolverEntrega(iIdEntrega As Integer, sResumen As String) As Boolean
+
+  Try m_ConexionBD.mConn.Exec(
+    "UPDATE etapa_entrega SET estado = 'resuelta', resumen = &2, fecha_resolucion = NOW() WHERE id_entrega = &1",
+    iIdEntrega, sResumen)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo marcar la entrega como resuelta:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  Try m_ConexionBD.mConn.Commit
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo confirmar la resolución:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : TextoBitacora
+' Propósito : EL ASIENTO QUE SE AGREGA AL FINAL DEL .md PRINCIPAL AL ACEPTAR:
+'             QUIÉN, CUÁNDO, QUÉ SE ACEPTÓ Y SU NOTA (EL .md PRINCIPAL ES LA
+'             BITÁCORA DEL PROYECTO, SC-122)
+' Parámetros: sUsuario As String; iIdEntrega As Integer; sNota As String;
+'             aAceptadas As String[]; aRechazadas As String[]
+' Retorna   : String — EL TEXTO, QUE EMPIEZA CON UNA LÍNEA EN BLANCO
+' ============================================
+Public Function TextoBitacora(sUsuario As String, iIdEntrega As Integer, sNota As String, aAceptadas As String[], aRechazadas As String[]) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTexto As String
+
+  ' --- 2. ENCABEZADO DEL ASIENTO ---
+  sTexto = gb.NewLine & "## Entrega " & CStr(iIdEntrega) & " de " & sUsuario & " · " & Format(Now, "dd/mm/yyyy hh:nn") & gb.NewLine & gb.NewLine
+
+  ' --- 3. LO RESUELTO ---
+  If aAceptadas.Count > 0 Then sTexto &= "Aceptado: " & aAceptadas.Join(", ") & "." & gb.NewLine
+  If aRechazadas.Count > 0 Then sTexto &= "No aceptado: " & aRechazadas.Join(", ") & "." & gb.NewLine
+
+  ' --- 4. LA NOTA DEL COLABORADOR ---
+  If Trim(sNota) <> "" Then sTexto &= gb.NewLine & Trim(sNota) & gb.NewLine
+
+  Return sTexto
+
+End
+
+' ============================================================================
+' LISTAS Y RESULTADOS DEL SCRIPT (SC-13, CRITERIO 2)
+' ============================================================================
+
+' ============================================
+' Función   : EscribirLista
+' Propósito : ESCRIBE UNA LISTA DE RUTAS, UNA POR LÍNEA, PARA EL SCRIPT
+' Parámetros: aRutas As String[]; sArchivo As String — DESTINO
+' Retorna   : Boolean — True SI QUEDÓ ESCRITA (UN FALLO YA AVISADO)
+' ============================================
+Public Function EscribirLista(aRutas As String[], sArchivo As String) As Boolean
+
+  ' --- 1. ESCRITURA ---
+  ' UNA LISTA VACÍA ES UN ARCHIVO VACÍO: EL SCRIPT LO LEE COMO «NADA»
+  If aRutas.Count = 0 Then
+    Try File.Save(sArchivo, "")
+  Else
+    Try File.Save(sArchivo, aRutas.Join(gb.NewLine) & gb.NewLine)
+  Endif
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo escribir la lista para el script:" & gb.NewLine & sArchivo & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerResultado
+' Propósito : LEE EL RESULTADO QUE DEJÓ EL SCRIPT: UNA LÍNEA POR DATO, LOS
+'             CAMPOS SEPARADOS POR TABULADOR
+' Parámetros: sArchivo As String
+' Retorna   : String[] — LAS LÍNEAS NO VACÍAS; VACÍO SI NO HAY ARCHIVO
+' ============================================
+Public Function LeerResultado(sArchivo As String) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTexto As String
+  Dim sLinea As String
+  Dim aLineas As New String[]
+
+  ' --- 2. LECTURA ---
+  If Not Exist(sArchivo) Then Return aLineas
+  Try sTexto = File.Load(sArchivo)
+  If Error Then Return aLineas
+
+  ' --- 3. LÍNEAS NO VACÍAS ---
+  For Each sLinea In Split(sTexto, gb.NewLine)
+    If Trim(sLinea) <> "" Then aLineas.Add(sLinea)
+  Next
+
+  Return aLineas
+
+End
+
+' ============================================
+' Función   : ValorResultado
+' Propósito : EL PRIMER VALOR DE UNA CLAVE EN EL RESULTADO (base, bytes)
+' Parámetros: aLineas As String[]; sClave As String
+' Retorna   : String — EL SEGUNDO CAMPO DE LA PRIMERA LÍNEA CON ESA CLAVE;
+'             VACÍO SI NO ESTÁ
+' ============================================
+Public Function ValorResultado(aLineas As String[], sClave As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sLinea As String
+  Dim aCampos As String[]
+
+  ' --- 2. BÚSQUEDA ---
+  For Each sLinea In aLineas
+    aCampos = Split(sLinea, Chr(9))
+    If aCampos[0] = sClave Then
+      If aCampos.Count > 1 Then Return aCampos[1]
+    Endif
+  Next
+
+  Return ""
+
+End
+
+' ============================================
+' Función   : FilasDeResultado
+' Propósito : LAS LÍNEAS DE UNA CLAVE (conflicto_pieza, archivo…), SIN LA CLAVE
+' Parámetros: aLineas As String[]; sClave As String
+' Retorna   : String[] — EL SEGUNDO CAMPO DE CADA LÍNEA CON ESA CLAVE
+' ============================================
+Public Function FilasDeResultado(aLineas As String[], sClave As String) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim aFilas As New String[]
+
+  ' --- 2. FILTRO ---
+  For Each sLinea In aLineas
+    aCampos = Split(sLinea, Chr(9))
+    If aCampos[0] = sClave Then
+      If aCampos.Count > 1 Then aFilas.Add(aCampos[1])
+    Endif
+  Next
+
+  Return aFilas
+
+End
+
+' ============================================
+' Función   : ContenidoDeImportacion
+' Propósito : AGRUPA EL RESULTADO DE «importar» POR PIEZA: CADA PIEZA CON SUS
+'             ADJUNTOS (CUADROS, IMÁGENES, FUENTES DE GRÁFICOS), Y UN SOLO
+'             SEMÁFORO: AMARILLO SI ALGUNO DE SUS ARCHIVOS LO ES. LOS
+'             ARCHIVOS «fuera» VAN APARTE Y NO SE PUEDEN ACEPTAR. RECUERDA LOS
+'             ARCHIVOS DE CADA PIEZA PARA ArchivosDePiezas (RC-GM-16)
+' Parámetros: aLineas As String[] — EL RESULTADO DEL SCRIPT
+' Retorna   : String[] — UNA FILA POR PIEZA O ARCHIVO FUERA, CON TRES CAMPOS
+'             SEPARADOS POR TABULADOR: PIEZA (O ARCHIVO), ESTADO
+'             (verde, amarillo O fuera) Y LOS ADJUNTOS SEPARADOS POR COMA
+' ============================================
+Public Function ContenidoDeImportacion(aLineas As String[]) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim cEstado As New Collection
+  Dim cAdjuntos As New Collection
+  Dim aOrden As New String[]
+  Dim aFuera As New String[]
+  Dim aFilas As New String[]
+  Dim sPieza As String
+  Dim aSoloAdjuntos As String[]
+
+  $cArchivosPorPieza = New Collection
+
+  ' --- 2. RECORRER EL RESULTADO ---
+  ' pieza RUTA ESTADO · adjunto PIEZA RUTA ESTADO · fuera RUTA
+  For Each sLinea In aLineas
+    aCampos = Split(sLinea, Chr(9))
+    Select Case aCampos[0]
+      Case "pieza"
+        AnotarEstado(cEstado, aOrden, aCampos[1], aCampos[2])
+        AnotarArchivo(aCampos[1], aCampos[1])
+      Case "adjunto"
+        ' UN ADJUNTO PUEDE LLEGAR SIN QUE LA PIEZA HAYA CAMBIADO (SOLO UNA
+        ' IMAGEN NUEVA): LA PIEZA APARECE IGUAL, PORQUE SE ACEPTA POR PIEZA
+        AnotarEstado(cEstado, aOrden, aCampos[1], aCampos[3])
+        AnotarArchivo(aCampos[1], aCampos[2])
+        If Not cAdjuntos.Exist(aCampos[1]) Then cAdjuntos[aCampos[1]] = New String[]
+        aSoloAdjuntos = cAdjuntos[aCampos[1]]
+        aSoloAdjuntos.Add(File.Name(aCampos[2]))
+      Case "fuera"
+        aFuera.Add(aCampos[1])
+    End Select
+  Next
+
+  ' --- 3. ARMAR LAS FILAS ---
+  For Each sPieza In aOrden
+    aSoloAdjuntos = New String[]
+    If cAdjuntos.Exist(sPieza) Then aSoloAdjuntos = cAdjuntos[sPieza]
+    aFilas.Add(sPieza & Chr(9) & cEstado[sPieza] & Chr(9) & aSoloAdjuntos.Join(", "))
+  Next
+  For Each sPieza In aFuera
+    aFilas.Add(sPieza & Chr(9) & "fuera" & Chr(9) & "")
+  Next
+
+  Return aFilas
+
+End
+
+' ============================================
+' Función   : AnotarEstado
+' Propósito : SUMA UNA PIEZA AL ORDEN Y LLEVA SU SEMÁFORO: BASTA UN ARCHIVO
+'             AMARILLO PARA QUE LA PIEZA LO SEA
+' Parámetros: cEstado As Collection — PIEZA → ESTADO; aOrden As String[] —
+'             PIEZAS EN ORDEN DE LLEGADA; sPieza As String; sEstado As String
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub AnotarEstado(cEstado As Collection, aOrden As String[], sPieza As String, sEstado As String)
+
+  If Not cEstado.Exist(sPieza) Then
+    aOrden.Add(sPieza)
+    cEstado[sPieza] = sEstado
+    Return
+  Endif
+  If sEstado = "amarillo" Then cEstado[sPieza] = "amarillo"
+
+End
+
+' ============================================
+' Función   : AnotarArchivo
+' Propósito : RECUERDA QUE UN ARCHIVO SE ACEPTA CON UNA PIEZA
+' Parámetros: sPieza As String; sArchivo As String — RUTAS RELATIVAS
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub AnotarArchivo(sPieza As String, sArchivo As String)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aArchivos As String[]
+
+  ' --- 2. ALTA ---
+  If Not $cArchivosPorPieza.Exist(sPieza) Then $cArchivosPorPieza[sPieza] = New String[]
+  aArchivos = $cArchivosPorPieza[sPieza]
+  If aArchivos.Find(sArchivo) < 0 Then aArchivos.Add(sArchivo)
+
+End
+
+' ============================================
+' Función   : ArchivosDePiezas
+' Propósito : LOS ARCHIVOS QUE SE ACEPTAN CON LAS PIEZAS ELEGIDAS: CADA PIEZA
+'             CON SUS ADJUNTOS, SEGÚN LA ÚLTIMA IMPORTACIÓN
+' Parámetros: aPiezas As String[] — LAS PIEZAS ACEPTADAS
+' Retorna   : String[] — RUTAS RELATIVAS, SIN REPETIR
+' ============================================
+Public Function ArchivosDePiezas(aPiezas As String[]) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aArchivos As New String[]
+  Dim aDePieza As String[]
+  Dim sPieza As String
+  Dim sArchivo As String
+
+  If $cArchivosPorPieza = Null Then Return aArchivos
+
+  ' --- 2. UNIÓN SIN REPETIDOS ---
+  For Each sPieza In aPiezas
+    If $cArchivosPorPieza.Exist(sPieza) Then
+      aDePieza = $cArchivosPorPieza[sPieza]
+      For Each sArchivo In aDePieza
+        If aArchivos.Find(sArchivo) < 0 Then aArchivos.Add(sArchivo)
+      Next
+    Endif
+  Next
+
+  Return aArchivos
 
 End
