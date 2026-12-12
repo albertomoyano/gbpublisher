@@ -161,15 +161,15 @@
       <body>
         <book book_type="{gbx:tipo-libro(normalize-space($info/db:bibliomisc[@role = 'tipo-libro'][1]))}">
           <xsl:variable name="serie" select="(
-              $info/db:biblioset[@relation = 'subseries'][normalize-space(db:issn) != ''],
-              $info/db:biblioset[@relation = 'series'][normalize-space(db:issn) != ''])[1]"/>
+              $info/db:biblioset[@relation = 'subseries'][normalize-space(db:biblioid[@class = 'issn']) != ''],
+              $info/db:biblioset[@relation = 'series'][normalize-space(db:biblioid[@class = 'issn']) != ''])[1]"/>
           <xsl:choose>
             <xsl:when test="$serie">
               <book_series_metadata>
                 <xsl:call-template name="idioma-libro"/>
                 <series_metadata>
                   <titles><title><xsl:value-of select="gbx:texto($serie/db:title)"/></title></titles>
-                  <issn><xsl:value-of select="normalize-space($serie/db:issn)"/></issn>
+                  <issn><xsl:value-of select="normalize-space($serie/db:biblioid[@class = 'issn'])"/></issn>
                 </series_metadata>
                 <xsl:call-template name="metadatos-libro">
                   <xsl:with-param name="volumen" select="normalize-space($serie/db:volumenum)"/>

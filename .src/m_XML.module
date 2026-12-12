@@ -2621,7 +2621,7 @@ End Function
 '     ror_afiliacion_actual de autores
 '   - contribuciones_credit JSON + taxonomia_credit TEXT (fallback)
 '   - notas_autor (por autor) → <personblurb> dentro de <author>
-'   - author_notes (global del capítulo) → <authorblurb> al cierre
+'   - author_notes (global del capítulo) → <bibliomisc role="nota-autoria">
 '
 ' ESTRUCTURA DEL <info> GENERADO (16 BLOQUES):
 '   1.  Título, subtítulo, título corto, título traducido
@@ -2983,13 +2983,18 @@ Public Function GenerarInfoCapituloXML(iIdCapitulo As Integer) As Boolean
 
     If sAfil <> "" Or sDept <> "" Or sCiudadAfil <> "" Or sPaisAfil <> "" Or sRor <> "" Then
       sXML &= "    <affiliation>" & Chr(10)
-      If sDept <> "" Then
-        sXML &= "      <orgdiv>" & EscaparXML(sDept) & "</orgdiv>" & Chr(10)
-      Endif
+      ' DOCBOOK 5.2: orgname?, orgdiv*, address* EN ESE ORDEN (EL RNG ES UN
+      ' group, NO UN interleave): orgdiv ANTES DE orgname NO VALIDA
       If sAfil <> "" Then
         sXML &= "      <orgname>" & EscaparXML(sAfil) & "</orgname>" & Chr(10)
       Endif
-      If sCiudadAfil <> "" Or sPaisAfil <> "" Then
+      If sDept <> "" Then
+        sXML &= "      <orgdiv>" & EscaparXML(sDept) & "</orgdiv>" & Chr(10)
+      Endif
+      ' EL ROR VA DENTRO DE <address>, COMO <otheraddr role="ror">: EN
+      ' DOCBOOK 5.2 otheraddr SOLO ES HIJO DE address, NO DE affiliation.
+      ' UN ROR SIN CIUDAD NI PAÍS ABRE address IGUAL
+      If sCiudadAfil <> "" Or sPaisAfil <> "" Or sRor <> "" Then
         sXML &= "      <address>" & Chr(10)
         If sCiudadAfil <> "" Then
           sXML &= "        <city>" & EscaparXML(sCiudadAfil) & "</city>" & Chr(10)
@@ -2997,14 +3002,11 @@ Public Function GenerarInfoCapituloXML(iIdCapitulo As Integer) As Boolean
         If sPaisAfil <> "" Then
           sXML &= "        <country>" & EscaparXML(sPaisAfil) & "</country>" & Chr(10)
         Endif
+        If sRor <> "" Then
+          sXML &= "        <otheraddr role=" & cQ & "ror" & cQ & ">" &
+            EscaparXML(sRor) & "</otheraddr>" & Chr(10)
+        Endif
         sXML &= "      </address>" & Chr(10)
-      Endif
-      ' ROR: SE EMITE COMO <otheraddr role="ror"> DENTRO DE <affiliation>.
-      ' DOCBOOK 5.2 NO TIENE UN ELEMENTO ESTÁNDAR PARA IDENTIFICADORES
-      ' DE ORGANIZACIÓN; <otheraddr> ES EL MÁS APROPIADO SEMÁNTICAMENTE.
-      If sRor <> "" Then
-        sXML &= "      <otheraddr role=" & cQ & "ror" & cQ & ">" &
-          EscaparXML(sRor) & "</otheraddr>" & Chr(10)
       Endif
       sXML &= "    </affiliation>" & Chr(10)
     Endif
@@ -3085,12 +3087,15 @@ Public Function GenerarInfoCapituloXML(iIdCapitulo As Integer) As Boolean
     sXML &= "  </authorgroup>" & Chr(10)
   Endif
 
-  ' NOTAS DE AUTORÍA (A NIVEL CAPÍTULO, NO DE AUTOR INDIVIDUAL)
+  ' NOTAS DE AUTORÍA (A NIVEL CAPÍTULO, NO DE AUTOR INDIVIDUAL).
+  ' VAN EN <bibliomisc role="nota-autoria">: <authorblurb> ERA DE DOCBOOK 4 Y
+  ' NO EXISTE EN 5.2 (jing LO RECHAZA), Y <personblurb> ES DE UNA PERSONA.
+  ' NINGUNA HOJA LO LEE TODAVÍA: QUEDA EN EL CANÓNICO COMO DATO
   If Not IsNull(hCapitulo["author_notes"]) And
       Len(TrimUTF8(hCapitulo["author_notes"])) > 0 Then
-    sXML &= "  <authorblurb><para>" &
+    sXML &= "  <bibliomisc role=" & cQ & "nota-autoria" & cQ & ">" &
       EscaparXML(TrimUTF8(hCapitulo["author_notes"])) &
-      "</para></authorblurb>" & Chr(10)
+      "</bibliomisc>" & Chr(10)
   Endif
 
   ' ==========================================================
@@ -3956,13 +3961,18 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
 
     If sAfil <> "" Or sDept <> "" Or sCiudadAfil <> "" Or sPaisAfil <> "" Or sRor <> "" Then
       sXML &= "    <affiliation>" & Chr(10)
-      If sDept <> "" Then
-        sXML &= "      <orgdiv>" & EscaparXML(sDept) & "</orgdiv>" & Chr(10)
-      Endif
+      ' DOCBOOK 5.2: orgname?, orgdiv*, address* EN ESE ORDEN (EL RNG ES UN
+      ' group, NO UN interleave): orgdiv ANTES DE orgname NO VALIDA
       If sAfil <> "" Then
         sXML &= "      <orgname>" & EscaparXML(sAfil) & "</orgname>" & Chr(10)
       Endif
-      If sCiudadAfil <> "" Or sPaisAfil <> "" Then
+      If sDept <> "" Then
+        sXML &= "      <orgdiv>" & EscaparXML(sDept) & "</orgdiv>" & Chr(10)
+      Endif
+      ' EL ROR VA DENTRO DE <address>, COMO <otheraddr role="ror">: EN
+      ' DOCBOOK 5.2 otheraddr SOLO ES HIJO DE address, NO DE affiliation.
+      ' UN ROR SIN CIUDAD NI PAÍS ABRE address IGUAL
+      If sCiudadAfil <> "" Or sPaisAfil <> "" Or sRor <> "" Then
         sXML &= "      <address>" & Chr(10)
         If sCiudadAfil <> "" Then
           sXML &= "        <city>" & EscaparXML(sCiudadAfil) & "</city>" & Chr(10)
@@ -3970,11 +3980,11 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
         If sPaisAfil <> "" Then
           sXML &= "        <country>" & EscaparXML(sPaisAfil) & "</country>" & Chr(10)
         Endif
+        If sRor <> "" Then
+          sXML &= "        <otheraddr role=" & cQ & "ror" & cQ & ">" &
+            EscaparXML(sRor) & "</otheraddr>" & Chr(10)
+        Endif
         sXML &= "      </address>" & Chr(10)
-      Endif
-      If sRor <> "" Then
-        sXML &= "      <otheraddr role=" & cQ & "ror" & cQ & ">" &
-          EscaparXML(sRor) & "</otheraddr>" & Chr(10)
       Endif
       sXML &= "    </affiliation>" & Chr(10)
     Endif
@@ -4125,7 +4135,9 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
         "</titleabbrev>" & Chr(10)
     Endif
     If sColIssn <> "" Then
-      sXML &= "    <issn>" & EscaparXML(sColIssn) & "</issn>" & Chr(10)
+      ' DOCBOOK 5.2 NO TIENE <issn> (ERA DE DOCBOOK 4): EL ISSN ES UN
+      ' <biblioid class="issn">. LO LEE libro-a-crossref.xsl
+      sXML &= "    <biblioid class=" & cQ & "issn" & cQ & ">" & EscaparXML(sColIssn) & "</biblioid>" & Chr(10)
     Endif
     If Not IsNull(hLibro["numero_en_coleccion"]) Then
       If Len(TrimUTF8(hLibro["numero_en_coleccion"])) > 0 Then
@@ -4165,7 +4177,9 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
         "</titleabbrev>" & Chr(10)
     Endif
     If sSerieIssn <> "" Then
-      sXML &= "    <issn>" & EscaparXML(sSerieIssn) & "</issn>" & Chr(10)
+      ' DOCBOOK 5.2 NO TIENE <issn> (ERA DE DOCBOOK 4): EL ISSN ES UN
+      ' <biblioid class="issn">. LO LEE libro-a-crossref.xsl
+      sXML &= "    <biblioid class=" & cQ & "issn" & cQ & ">" & EscaparXML(sSerieIssn) & "</biblioid>" & Chr(10)
     Endif
     If Not IsNull(hLibro["numero_en_serie"]) Then
       If Len(TrimUTF8(hLibro["numero_en_serie"])) > 0 Then
