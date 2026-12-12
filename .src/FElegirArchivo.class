@@ -1,0 +1,331 @@
+' Gambas class file
+
+' ==========================================================
+' FORMULARIO : FElegirArchivo
+' PROPÓSITO  : Selector de un archivo del proyecto en curso. Reemplaza al
+'              Dialog.OpenFile donde lo que se elige tiene que estar dentro
+'              del proyecto (primer uso: btnSeleccionArchivo de
+'              FMetadatosCapitulos, 12/12/2026).
+'              Se abre solo desde m_FileManager.ElegirArchivo, que fija la
+'              raíz, la carpeta inicial, el filtro y el título antes de
+'              ShowModal y recibe la ruta por m_FileManager.RutaElegida
+'              (RC-GM-13).
+'
+' POR QUÉ UN FORMULARIO APARTE Y NO UN MODO DE FFileManager
+' ----------------------------------------------------------
+'   El gestor ya tiene dos modos (proyecto y programa) y elegir es otro
+'   eje: solo consulta, sobre la raíz del proyecto, con Aceptar. Del gestor
+'   se usa solo el confinamiento, que vive en m_FileManager.DentroDeRaiz;
+'   no hay menú, ni acciones, ni detalles, ni Git.
+'
+' CONFINAMIENTO
+' ----------------------------------------------------------
+'   Se compara siempre contra m_FileManager.ElegirRaiz, NO contra
+'   m_FileManager.Raiz(): esa depende del modo del gestor (SC-103).
+'
+' TECLADO
+' ----------------------------------------------------------
+'   Enter o doble clic en la lista: entra a la carpeta o acepta el archivo
+'   (fvArchivos_Activate). btnAceptar NO es Default, para que Enter no
+'   dispare las dos cosas. Escape cancela (btnCancelar.Cancel).
+' ==========================================================
+
+' ÚLTIMA CARPETA VÁLIDA DEL ÁRBOL, PARA VOLVER SI SE ENTRA A UN ENLACE QUE
+' APUNTA AFUERA DEL PROYECTO
+Private $sUltimaCarpeta As String
+
+' EL TAMAÑO ES EL DEL .form (960x600) Y NO SE GUARDA: LA VENTANA NO ES
+' REDIMENSIONABLE. RESTAURAR UN TAMAÑO GUARDADO PISABA EL DEL .form
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Prepara el árbol y la lista confinados a la raíz y se ubica
+'             en la carpeta inicial
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRaiz As String
+  Dim sInicial As String
+
+  ' LOS PARÁMETROS LOS FIJÓ m_FileManager.ElegirArchivo (RC-GM-13)
+  sRaiz = m_FileManager.ElegirRaiz
+  sInicial = m_FileManager.ElegirCarpetaInicial
+  Me.Text = m_FileManager.ElegirTitulo
+
+  ' --- 2. (SIN TAMAÑO GUARDADO: MANDA EL .form) ---
+
+  ' --- 3. VALIDACIÓN: SIN RAÍZ NO SE MUESTRA NADA ---
+  ' ElegirArchivo YA LA CONTROLA. SI IGUAL FALTA, LAS VISTAS QUEDAN
+  ' DESHABILITADAS: SIN Root, DirView ARRANCA EN User.Home (RF-15)
+  If sRaiz = "" Then
+    dvArchivos.Enabled = False
+    fvArchivos.Enabled = False
+    btnAceptar.Enabled = False
+    Return
+  Endif
+
+  ' --- 4. FILTRO DE LA LISTA ---
+  ' ES COMODIDAD VISUAL, COMO Dialog.Filter (RC-GM-19): LAS REGLAS SOBRE EL
+  ' NOMBRE LAS SIGUE CONTROLANDO EL LLAMADOR. FileView LO APLICA SOLO A
+  ' ARCHIVOS, NUNCA A CARPETAS (FileView.CheckFilter, gb.form 3.22.2)
+  fvArchivos.Filter = m_FileManager.ElegirFiltro
+
+  ' --- 5. VISTAS EN LA RAÍZ ---
+  ' Root PRIMERO: ES LO QUE IMPIDE SUBIR POR ENCIMA DEL PROYECTO
+  $sUltimaCarpeta = sRaiz
+  dvArchivos.Root = sRaiz
+  fvArchivos.Dir = sRaiz
+  QuitarScrollHorizontal()
+
+  ' --- 6. CARPETA INICIAL ---
+  ' ElegirArchivo YA CONTROLÓ QUE EXISTA Y ESTÉ DENTRO DEL PROYECTO. SE FIJA
+  ' SOLO LA LISTA: EL ÁRBOL QUEDA SIN MARCAR. CON dvArchivos.Current ACÁ
+  ' LA RAÍZ QUEDABA VISIBLE, AUN REASIGNANDO HideRoot DESPUÉS (PRUEBA DEL
+  ' 12/12/2026): NO VOLVER A PONERLO. CAUSA PROBABLE, LEÍDA EN EL FUENTE
+  ' Y NO MEDIDA: HideRoot ES SOLO EL ALTO 0 DE LA PRIMERA FILA
+  ' (DirView.UpdateHideRoot, gb.form 3.22.2), Y LA EXPANSIÓN DIFERIDA QUE
+  ' DISPARA Current (DirView.TimerExpand) RECALCULA LOS ALTOS
+  ' (_TreeView.UpdateRowHeight)
+  ' If ANIDADOS: SIN CORTOCIRCUITO (RC-GM-17)
+  If sInicial <> "" Then
+    If sInicial <> sRaiz Then
+      $sUltimaCarpeta = sInicial
+      fvArchivos.Dir = sInicial
+    Endif
+  Endif
+
+  ' --- 7. ESTADO INICIAL ---
+  ActualizarSeleccion()
+
+End
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Quita los botones del marco (SC-20). La salida es Cancelar,
+'             Aceptar o la tecla Escape (btnCancelar.Cancel)
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+  fvArchivos.SetFocus()
+
+End
+
+' ============================================
+' Función   : dvArchivos_Click
+' Propósito : Muestra en la lista la carpeta elegida en el árbol, salvo que
+'             sea un enlace que apunta afuera del proyecto
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub dvArchivos_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sCarpeta As String
+
+  sCarpeta = dvArchivos.Current
+
+  ' --- 2. EL DESTINO REAL TIENE QUE ESTAR DENTRO DEL PROYECTO ---
+  ' DirView DEJA ENTRAR EN LOS ENLACES SIMBÓLICOS. ASIGNAR Current DISPARA
+  ' Click OTRA VEZ, YA CON LA CARPETA VÁLIDA (DirView.Current_Write). LA
+  ' RAÍZ ES LA DEL SELECTOR, NO LA DEL MODO DEL GESTOR (VER CABECERA)
+  If Not m_FileManager.DentroDeRaiz(sCarpeta, m_FileManager.ElegirRaiz) Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("«" & File.Name(sCarpeta) & "» apunta fuera del proyecto: no se puede entrar.")
+    dvArchivos.Current = $sUltimaCarpeta
+    Return
+  Endif
+
+  ' --- 3. MOSTRAR LA CARPETA ---
+  $sUltimaCarpeta = sCarpeta
+  fvArchivos.Dir = sCarpeta
+  ActualizarSeleccion()
+
+End
+
+' ============================================
+' Función   : fvArchivos_Select
+' Propósito : Al cambiar la selección (también con el teclado), actualiza
+'             la ruta mostrada y el botón Aceptar
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub fvArchivos_Select()
+
+  ActualizarSeleccion()
+
+End
+
+' ============================================
+' Función   : fvArchivos_Refresh
+' Propósito : FileView lo dispara al terminar cada recarga (con gb.inotify,
+'             también cuando algo cambia en el disco): el botón no queda
+'             habilitado sobre un archivo que desapareció
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub fvArchivos_Refresh()
+
+  ActualizarSeleccion()
+
+End
+
+' ============================================
+' Función   : fvArchivos_Activate
+' Propósito : Doble clic o Enter: entra a una carpeta o acepta el archivo
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub fvArchivos_Activate()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRuta As String
+
+  sRuta = fvArchivos.Path
+  If sRuta = "" Then Return
+
+  ' --- 2. CARPETA: SE NAVEGA DESDE EL ÁRBOL ---
+  ' FileView NO NAVEGA SOLO. IsDir SIGUE ENLACES A PROPÓSITO: SI EL ENLACE
+  ' APUNTA AFUERA, LO FRENA dvArchivos_Click
+  If IsDir(sRuta) Then
+    dvArchivos.Current = sRuta
+    Return
+  Endif
+
+  ' --- 3. ARCHIVO: SE ACEPTA ---
+  Aceptar(sRuta)
+
+End
+
+' ============================================
+' Función   : btnAceptar_Click
+' Propósito : Acepta el archivo seleccionado en la lista
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnAceptar_Click()
+
+  Aceptar(fvArchivos.Path)
+
+End
+
+' ============================================
+' Función   : btnCancelar_Click
+' Propósito : Cierra sin devolver ruta
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub btnCancelar_Click()
+
+  Me.Close(0)
+
+End
+
+' ============================================
+' Función   : Aceptar
+' Propósito : Si la ruta es un archivo válido del proyecto, la devuelve por
+'             el módulo y cierra
+' Parámetros: sRuta As String — ruta absoluta del archivo
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub Aceptar(sRuta As String)
+
+  ' --- 1. VALIDACIÓN ---
+  ' EL BOTÓN YA ESTÁ DESHABILITADO SI NO ES VÁLIDA; Activate LLEGA IGUAL
+  If Not RutaValida(sRuta) Then
+    m_Sonido.sonar("Warning")
+    Return
+  Endif
+
+  ' --- 2. RETORNO ---
+  ' LA RUTA POR EL MÓDULO Y LA DECISIÓN POR ShowModal (RC-GM-13)
+  m_FileManager.RutaElegida = sRuta
+  Me.Close(1)
+
+End
+
+' ============================================
+' Función   : RutaValida
+' Propósito : Dice si una ruta es un archivo existente cuyo destino real
+'             queda dentro del proyecto
+' Parámetros: sRuta As String — ruta absoluta
+' Retorna   : Boolean — True si se puede aceptar
+' ============================================
+Private Function RutaValida(sRuta As String) As Boolean
+
+  ' VACÍA: NO HAY NADA SELECCIONADO (FileView.Current SOLO DEVUELVE EL
+  ' NOMBRE SI ESTÁ SELECCIONADO)
+  If sRuta = "" Then Return False
+  If Not Exist(sRuta) Then Return False
+  ' UNA CARPETA NO SE ELIGE: SE ENTRA
+  If IsDir(sRuta) Then Return False
+  ' UN ENLACE A UN ARCHIVO DE AFUERA NO SE ACEPTA
+  Return m_FileManager.DentroDeRaiz(sRuta, m_FileManager.ElegirRaiz)
+
+End
+
+' ============================================
+' Función   : ActualizarSeleccion
+' Propósito : Muestra la ruta relativa de lo seleccionado (o de la carpeta)
+'             y habilita Aceptar solo con un archivo válido
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub ActualizarSeleccion()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRuta As String
+  Dim sRaiz As String
+  Dim bValida As Boolean
+
+  sRaiz = m_FileManager.ElegirRaiz
+  sRuta = fvArchivos.Path
+  bValida = RutaValida(sRuta)
+
+  ' --- 2. BOTÓN ---
+  btnAceptar.Enabled = bValida
+
+  ' --- 3. RUTA MOSTRADA, RELATIVA AL PROYECTO ---
+  ' SIN ARCHIVO VÁLIDO SE MUESTRA LA CARPETA ACTUAL. String.* POR UTF-8
+  ' (SC-02): LA RUTA DEL PROYECTO PUEDE TENER TILDES
+  If Not bValida Then sRuta = fvArchivos.Dir
+  If sRuta Begins (sRaiz & "/") Then
+    lblRuta.Text = String.Mid(sRuta, String.Len(sRaiz) + 2)
+  Else
+    lblRuta.Text = File.Name(sRaiz)
+  Endif
+
+End
+
+' ============================================
+' Función   : QuitarScrollHorizontal
+' Propósito : Saca la barra horizontal del árbol, como en FFileManager
+'             (RF-15). DirView no tiene ScrollBar: arma por dentro un
+'             TreeView, y en él Scroll.Vertical saca la horizontal y prende
+'             AutoResize (_TreeView.ScrollBar_Write, gb.gui.base). Se busca
+'             el hijo por tipo: si una versión futura cambia el armado, no
+'             rompe nada, solo vuelve la barra
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub QuitarScrollHorizontal()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hHijo As Control
+  Dim hArbol As TreeView
+
+  ' --- 2. EL TreeView INTERNO ---
+  For Each hHijo In dvArchivos.Children
+    If hHijo Is TreeView Then
+      hArbol = hHijo
+      hArbol.ScrollBar = Scroll.Vertical
+      Return
+    Endif
+  Next
+
+End

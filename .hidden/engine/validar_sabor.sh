@@ -1,5 +1,5 @@
 #!/bin/bash
-# Validador de la solapa «Validaciones» para los tipos de revista — gbpublisher
+# Validador de la solapa «Validaciones» para los sabores — gbpublisher
 # ============================================================================
 # Vive en /usr/share/gbpublisher/engine/ y viaja en el .deb. Es
 # infraestructura: no se personaliza y no se copia a ~/.gbpublisher (SC-11).
@@ -7,8 +7,8 @@
 # USO
 #   validar_sabor.sh <tipo> <ruta_proyecto> <archivo> [<archivo>...]
 #
-#   tipo            jats4r, doaj, crossref, redalyc, scielo (pmc llega con
-#                   su sabor)
+#   tipo            jats4r, doaj, crossref, redalyc, scielo, thoth (pmc llega
+#                   con su sabor)
 #   ruta_proyecto   raíz del proyecto
 #   archivo         ruta absoluta de cada archivo a validar, dentro del
 #                   proyecto. Un lote es UNA llamada (SC-53)
@@ -78,6 +78,17 @@
 #   archivo se llame como packtools arma el nombre (ERROR), que estén los
 #   archivos que nombra el XML (ERROR) y su PDF (ERROR). Sin packtools no se
 #   puede validar: código 1.
+#
+# TIPO thoth
+#   La salida Thoth de un libro (salidas/thoth/thoth-l-{base}.json, de
+#   generar_thoth_libro.sh). No hay esquema publicado del JSON: lo mira
+#   libro-a-thoth.xsl (plantilla «validar», con json-doc) con las reglas de
+#   Thoth (thoth-api v1.19.0) y con las mismas funciones que frenan al
+#   generar: una sola regla (SC-75). Lo que Thoth rechaza es ERROR (un DOI,
+#   ISBN-13, ORCID o ROR mal formado, el resumen corto de más de 350, una
+#   obra publicada sin fecha, un capítulo con ISBN, sin título canónico); lo
+#   que empobrece el registro, AVISO. El grupo «libro» y uno por capítulo
+#   (su número de orden y el comienzo del título).
 #
 # CÓDIGOS
 #   0  hubo registros: los hallazgos van en ellos, no en el código
@@ -933,6 +944,47 @@ validar_scielo_tipo() {
 }
 
 # ============================================================================
+# Función   : validar_thoth_tipo
+# Propósito : Los registros de cada salida Thoth: libro-a-thoth.xsl
+#             (-it:validar) los escribe en TSV, seis campos, y acá pasan al
+#             contrato con el nombre del archivo como objeto.
+# Parámetros: los archivos (rutas absolutas)
+# ============================================================================
+validar_thoth_tipo() {
+    local abs objeto xsl filas errores grupo comprobacion estado encontrado esperado detalle
+    xsl="$DIR_RECURSOS/xslt/libro-a-thoth.xsl"
+    command -v java >/dev/null 2>&1 || morir "Falta java"
+    [[ -f "$RUTA_SAXON" ]] || morir "Saxon-HE no está en $RUTA_SAXON"
+    [[ -f "$xsl" ]]        || morir "Falta la hoja $xsl: reinstalá gbpublisher"
+    errores="$DIR_PROYECTO/tmp/validar-thoth.err"
+
+    for abs in "$@"; do
+        abs="$(readlink -f "$abs")"
+        [[ "$abs" == "$DIR_PROYECTO/"* ]] || morir "El archivo no está dentro del proyecto: $abs"
+        [[ -f "$abs" ]] || morir "No existe: $abs"
+        objeto="$(basename "$abs")"
+
+        # UN JSON QUE NO SE PUEDE LEER ES UN ERROR DEL ARCHIVO, NO DEL VALIDADOR:
+        # VA COMO REGISTRO Y SE SIGUE CON EL PRÓXIMO. LOS MENSAJES DE java VAN
+        # APARTE: EN LOS DATOS SOLO LO QUE ESCRIBE LA HOJA
+        if ! filas=$(timeout 120 java -jar "$RUTA_SAXON" -xsl:"$xsl" -it:validar \
+                       json="file://$abs" 2>"$errores"); then
+            registro "$objeto" archivo "JSON" ERROR "no se puede leer" "" \
+                "$( (grep -m1 -E 'FOJS|Invalid JSON' "$errores" || grep -m1 'Error' "$errores") | sed 's/^ *//')"
+            continue
+        fi
+        registro "$objeto" archivo "JSON" OK "se lee" "" ""
+        # SAXON ANTEPONE LA DECLARACIÓN XML; LOS CAMPOS VACÍOS SON PARTE DEL
+        # FORMATO: SE PASA EL TABULADOR A US (0x1F), QUE NO ES ESPACIO PARA read
+        while IFS=$'\037' read -r grupo comprobacion estado encontrado esperado detalle; do
+            [[ -n "$grupo" ]] || continue
+            registro "$objeto" "$grupo" "$comprobacion" "$estado" "$encontrado" "$esperado" "$detalle"
+        done < <(sed 's/^<?xml[^>]*?>//' <<< "$filas" | tr '\t' '\037')
+    done
+    rm -f "$errores"
+}
+
+# ============================================================================
 # ORQUESTACIÓN
 # ============================================================================
 
@@ -956,6 +1008,7 @@ case "$TIPO" in
     crossref) validar_crossref_tipo "$@" ;;
     redalyc) validar_redalyc_tipo "$@" ;;
     scielo) validar_scielo_tipo "$@" ;;
+    thoth)  validar_thoth_tipo "$@" ;;
     *)      morir "Tipo de validación no reconocido: «$TIPO»" ;;
 esac
 

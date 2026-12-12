@@ -82,11 +82,11 @@ con la cadena hasta la 2.6.0 tiene 66. Los conteos que da
 
 ### El archivo de conexión
 
-Lo escribe `configurar-conexion.sh` (SC-106). Dos decisiones que no están a
+Lo escribe `configurar-conexion.sh`. Dos decisiones que no están a
 la vista:
 
 - `database` va en `[mysql]` y no en `[client]`: `mysqldump` la rechaza en
-  `[client]` («unknown variable 'database=...'», GV-222).
+  `[client]` («unknown variable 'database=...'».
 - El instalador (SC-107) pide una sola contraseña para todo, así que usa el
   script en tres llamadas como usuario común (`--controlar`,
   `--clave-nueva` y `--escribir`) y una como administrador (`--root`), en
@@ -304,6 +304,14 @@ toca ninguna tabla existente. Se aplica **antes** de instalar la aplicación
 nueva, en todos los puestos: la anterior ignora las tablas que sobran y la
 nueva no abre una base sin ellas. La vuelta atrás borra las cuatro tablas en
 orden inverso; el script muestra el comando.
+
+**2.9.0.** Agrega a `capitulos` el idioma original de una pieza traducida
+(`idioma_original`, vacío para todas las piezas existentes). Es el idioma en
+que se escribió la pieza, no el del título traducido, y lo usa la salida
+Thoth. No borra nada, pero la aplicación nueva y la actualización **van
+juntas en todos los puestos**: la validación de arranque exige la cantidad
+exacta de columnas, así que la nueva no abre una base sin la 2.9.0 y la
+anterior no abre una base con ella.
 
 ---
 

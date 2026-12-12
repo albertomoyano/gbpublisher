@@ -166,6 +166,11 @@ Private Sub CargarComboBoxes()
   m_Idiomas.LlenarCombo(idioma_capitulo)
   idioma_capitulo.Text = "es"
   m_Idiomas.LlenarCombo(idioma_titulo_traducido)
+  ' idioma_original LLEVA UN PRIMER RENGLÓN VACÍO: ES EL «NO ES UNA TRADUCCIÓN»
+  ' Y LA ÚNICA FORMA DE VOLVER A NULL EN UN COMBO ReadOnly (esquema 2.9.0)
+  m_Idiomas.LlenarCombo(idioma_original)
+  idioma_original.Add("", 0)
+  idioma_original.Text = ""
   m_Idiomas.LlenarCombo(idioma_resumen_1)
   m_Idiomas.LlenarCombo(idioma_resumen_2)
   m_Idiomas.LlenarCombo(idioma_resumen_3)
@@ -600,6 +605,7 @@ Private Sub LimpiarFormulario()
 
   ' --- IDIOMA Y FECHAS ---
   idioma_capitulo.Text = "es"
+  idioma_original.Text = ""
 
   ' --- AUTORES ---
   autor_corporativo.Clear()
@@ -1448,9 +1454,10 @@ End
 
 ' ════════════════════════════════════════════════════════════════════════════
 ' Función   : btnSeleccionArchivo_Click
-' Propósito : Abrir un diálogo de selección de archivo .md desde la raíz del
-'             proyecto activo. Validar que el archivo esté en una de las 3
-'             carpetas canónicas (front-matter, articulos, back-matter) y que
+' Propósito : Elegir el .md con FElegirArchivo (m_FileManager.ElegirArchivo),
+'             confinado al proyecto activo y abierto en la carpeta de la
+'             pieza que ya tiene la ficha (12/12/2026). Validar que el
+'             archivo esté en una de las 3 carpetas canónicas (front-matter, articulos, back-matter) y que
 '             su prefijo coincida con la carpeta (fm-, a-, bm-). Asignar el
 '             nombre sin extensión al TextBox nombre_archivo y disparar
 '             AjustarEstadoComboIdParte() para que el combo id_parte reaccione
@@ -1464,20 +1471,32 @@ Public Sub btnSeleccionArchivo_Click()
   Dim sNombreLower As String
   Dim sPrefijoEsperado As String
   Dim sMotivo As String
+  Dim sRaiz As String
+  Dim sNombreActual As String
+  Dim sCarpetaInicial As String
 
-  ' --- 1. CONFIGURAR EL DIÁLOGO ---
-  Dialog.Title = "Seleccionar archivo MD"
-  Dialog.Filter = ["*.md", "Documentos (MD)",
-    "*.md", "Archivos Markdown",
-    "*", "Todos los archivos"]
-  Dialog.AutoExt = True
-  Dialog.Path = User.Home
+  ' --- 1. CARPETA INICIAL: LA DE LA PIEZA QUE YA TIENE LA FICHA ---
+  ' ANTES ERA Dialog.OpenFile CON User.Home, QUE ADEMÁS DEJABA ELEGIR UN .md
+  ' DE OTRO PROYECTO: EL PASO 3 SOLO MIRA EL NOMBRE DE LA CARPETA
+  sRaiz = m_FileManager.RaizProyecto()
+  If sRaiz = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No hay un proyecto abierto, o la carpeta del proyecto no está accesible.")
+    Return
+  Endif
 
-  ' --- 2. ABRIR EL DIÁLOGO ---
-  ' Dialog.OpenFile() RETORNA True SI EL USUARIO CANCELÓ.
-  If Dialog.OpenFile() Then Return
+  ' SIN PREFIJO CONOCIDO (FICHA NUEVA, PÁGINA LÓGICA) ARRANCA EN LA RAÍZ
+  sNombreActual = Trim(nombre_archivo.Text)
+  sCarpetaInicial = ""
+  If sNombreActual Begins "fm-" Then sCarpetaInicial = sRaiz &/ "front-matter"
+  If sNombreActual Begins "a-" Then sCarpetaInicial = sRaiz &/ "articulos"
+  If sNombreActual Begins "bm-" Then sCarpetaInicial = sRaiz &/ "back-matter"
 
-  sRutaArchivo = Dialog.Path
+  ' --- 2. ELEGIR EL ARCHIVO ---
+  ' VACÍO = CANCELADO. EL FILTRO ES COMODIDAD (RC-GM-19): LA CARPETA, EL
+  ' PREFIJO Y LA REGLA SE SIGUEN CONTROLANDO ABAJO
+  sRutaArchivo = m_FileManager.ElegirArchivo("Seleccionar archivo MD", sCarpetaInicial, ["*.md"])
+  If sRutaArchivo = "" Then Return
 
   ' --- 3. DETERMINAR LA CARPETA INMEDIATA QUE CONTIENE AL ARCHIVO ---
   ' File.Dir DEVUELVE EL DIRECTORIO COMPLETO; File.Name SOBRE ESE DIRECTORIO

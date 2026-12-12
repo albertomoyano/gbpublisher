@@ -764,6 +764,8 @@ Public Sub CargarMetadatosDeCapitulo(iIdCapitulo As Integer)
 
     ' IDIOMA Y FECHAS EDITORIALES
     .idioma_capitulo.Text = CStr(hRes["idioma_capitulo"])
+    ' NULL (NO ES TRADUCCIÓN) DA "" Y SELECCIONA EL RENGLÓN VACÍO DEL COMBO
+    .idioma_original.Text = CStr(hRes["idioma_original"])
     If Not IsNull(hRes["fecha_publicacion_online"]) Then
       .fecha_publicacion_online.Value = hRes["fecha_publicacion_online"]
     Endif
@@ -928,6 +930,19 @@ Public Sub GuardarMetadatosDeCapitulo()
       FMetadatosCapitulos.numero_ecuaciones.Text, FMetadatosCapitulos.copyright_year.Text],
       ["Número de figuras", "Número de tablas", "Número de ecuaciones", "Año del copyright"]) Then Return
 
+  ' --- 2d. UNA TRADUCCIÓN VIENE DE OTRO IDIOMA ---
+  ' idioma_original IGUAL AL DE LA PIEZA ES UN ERROR DE CARGA: LA SALIDA THOTH
+  ' DECLARARÍA UNA TRADUCCIÓN DEL MISMO IDIOMA (esquema 2.9.0)
+  If FMetadatosCapitulos.idioma_original.Text <> "" Then
+    If FMetadatosCapitulos.idioma_original.Text = FMetadatosCapitulos.idioma_capitulo.Text Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("El idioma original es el mismo que el de la pieza." & Chr(10) &
+        "Déjelo vacío si la pieza no es una traducción.")
+      FMetadatosCapitulos.idioma_original.SetFocus()
+      Return
+    Endif
+  Endif
+
     ' --- 3. ABRIR EL REGISTRO EN MODO EDICIÓN ---
     Try $result = m_ConexionBD.mConn.Edit("capitulos", "id_capitulo = " & Str(iIdCap))
     If Error Then
@@ -1029,6 +1044,7 @@ Public Sub GuardarMetadatosDeCapitulo()
 
       ' IDIOMA Y FECHAS EDITORIALES
       $result!idioma_capitulo = .idioma_capitulo.Text
+      $result!idioma_original = If(.idioma_original.Text <> "", .idioma_original.Text, Null)
       $result!fecha_publicacion_online = .fecha_publicacion_online.Value
       $result!fecha_recepcion = .fecha_recepcion.Value
       $result!fecha_aceptacion = .fecha_aceptacion.Value

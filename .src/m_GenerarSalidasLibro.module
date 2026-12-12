@@ -30,6 +30,10 @@ Private Const PLAZO_CROSSREF As Float = 600.0
 ' engine/generar_crossref_libro.sh (VERSION_DATOS)
 Private Const VOLCADO_CROSSREF As String = "tmp/crossref-libro-datos.xml"
 Private Const VERSION_VOLCADO_CROSSREF As String = "1"
+' LA SALIDA THOTH: ENSAMBLA EL LIBRO, VERIFICA, TRANSFORMA Y RELEE EL JSON
+' (generar_thoth_libro.sh). SIN VOLCADO: NINGÚN DATO PROPIO DE THOTH ESTÁ EN
+' LA BASE TODAVÍA
+Private Const PLAZO_THOTH As Float = 600.0
 
 ' --- PDF/A DE LIBROS ---
 ' latex/pdfa/: LOS AUXILIARES DEL PDF/A NO PISAN LOS DEL PDF ESTÁNDAR (LOS
@@ -1810,8 +1814,8 @@ End
 ' ============================================
 ' Función   : CapitulosParaCanonicos
 ' Propósito : Los capítulos de «Todos los canónicos», en el orden del libro.
-'             La usan GenerarCanonicosTodos y GenerarCrossrefLibro, que
-'             regenera los mismos antes del depósito
+'             La usan GenerarCanonicosTodos, GenerarCrossrefLibro y
+'             GenerarThothLibro, que regeneran los mismos antes de su salida
 ' Parámetros: iIdLibro As Integer — libros_md.id_libro
 ' Retorna   : Result — sin recorrer, con id_capitulo, nombre_archivo,
 '             tipo_capitulo e idioma_capitulo; Null si falló o si no hay
@@ -1912,6 +1916,77 @@ Public Sub GenerarCrossrefLibro()
   ' --- 7. INFORME ---
   sSalida = oInsumos.sRutaProyecto &/ "salidas" &/ "crossref" &/ "crossref-l-" & oInsumos.sNombreBase & ".xml"
   m_Lanzadora.InformarResultado(iResultado, "El depósito Crossref del libro", sSalida)
+
+End
+
+' ============================================
+' Función   : GenerarThothLibro
+' Propósito : La salida Thoth del libro: el JSON con la forma de json::thoth
+'             para el importador de Thoth (gbpublisher no llama a su API).
+'             Regenera los canónicos de los capítulos, como Crossref, para
+'             que lleven las páginas, los DOI y los idiomas de la base;
+'             escribe los insumos del libro y lanza engine/generar_thoth_libro.sh,
+'             que ensambla, verifica, transforma y relee el JSON (SC-13).
+'             Deja salidas/thoth/thoth-l-{base}.json
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub GenerarThothLibro()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iIdLibro As Integer
+  Dim hCapitulos As Result
+  Dim oInsumos As CInsumosLibro
+  Dim iRespuesta As Integer
+  Dim iResultado As Integer
+  Dim sSalida As String
+
+  ' --- 2. ALERTA PREVIA ---
+  iRespuesta = Message.Question(
+    "GENERAR LA SALIDA THOTH DEL LIBRO" & gb.NewLine & gb.NewLine &
+    "Se regeneran los canónicos de todos los capítulos, se ensambla el" & gb.NewLine &
+    "libro y se escribe el JSON para el importador de Thoth. Las páginas" & gb.NewLine &
+    "son las de la última composición del PDF: componé antes si cambió algo." & gb.NewLine & gb.NewLine &
+    "gbpublisher no sube nada a Thoth: el archivo se entrega a mano.",
+    "Generar", "Cancelar")
+  If iRespuesta <> 1 Then Return
+
+  ' --- 3. PROYECTO Y LIBRO ---
+  If m_InicioCierre.RutaProyectoEnCurso = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No hay ningún proyecto abierto.")
+    Return
+  Endif
+  ' EL ID DEL PROYECTO SALE DE LA GLOBAL DE SESIÓN (RC-GM-16)
+  iIdLibro = m_XML.ObtenerIdLibro(m_InicioCierre.IdProyectoEnCurso)
+  If iIdLibro = 0 Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo resolver el libro del proyecto activo.")
+    Return
+  Endif
+
+  ' --- 4. LOS CANÓNICOS DE LOS CAPÍTULOS ---
+  ' EL DOI, LAS PÁGINAS Y LOS IDIOMAS DE CADA PIEZA VIAJAN EN SU info, QUE SE
+  ' ESCRIBE AL GENERAR SU CANÓNICO (LA MISMA RAZÓN QUE EN GenerarCrossrefLibro)
+  hCapitulos = CapitulosParaCanonicos(iIdLibro)
+  If hCapitulos = Null Then Return
+  iResultado = LanzarCanonicos(hCapitulos)
+  If iResultado <> m_Lanzadora.SALIDA_OK And iResultado <> m_Lanzadora.SALIDA_AVISOS Then
+    InformarCanonicos(iResultado, "")
+    Return
+  Endif
+
+  ' --- 5. LOS INSUMOS DEL LIBRO ---
+  oInsumos = PrepararInsumosLibro()
+  If Not oInsumos.bListo Then Return
+
+  ' --- 6. LA SALIDA ---
+  iResultado = m_Lanzadora.EjecutarScript("generar_thoth_libro.sh", ArgumentosEnsamblado(oInsumos), PLAZO_THOTH,
+    "Generando la salida Thoth del libro")
+
+  ' --- 7. INFORME ---
+  sSalida = oInsumos.sRutaProyecto &/ "salidas" &/ "thoth" &/ "thoth-l-" & oInsumos.sNombreBase & ".json"
+  m_Lanzadora.InformarResultado(iResultado, "La salida Thoth del libro", sSalida)
 
 End
 

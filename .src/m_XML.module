@@ -2621,6 +2621,8 @@ End Function
 '     ror_afiliacion_actual de autores
 '   - contribuciones_credit JSON + taxonomia_credit TEXT (fallback)
 '   - notas_autor (por autor) → <personblurb> dentro de <author>
+'   - biografia_corta (ficha del autor) → <personblurb role="biografia">
+'   - idioma_capitulo, idioma_original → <bibliomisc role="idioma-...">
 '   - author_notes (global del capítulo) → <bibliomisc role="nota-autoria">
 '
 ' ESTRUCTURA DEL <info> GENERADO (16 BLOQUES):
@@ -2810,6 +2812,24 @@ Public Function GenerarInfoCapituloXML(iIdCapitulo As Integer) As Boolean
     Endif
     sXML &= ">" & EscaparXML(m_CorteTitulo.Plano(hCapitulo["titulo_traducido"])) &
       "</bibliomisc>" & Chr(10)
+  Endif
+
+  ' IDIOMA DE LA PIEZA E IDIOMA ORIGINAL: bibliomisc CON role, COMO
+  ' idiomas-publicacion DEL LIBRO. idioma-original SOLO SI LA PIEZA ES UNA
+  ' TRADUCCIÓN (esquema 2.9.0); NO ES EL titulo-traducido, QUE ES EL TÍTULO EN
+  ' OTRO IDIOMA PARA LOS INDEXADORES. LOS DOS LOS USA LA SALIDA THOTH (language
+  ' DEL CAPÍTULO Y SU RELACIÓN TRANSLATED_FROM). If ANIDADOS (RC-GM-17)
+  If Not IsNull(hCapitulo["idioma_capitulo"]) Then
+    If Len(TrimUTF8(hCapitulo["idioma_capitulo"])) > 0 Then
+      sXML &= "  <bibliomisc role=" & cQ & "idioma-capitulo" & cQ & ">" &
+        EscaparXML(TrimUTF8(hCapitulo["idioma_capitulo"])) & "</bibliomisc>" & Chr(10)
+    Endif
+  Endif
+  If Not IsNull(hCapitulo["idioma_original"]) Then
+    If Len(TrimUTF8(hCapitulo["idioma_original"])) > 0 Then
+      sXML &= "  <bibliomisc role=" & cQ & "idioma-original" & cQ & ">" &
+        EscaparXML(TrimUTF8(hCapitulo["idioma_original"])) & "</bibliomisc>" & Chr(10)
+    Endif
   Endif
 
   ' ==========================================================
@@ -3017,6 +3037,18 @@ Public Function GenerarInfoCapituloXML(iIdCapitulo As Integer) As Boolean
       sXML &= "    <personblurb><para>" &
         EscaparXML(TrimUTF8(hAutores["notas_autor"])) &
         "</para></personblurb>" & Chr(10)
+    Endif
+
+    ' BIOGRAFÍA CORTA DE LA FICHA DEL AUTOR: OTRO <personblurb>, CON role PARA
+    ' NO CONFUNDIRSE CON LA NOTA DE ESTE CAPÍTULO (DocBook 5.2 ADMITE VARIOS EN
+    ' <author>; VERIFICADO CON jing). LA USA LA SALIDA THOTH (biography DE LA
+    ' CONTRIBUCIÓN). If ANIDADOS POR EL Null (RC-GM-17)
+    If Not IsNull(hAutores["biografia_corta"]) Then
+      If Len(TrimUTF8(hAutores["biografia_corta"])) > 0 Then
+        sXML &= "    <personblurb role=" & cQ & "biografia" & cQ & "><para>" &
+          EscaparXML(TrimUTF8(hAutores["biografia_corta"])) &
+          "</para></personblurb>" & Chr(10)
+      Endif
     Endif
 
     ' ROLES CRediT: PRIORIDAD AL JSON contribuciones_credit;
@@ -3994,6 +4026,16 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
       If Len(TrimUTF8(hAutores["notas_autor"])) > 0 Then
         sXML &= "    <personblurb><para>" &
           EscaparXML(TrimUTF8(hAutores["notas_autor"])) &
+          "</para></personblurb>" & Chr(10)
+      Endif
+    Endif
+
+    ' BIOGRAFÍA CORTA DE LA FICHA DEL AUTOR, CON role (MISMO PATRÓN QUE EN
+    ' GenerarInfoCapituloXML). LA USA LA SALIDA THOTH
+    If Not IsNull(hAutores["biografia_corta"]) Then
+      If Len(TrimUTF8(hAutores["biografia_corta"])) > 0 Then
+        sXML &= "    <personblurb role=" & cQ & "biografia" & cQ & "><para>" &
+          EscaparXML(TrimUTF8(hAutores["biografia_corta"])) &
           "</para></personblurb>" & Chr(10)
       Endif
     Endif

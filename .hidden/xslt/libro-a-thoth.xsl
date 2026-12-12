@@ -1,0 +1,1221 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ============================================================================
+  libro-a-thoth.xsl — gbpublisher
+  ============================================================================
+  LA SALIDA THOTH DEL LIBRO: UN JSON CON LA FORMA DE json::thoth (LA OBRA
+  SERIALIZADA QUE PRODUCE EL EXPORTADOR DE THOTH, thoth-export-server,
+  src/json/json_thoth.rs, v1.19.0), PARA EL IMPORTADOR QUE ARMA THOTH.
+  gbpublisher NO LLAMA A LA API DE THOTH (ACUERDO CON THOTH, 12/2026).
+
+  DECISIONES DE ALBERTO (12/12/2026):
+    - MOLDE SC-108: EL CONTENIDO SALE DEL CANÓNICO ENSAMBLADO; ESTA MISMA HOJA
+      TIENE LA PLANTILLA «verificar», QUE EL SCRIPT CORRE ANTES PARA FRENAR O
+      AVISAR. HOY NO HAY VOLCADO: NINGÚN DATO PROPIO DE THOTH SE GUARDA EN LA
+      BASE. CUANDO SE GUARDE (EL IMPRINT), ENTRA POR UN VOLCADO COMO EL DE
+      CROSSREF;
+    - LA FORMA DE json::thoth: LA OBRA ANIDADA, LOS CÓDIGOS DE THOTH, SIN
+      UUID (LOS ASIGNA THOTH). DOS AGREGADOS EN relatedWork, QUE json::thoth
+      NO TRAE Y UN CAPÍTULO NECESITA PARA CREARSE: workType Y subjects;
+    - EL AUTOR CORPORATIVO SIGUE COMO ESTÁ EN gbpublisher: SOLO ACÁ SE ESCRIBE
+      COMO CONTRIBUCIÓN (lastName = fullName = EL NOMBRE), CON AVISO;
+    - VAN LAS PIEZAS QUE EL CANÓNICO TRAE (TIENEN CUERPO), MENOS PORTADILLA,
+      PORTADA, CRÉDITOS Y COLOFÓN; COMO HIJOS (HAS_CHILD) EN EL ORDEN DEL
+      LIBRO. EL CANÓNICO NO TIENE PARTES: VAN TODAS AL MISMO NIVEL.
+
+  CORRESPONDENCIAS:
+    tipo-libro       obra_colectiva, compilacion, actas → EDITED_BOOK;
+                     manual → TEXTBOOK; monografia, traduccion, referencia →
+                     MONOGRAPH
+    estado           en_preparacion → FORTHCOMING; publicado, agotado →
+                     ACTIVE; descatalogado → WITHDRAWN (THOTH PIDE LA FECHA
+                     DE RETIRO, QUE gbpublisher NO GUARDA: AVISO)
+    roles            author → AUTHOR; editor (CON CUALQUIER role) → EDITOR,
+                     MENOS collaborator → CONTRIBUTIONS_BY; translator →
+                     TRANSLATOR; graphicdesigner (ILUSTRADOR) → ILLUSTRATOR;
+                     prologuista-externo → FOREWORD_BY; director-coleccion NO
+                     VA (THOTH NO TIENE EL ROL; AVISO)
+    idiomas          BCP 47 → ISO 639-2/B EN MAYÚSCULAS (LanguageCode) CON LA
+                     TABLA DE numero-a-doaj.xsl; → LocaleCode EN MAYÚSCULAS
+                     CON «_» (es-AR → ES_AR), CONTRA LA LISTA DE THOTH
+    resúmenes        EL resumen PRINCIPAL → LONG canónico; LOS TRADUCIDOS →
+                     LONG NO canónicos; descripcion → SHORT (≤ 350, FRENO)
+    lugar            CIUDAD Y PAÍS DE LA PRIMERA EDITORIAL
+    tapa             url-libro + assets/media/ + EL ARCHIVO (LA CONVENCIÓN DE
+                     docbook-to-html.xsl)
+    capítulo         landingPage = url-libro + h-{nombre_archivo}.html (LA
+                     MISMA DE CROSSREF, F4); idioma-capitulo E idioma-original
+                     (ESQUEMA 2.9.0) → ORIGINAL O TRANSLATED_FROM/INTO
+    publicaciones    PAPERBACK CON EL ISBN IMPRESO; PDF CON EL ELECTRÓNICO
+                     (gbpublisher GUARDA UNO SOLO: AVISO); EPUB Y HTML CON SUS
+                     URL. LO POR FORMATO QUEDA PARA EL FINAL (DECISIÓN 4)
+
+  PENDIENTE (DECISIÓN 4, «AL FINAL»): THEMA/BISAC, FINANCIAMIENTO DEL LIBRO,
+  PUBLICACIONES POR FORMATO, REFERENCIAS.
+
+  ENTRADA: EL CANÓNICO ENSAMBLADO (jats/c-libro-{base}.xml). EL MANIFIESTO
+  LLEGA COMO PARÁMETRO (URI). LA SALIDA ES TEXTO: xml-to-json() SOBRE LA
+  REPRESENTACIÓN XML DE JSON DE XPath 3.1, QUE CONSERVA EL ORDEN DE LAS
+  CLAVES (UN map NO LO CONSERVA).
+  ============================================================================
+-->
+<xsl:stylesheet version="3.0"
+    xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:xlink="http://www.w3.org/1999/xlink"
+    xmlns:db="http://docbook.org/ns/docbook"
+    xmlns:fn="http://www.w3.org/2005/xpath-functions"
+    xmlns:array="http://www.w3.org/2005/xpath-functions/array"
+    xmlns:gbt="urn:gbpublisher:thoth"
+    exclude-result-prefixes="xs xlink db fn array gbt">
+
+  <xsl:output method="text" encoding="UTF-8"/>
+  <xsl:output name="texto" method="text" encoding="UTF-8"/>
+
+  <!-- EL MANIFIESTO DEL LIBRO, COMO URI file://. LO PIDEN «verificar», LA
+       RAÍZ Y «comprobar»; «validar» SOLO LEE EL JSON -->
+  <xsl:param name="manifiesto" as="xs:string" select="''"/>
+  <!-- LA HORA DE LA CORRIDA EN UTC, AAAA-MM-DDThh:mm:ssZ (jsonGeneratedAt) -->
+  <xsl:param name="generado" as="xs:string" select="''"/>
+
+  <xsl:variable name="book" select="/db:book"/>
+  <xsl:variable name="info" select="$book/db:info"/>
+  <xsl:variable name="manif" select="doc($manifiesto)/manifiesto-libro"/>
+
+  <!-- LOS TIPOS DE PIEZA QUE NO VAN (DECISIÓN 7) -->
+  <xsl:variable name="tipos-fuera" select="('portadilla', 'portada', 'creditos', 'colofon')"/>
+
+  <!-- LAS PIEZAS: LOS ELEMENTOS CON xml:id cap-<id> (EL MISMO PATRÓN QUE
+       libro-a-crossref.xsl), MENOS LOS TIPOS QUE NO VAN -->
+  <xsl:variable name="piezas" select="$book//*[matches(@xml:id, '^cap-[0-9]+$')]
+      [not(gbt:tipo-pieza(.) = $tipos-fuera)]"/>
+
+  <xsl:variable name="url-libro" select="normalize-space($info/db:bibliomisc[@role = 'url-libro'][1])"/>
+  <xsl:variable name="doi-libro" select="gbt:doi($info/db:biblioid[@class = 'doi'][1])"/>
+  <xsl:variable name="estado" select="gbt:estado(normalize-space($info/db:bibliomisc[@role = 'estado-publicacion'][1]))"/>
+  <xsl:variable name="fecha" select="normalize-space($info/db:pubdate[@role = 'completa'][1])"/>
+  <xsl:variable name="licencia" select="normalize-space(($info/db:legalnotice[@role = 'licencia']//db:link/@xlink:href)[1])"/>
+
+  <!-- ISO 639-1 → ISO 639-2/B. COPIA DE $gbd:iso639 DE numero-a-doaj.xsl
+       (LISTA DE LA LIBRARY OF CONGRESS, 15/11/2026). LOS 183 CÓDIGOS ESTÁN
+       EN LanguageCode DE THOTH v1.19.0 (thoth-api/src/model/language,
+       VERIFICADO EL 12/12/2026) -->
+  <xsl:variable name="gbt:iso639" as="map(xs:string, xs:string)" select="map {
+    'aa': 'aar',
+    'ab': 'abk',
+    'ae': 'ave',
+    'af': 'afr',
+    'ak': 'aka',
+    'am': 'amh',
+    'an': 'arg',
+    'ar': 'ara',
+    'as': 'asm',
+    'av': 'ava',
+    'ay': 'aym',
+    'az': 'aze',
+    'ba': 'bak',
+    'be': 'bel',
+    'bg': 'bul',
+    'bi': 'bis',
+    'bm': 'bam',
+    'bn': 'ben',
+    'bo': 'tib',
+    'br': 'bre',
+    'bs': 'bos',
+    'ca': 'cat',
+    'ce': 'che',
+    'ch': 'cha',
+    'co': 'cos',
+    'cr': 'cre',
+    'cs': 'cze',
+    'cu': 'chu',
+    'cv': 'chv',
+    'cy': 'wel',
+    'da': 'dan',
+    'de': 'ger',
+    'dv': 'div',
+    'dz': 'dzo',
+    'ee': 'ewe',
+    'el': 'gre',
+    'en': 'eng',
+    'eo': 'epo',
+    'es': 'spa',
+    'et': 'est',
+    'eu': 'baq',
+    'fa': 'per',
+    'ff': 'ful',
+    'fi': 'fin',
+    'fj': 'fij',
+    'fo': 'fao',
+    'fr': 'fre',
+    'fy': 'fry',
+    'ga': 'gle',
+    'gd': 'gla',
+    'gl': 'glg',
+    'gn': 'grn',
+    'gu': 'guj',
+    'gv': 'glv',
+    'ha': 'hau',
+    'he': 'heb',
+    'hi': 'hin',
+    'ho': 'hmo',
+    'hr': 'hrv',
+    'ht': 'hat',
+    'hu': 'hun',
+    'hy': 'arm',
+    'hz': 'her',
+    'ia': 'ina',
+    'id': 'ind',
+    'ie': 'ile',
+    'ig': 'ibo',
+    'ii': 'iii',
+    'ik': 'ipk',
+    'io': 'ido',
+    'is': 'ice',
+    'it': 'ita',
+    'iu': 'iku',
+    'ja': 'jpn',
+    'jv': 'jav',
+    'ka': 'geo',
+    'kg': 'kon',
+    'ki': 'kik',
+    'kj': 'kua',
+    'kk': 'kaz',
+    'kl': 'kal',
+    'km': 'khm',
+    'kn': 'kan',
+    'ko': 'kor',
+    'kr': 'kau',
+    'ks': 'kas',
+    'ku': 'kur',
+    'kv': 'kom',
+    'kw': 'cor',
+    'ky': 'kir',
+    'la': 'lat',
+    'lb': 'ltz',
+    'lg': 'lug',
+    'li': 'lim',
+    'ln': 'lin',
+    'lo': 'lao',
+    'lt': 'lit',
+    'lu': 'lub',
+    'lv': 'lav',
+    'mg': 'mlg',
+    'mh': 'mah',
+    'mi': 'mao',
+    'mk': 'mac',
+    'ml': 'mal',
+    'mn': 'mon',
+    'mr': 'mar',
+    'ms': 'may',
+    'mt': 'mlt',
+    'my': 'bur',
+    'na': 'nau',
+    'nb': 'nob',
+    'nd': 'nde',
+    'ne': 'nep',
+    'ng': 'ndo',
+    'nl': 'dut',
+    'nn': 'nno',
+    'no': 'nor',
+    'nr': 'nbl',
+    'nv': 'nav',
+    'ny': 'nya',
+    'oc': 'oci',
+    'oj': 'oji',
+    'om': 'orm',
+    'or': 'ori',
+    'os': 'oss',
+    'pa': 'pan',
+    'pi': 'pli',
+    'pl': 'pol',
+    'ps': 'pus',
+    'pt': 'por',
+    'qu': 'que',
+    'rm': 'roh',
+    'rn': 'run',
+    'ro': 'rum',
+    'ru': 'rus',
+    'rw': 'kin',
+    'sa': 'san',
+    'sc': 'srd',
+    'sd': 'snd',
+    'se': 'sme',
+    'sg': 'sag',
+    'si': 'sin',
+    'sk': 'slo',
+    'sl': 'slv',
+    'sm': 'smo',
+    'sn': 'sna',
+    'so': 'som',
+    'sq': 'alb',
+    'sr': 'srp',
+    'ss': 'ssw',
+    'st': 'sot',
+    'su': 'sun',
+    'sv': 'swe',
+    'sw': 'swa',
+    'ta': 'tam',
+    'te': 'tel',
+    'tg': 'tgk',
+    'th': 'tha',
+    'ti': 'tir',
+    'tk': 'tuk',
+    'tl': 'tgl',
+    'tn': 'tsn',
+    'to': 'ton',
+    'tr': 'tur',
+    'ts': 'tso',
+    'tt': 'tat',
+    'tw': 'twi',
+    'ty': 'tah',
+    'ug': 'uig',
+    'uk': 'ukr',
+    'ur': 'urd',
+    'uz': 'uzb',
+    've': 'ven',
+    'vi': 'vie',
+    'vo': 'vol',
+    'wa': 'wln',
+    'wo': 'wol',
+    'xh': 'xho',
+    'yi': 'yid',
+    'yo': 'yor',
+    'za': 'zha',
+    'zh': 'chi',
+    'zu': 'zul'
+  }"/>
+
+  <!-- LocaleCode DE THOTH v1.19.0 (thoth-api/src/model/locale, serde
+       SCREAMING_SNAKE_CASE), GENERADA DEL CÓDIGO FUENTE EL 12/12/2026 -->
+  <xsl:variable name="gbt:locales" as="xs:string*" select="(
+      'EN', 'AF', 'AF_NA', 'AF_ZA', 'AGQ', 'AGQ_CM', 'AK', 'AK_GH', 'SQ', 'SQ_AL', 'AM', 'AM_ET',
+      'AIG', 'AR', 'AR_DZ', 'AR_BH', 'AR_EG', 'AR_IQ', 'AR_JO', 'AR_KW', 'AR_LB', 'AR_LY', 'AR_MA', 'AR_OM',
+      'AR_QA', 'AR_SA', 'AR_SD', 'AR_SY', 'AR_TN', 'AR_AE', 'AR001', 'AR_YE', 'HY', 'HY_AM', 'AS', 'AS_IN',
+      'AST', 'AST_ES', 'ASA', 'ASA_TZ', 'AZ', 'AZ_CYRL', 'AZ_CYRL_AZ', 'AZ_LATN', 'AZ_LATN_AZ', 'KSF', 'KSF_CM', 'BAH',
+      'BM', 'BM_ML', 'BAS', 'BAS_CM', 'EU', 'EU_ES', 'BE', 'BE_BY', 'BEM', 'BEM_ZM', 'BEZ', 'BEZ_TZ',
+      'BN', 'BN_BD', 'BN_IN', 'BRX', 'BRX_IN', 'BS', 'BS_BA', 'BR', 'BR_FR', 'BG', 'BG_BG', 'MY',
+      'MY_MM', 'CA', 'CA_ES', 'CKB', 'KMR', 'SDH', 'TZM', 'TZM_LATN', 'TZM_LATN_MA', 'CHR', 'CHR_US', 'CGG',
+      'CGG_UG', 'ZH', 'ZH_HANS', 'ZH_CN', 'ZH_HANS_CN', 'ZH_HANS_HK', 'ZH_HANS_MO', 'ZH_HANS_SG', 'ZH_HANT', 'ZH_HANT_HK', 'ZH_HANT_MO', 'ZH_HANT_TW',
+      'SWC', 'SWC_CD', 'KW', 'KW_GB', 'HR', 'HR_HR', 'CS', 'CS_CZ', 'DA', 'DA_DK', 'DUA', 'DUA_CM',
+      'DV', 'NL', 'NL_AW', 'NL_BE', 'NL_CW', 'NL_NL', 'NL_SX', 'EBU', 'EBU_KE', 'EN_AI', 'EN_AS', 'EN_AU',
+      'EN_AT', 'EN_BB', 'EN_BE', 'EN_BZ', 'EN_BM', 'EN_BW', 'EN_IO', 'EN_BI', 'EN_CM', 'EN_CA', 'EN_KY', 'EN_CX',
+      'EN_CC', 'EN_CK', 'EN_CY', 'EN_DK', 'EN_DG', 'EN_DM', 'EN_EG', 'EN_ER', 'EN_EU', 'EN_FK', 'EN_FJ', 'EN_FI',
+      'EN_GM', 'EN_DE', 'EN_GH', 'EN_GI', 'EN_GD', 'EN_GU', 'EN_GG', 'EN_GY', 'EN_HK', 'EN_IN', 'EN_IE', 'EN_IM',
+      'EN_IL', 'EN_JM', 'EN_JE', 'EN_KE', 'EN_KI', 'EN_KW', 'EN_LS', 'EN_MO', 'EN_MG', 'EN_MW', 'EN_MY', 'EN_MT',
+      'EN_MH', 'EN_MU', 'EN_FM', 'EN_MS', 'EN_NA', 'EN_NR', 'EN_NL', 'EN_NZ', 'EN_NG', 'EN_NU', 'EN_NF', 'EN_MP',
+      'EN_NO', 'EN_PA', 'EN_PK', 'EN_PW', 'EN_PG', 'EN_PH', 'EN_PN', 'EN_PR', 'EN_RW', 'EN_WS', 'EN_SA', 'EN_SC',
+      'EN_SL', 'EN_SG', 'EN_SX', 'EN_SI', 'EN_SB', 'EN_SS', 'EN_SH', 'EN_KN', 'EN_LC', 'SVC', 'VIC', 'EN_SD',
+      'EN_SZ', 'EN_SE', 'EN_CH', 'EN_TZ', 'EN_TK', 'EN_TO', 'EN_TT', 'EN_TV', 'EN_ZA', 'EN_AE', 'EN_UM', 'EN_VI',
+      'EN_US_POSIX', 'EN_UG', 'EN_GB', 'EN_US', 'EN_VU', 'EN_ZM', 'EN_ZW', 'EO', 'ET', 'ET_EE', 'EE', 'EE_GH',
+      'EE_TG', 'EWO', 'EWO_CM', 'FO', 'FO_FO', 'FIL', 'FIL_PH', 'FI', 'FI_FI', 'FR', 'FR_BE', 'FR_BJ',
+      'FR_BF', 'FR_BI', 'FR_CM', 'FR_CA', 'FR_CF', 'FR_TD', 'FR_KM', 'FR_CG', 'FR_CD', 'FR_CI', 'FR_DJ', 'FR_GQ',
+      'FR_FR', 'FR_GF', 'FR_GA', 'FR_GP', 'FR_GN', 'FR_LU', 'FR_MG', 'FR_ML', 'FR_MQ', 'FR_YT', 'FR_MC', 'FR_NE',
+      'FR_RW', 'FR_RE', 'FR_BL', 'FR_MF', 'FR_MU', 'FR_SN', 'FR_CH', 'FR_TG', 'FF', 'FF_SN', 'GL', 'GL_ES',
+      'LAO', 'LG', 'LG_UG', 'KA', 'KA_GE', 'DE', 'DE_AT', 'DE_BE', 'DE_DE', 'DE_LI', 'DE_LU', 'DE_CH',
+      'EL', 'EL_CY', 'EL_GR', 'GU', 'GU_IN', 'GUZ', 'GUZ_KE', 'HA', 'HA_LATN', 'HA_LATN_GH', 'HA_LATN_NE', 'HA_LATN_NG',
+      'HAW', 'HAW_US', 'HE', 'HE_IL', 'HI', 'HI_IN', 'HU', 'HU_HU', 'IS', 'IS_IS', 'IG', 'IG_NG',
+      'SMN', 'SMN_FI', 'ID', 'ID_ID', 'GA', 'GA_IE', 'IT', 'IT_IT', 'IT_CH', 'JA', 'JA_JP', 'DYO',
+      'DYO_SN', 'KEA', 'KEA_CV', 'KAB', 'KAB_DZ', 'KL', 'KL_GL', 'KLN', 'KLN_KE', 'KAM', 'KAM_KE', 'KN',
+      'KN_IN', 'KAA', 'KK', 'KK_CYRL', 'KK_CYRL_KZ', 'KM', 'KM_KH', 'KI', 'KI_KE', 'RW', 'RW_RW', 'KOK',
+      'KOK_IN', 'KO', 'KO_KR', 'KHQ', 'KHQ_ML', 'SES', 'SES_ML', 'NMG', 'NMG_CM', 'KY', 'LAG', 'LAG_TZ',
+      'LV', 'LV_LV', 'LIR', 'LN', 'LN_CG', 'LN_CD', 'LT', 'LT_LT', 'LU', 'LU_CD', 'LUO', 'LUO_KE',
+      'LUY', 'LUY_KE', 'MK', 'MK_MK', 'JMC', 'JMC_TZ', 'MGH', 'MGH_MZ', 'KDE', 'KDE_TZ', 'MG', 'MG_MG',
+      'MS', 'MS_BN', 'MS_MY', 'ML', 'ML_IN', 'MT', 'MT_MT', 'GV', 'GV_GB', 'MR', 'MR_IN', 'MAS',
+      'MAS_KE', 'MAS_TZ', 'MER', 'MER_KE', 'MN', 'MFE', 'MFE_MU', 'MUA', 'MUA_CM', 'NAQ', 'NAQ_NA', 'NE',
+      'NE_IN', 'NE_NP', 'SE', 'SE_FI', 'SE_NO', 'SE_SE', 'ND', 'ND_ZW', 'NB', 'NB_NO', 'NN', 'NN_NO',
+      'NUS', 'NUS_SD', 'NYN', 'NYN_UG', 'OR', 'OR_IN', 'OM', 'OM_ET', 'OM_KE', 'PS', 'PS_AF', 'FA',
+      'FA_AF', 'FA_IR', 'PL', 'PL_PL', 'PT', 'PT_AO', 'PT_BR', 'PT_GW', 'PT_MZ', 'PT_PT', 'PT_ST', 'PA',
+      'PA_ARAB', 'PA_ARAB_PK', 'PA_GURU', 'PA_GURU_IN', 'RO', 'RO_MD', 'RO_RO', 'RM', 'RM_CH', 'ROF', 'ROF_TZ', 'RN',
+      'RN_BI', 'RU', 'RU_MD', 'RU_RU', 'RU_UA', 'RWK', 'RWK_TZ', 'SAQ', 'SAQ_KE', 'SG', 'SG_CF', 'SBP',
+      'SBP_TZ', 'SA', 'GD', 'GD_GB', 'SEH', 'SEH_MZ', 'SR', 'SR_CYRL', 'SR_CYRL_BA', 'SR_CYRL_ME', 'SR_CYRL_RS', 'SR_LATN',
+      'SR_LATN_BA', 'SR_LATN_ME', 'SR_LATN_RS', 'KSB', 'KSB_TZ', 'SN', 'SN_ZW', 'II', 'II_CN', 'SI', 'SI_LK', 'SK',
+      'SK_SK', 'SL', 'SL_SI', 'XOG', 'XOG_UG', 'SO', 'SO_DJ', 'SO_ET', 'SO_KE', 'SO_SO', 'ES', 'ES_AR',
+      'ES_BO', 'ES_CL', 'ES_CO', 'ES_CR', 'ES_DO', 'ES_EC', 'ES_SV', 'ES_GQ', 'ES_GT', 'ES_HN', 'ES419', 'ES_MX',
+      'ES_NI', 'ES_PA', 'ES_PY', 'ES_PE', 'ES_PR', 'ES_ES', 'ES_US', 'ES_UY', 'ES_VE', 'SW', 'SW_KE', 'SW_TZ',
+      'SV', 'SV_FI', 'SV_SE', 'GSW', 'GSW_CH', 'SHI', 'SHI_LATN', 'SHI_LATN_MA', 'SHI_TFNG', 'SHI_TFNG_MA', 'DAV', 'DAV_KE',
+      'TG', 'TA', 'TA_IN', 'TA_LK', 'TWQ', 'TWQ_NE', 'MI', 'TE', 'TE_IN', 'TEO', 'TEO_KE', 'TEO_UG',
+      'TH', 'TH_TH', 'BO', 'BO_CN', 'BO_IN', 'TI', 'TI_ER', 'TI_ET', 'TO', 'TO_TO', 'TR', 'TK',
+      'TR_TR', 'TCH', 'UK', 'UK_UA', 'UR', 'UR_IN', 'UR_PK', 'UG', 'UG_CN', 'UZ', 'UZ_ARAB', 'UZ_ARAB_AF',
+      'UZ_CYRL', 'UZ_CYRL_UZ', 'UZ_LATN', 'UZ_LATN_UZ', 'VAI', 'VAI_LATN', 'VAI_LATN_LR', 'VAI_VAII', 'VAI_VAII_LR', 'VAL', 'VAL_ES', 'CA_ES_VALENCIA',
+      'VE', 'VE_ZA', 'VI', 'VI_VN', 'VUN', 'VUN_TZ', 'CY', 'CY_GB', 'WO', 'XH', 'YAV', 'YAV_CM',
+      'YO', 'YO_NG', 'DJE', 'DJE_NE', 'ZU', 'ZU_ZA'
+  )"/>
+
+  <!-- ==================================================================
+       FUNCIONES: TEXTO E IDENTIFICADORES
+       ================================================================== -->
+
+  <!-- TEXTO PLANO DE CONTENIDO MIXTO -->
+  <xsl:function name="gbt:texto" as="xs:string">
+    <xsl:param name="nodos" as="node()*"/>
+    <xsl:sequence select="normalize-space(string-join($nodos//text(), ''))"/>
+  </xsl:function>
+
+  <!-- UN DOI SIN EL RESOLVEDOR DELANTE -->
+  <xsl:function name="gbt:doi" as="xs:string">
+    <xsl:param name="valor" as="item()?"/>
+    <xsl:sequence select="replace(normalize-space(string($valor)), '^https?://(www\.)?(dx\.)?doi\.org/', '', 'i')"/>
+  </xsl:function>
+
+  <!-- LA FORMA DE DOI QUE ACEPTA THOTH (Doi::from_str, thoth-api/src/model/mod.rs) -->
+  <xsl:function name="gbt:doi-valido" as="xs:boolean">
+    <xsl:param name="doi" as="xs:string"/>
+    <xsl:sequence select="matches($doi, '^10\.[0-9]{4,9}/[\-._;()/:a-zA-Z0-9&lt;&gt;+\[\]]+$')"/>
+  </xsl:function>
+
+  <!-- UN ISBN-13 CON SU DÍGITO DE CONTROL: THOTH SOLO ACEPTA ISBN-13
+       (Isbn::from_str PARSEA Isbn13). PESOS 1 Y 3, SUMA MÚLTIPLO DE 10 -->
+  <xsl:function name="gbt:isbn-valido" as="xs:boolean">
+    <xsl:param name="isbn" as="xs:string"/>
+    <xsl:variable name="d" select="replace($isbn, '[\s\-]', '')"/>
+    <xsl:sequence select="matches($d, '^97[89][0-9]{10}$')
+        and (sum(for $i in 1 to 13
+                 return xs:integer(substring($d, $i, 1)) * (if ($i mod 2 = 1) then 1 else 3)) mod 10 = 0)"/>
+  </xsl:function>
+
+  <!-- EL ORCID SIN LA DIRECCIÓN -->
+  <xsl:function name="gbt:orcid-id" as="xs:string">
+    <xsl:param name="valor" as="item()?"/>
+    <xsl:sequence select="replace(normalize-space(string($valor)), '^.*orcid\.org/', '', 'i')"/>
+  </xsl:function>
+
+  <!-- UN ORCID VÁLIDO: LA FORMA DE THOTH (Orcid::from_str) Y EL DÍGITO DE
+       CONTROL ISO 7064 11,2, QUE THOTH NO CONTROLA (DECISIÓN 5) -->
+  <xsl:function name="gbt:orcid-valido" as="xs:boolean">
+    <xsl:param name="id" as="xs:string"/>
+    <xsl:variable name="d" select="replace($id, '-', '')"/>
+    <xsl:variable name="total" select="fold-left(1 to 15, 0,
+        function($t, $i) { ($t + xs:integer(substring($d, $i, 1))) * 2 })"/>
+    <xsl:variable name="resto" select="(12 - ($total mod 11)) mod 11"/>
+    <xsl:sequence select="matches($id, '^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$')
+        and substring($d, 16, 1) = (if ($resto = 10) then 'X' else string($resto))"/>
+  </xsl:function>
+
+  <!-- EL ROR SIN LA DIRECCIÓN, Y SU FORMA SEGÚN THOTH (Ror::from_str) -->
+  <xsl:function name="gbt:ror-id" as="xs:string">
+    <xsl:param name="valor" as="item()?"/>
+    <xsl:sequence select="replace(normalize-space(string($valor)), '^.*ror\.org/', '', 'i')"/>
+  </xsl:function>
+  <xsl:function name="gbt:ror-valido" as="xs:boolean">
+    <xsl:param name="id" as="xs:string"/>
+    <xsl:sequence select="matches($id, '^0[a-hjkmnp-z0-9]{6}[0-9]{2}$')"/>
+  </xsl:function>
+
+  <!-- UN NÚMERO DE VOLUMEN: ARÁBIGO O ROMANO (IV → 4); VACÍO SI NO ES NINGUNO -->
+  <xsl:function name="gbt:numero" as="xs:integer?">
+    <xsl:param name="valor" as="xs:string"/>
+    <xsl:variable name="v" select="upper-case(normalize-space($valor))"/>
+    <xsl:choose>
+      <xsl:when test="matches($v, '^[0-9]+$')">
+        <xsl:sequence select="xs:integer($v)"/>
+      </xsl:when>
+      <xsl:when test="matches($v, '^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$') and $v != ''">
+        <xsl:variable name="valores" select="for $c in string-to-codepoints($v)
+            return map {'I':1,'V':5,'X':10,'L':50,'C':100,'D':500,'M':1000}(codepoints-to-string($c))"/>
+        <xsl:sequence select="sum(for $i in 1 to count($valores)
+            return if ($i lt count($valores) and $valores[$i] lt $valores[$i + 1])
+                   then - $valores[$i] else $valores[$i])"/>
+      </xsl:when>
+    </xsl:choose>
+  </xsl:function>
+
+  <!-- ==================================================================
+       FUNCIONES: CORRESPONDENCIAS
+       ================================================================== -->
+
+  <!-- EL tipo_capitulo Y EL nombre_archivo DE UNA PIEZA, POR SU id EN EL
+       MANIFIESTO -->
+  <xsl:function name="gbt:tipo-pieza" as="xs:string">
+    <xsl:param name="pieza" as="element()"/>
+    <xsl:sequence select="string(($manif//capitulo[@id_capitulo = substring-after($pieza/@xml:id, 'cap-')]/@tipo_capitulo)[1])"/>
+  </xsl:function>
+  <xsl:function name="gbt:archivo" as="xs:string">
+    <xsl:param name="pieza" as="element()"/>
+    <xsl:sequence select="string(($manif//capitulo[@id_capitulo = substring-after($pieza/@xml:id, 'cap-')]/@nombre_archivo)[1])"/>
+  </xsl:function>
+
+  <xsl:function name="gbt:tipo-obra" as="xs:string">
+    <xsl:param name="tipo" as="xs:string"/>
+    <xsl:sequence select="
+        if ($tipo = ('obra_colectiva', 'compilacion', 'actas')) then 'EDITED_BOOK'
+        else if ($tipo = 'manual') then 'TEXTBOOK'
+        else 'MONOGRAPH'"/>
+  </xsl:function>
+
+  <xsl:function name="gbt:estado" as="xs:string">
+    <xsl:param name="estado" as="xs:string"/>
+    <xsl:sequence select="
+        if ($estado = ('publicado', 'agotado')) then 'ACTIVE'
+        else if ($estado = 'descatalogado') then 'WITHDRAWN'
+        else 'FORTHCOMING'"/>
+  </xsl:function>
+
+  <!-- BCP 47 → LanguageCode (ISO 639-2/B, MAYÚSCULAS); VACÍO SI NO ESTÁ -->
+  <xsl:function name="gbt:idioma" as="xs:string">
+    <xsl:param name="bcp47" as="xs:string?"/>
+    <xsl:variable name="principal" select="lower-case(tokenize(normalize-space($bcp47), '-')[1])"/>
+    <xsl:sequence select="if ($principal = '') then '' else upper-case(($gbt:iso639($principal), '')[1])"/>
+  </xsl:function>
+
+  <!-- BCP 47 → LocaleCode: LA ETIQUETA ENTERA SI THOTH LA TIENE (es-AR →
+       ES_AR), SI NO LA SUBETIQUETA PRINCIPAL; VACÍO SI NINGUNA -->
+  <xsl:function name="gbt:locale" as="xs:string">
+    <xsl:param name="bcp47" as="xs:string?"/>
+    <xsl:variable name="entera" select="upper-case(replace(normalize-space($bcp47), '-', '_'))"/>
+    <xsl:variable name="principal" select="tokenize($entera, '_')[1]"/>
+    <xsl:sequence select="
+        if ($entera != '' and $entera = $gbt:locales) then $entera
+        else if ($principal != '' and $principal = $gbt:locales) then $principal
+        else ''"/>
+  </xsl:function>
+
+  <!-- EL IDIOMA DE UNA PIEZA: idioma-capitulo (ESQUEMA 2.9.0), SI NO EL
+       xml:lang QUE LE PUSO EL ENSAMBLADO -->
+  <xsl:function name="gbt:idioma-pieza" as="xs:string">
+    <xsl:param name="pieza" as="element()"/>
+    <xsl:variable name="propio" select="normalize-space($pieza/db:info/db:bibliomisc[@role = 'idioma-capitulo'][1])"/>
+    <xsl:sequence select="if ($propio != '') then $propio else string(($pieza/ancestor-or-self::*/@xml:lang)[last()])"/>
+  </xsl:function>
+
+  <!-- LAS CONTRIBUCIONES QUE VAN, EN ORDEN: PERSONAS Y AUTORES CORPORATIVOS.
+       NO VAN EL DIRECTOR DE COLECCIÓN, EL ANÓNIMO NI EL «et al.» -->
+  <xsl:function name="gbt:contribuyentes" as="element()*">
+    <xsl:param name="info" as="element()"/>
+    <xsl:sequence select="($info/db:author | $info/db:editor | $info/db:othercredit | $info/db:authorgroup/db:collab)
+        [not(@otherclass = ('director-coleccion', 'etal'))]
+        [not(db:personname/db:othername[@role = 'anonymous'])]"/>
+  </xsl:function>
+
+  <xsl:function name="gbt:rol" as="xs:string">
+    <xsl:param name="c" as="element()"/>
+    <xsl:sequence select="
+        if (local-name($c) = 'editor') then (if ($c/@role = 'collaborator') then 'CONTRIBUTIONS_BY' else 'EDITOR')
+        else if ($c/@class = 'translator') then 'TRANSLATOR'
+        else if ($c/@class = 'graphicdesigner') then 'ILLUSTRATOR'
+        else if ($c/@otherclass = 'prologuista-externo') then 'FOREWORD_BY'
+        else 'AUTHOR'"/>
+  </xsl:function>
+
+  <!-- ==================================================================
+       FUNCIONES: LA REPRESENTACIÓN XML DE JSON (XPath 3.1, §17.5)
+       ================================================================== -->
+
+  <!-- UNA CADENA, O null SI ESTÁ VACÍA -->
+  <xsl:function name="gbt:s" as="element()">
+    <xsl:param name="clave" as="xs:string"/>
+    <xsl:param name="valor" as="xs:string?"/>
+    <xsl:choose>
+      <xsl:when test="normalize-space($valor) != ''">
+        <fn:string key="{$clave}"><xsl:value-of select="$valor"/></fn:string>
+      </xsl:when>
+      <xsl:otherwise><fn:null key="{$clave}"/></xsl:otherwise>
+    </xsl:choose>
+  </xsl:function>
+
+  <!-- UN ENTERO, O null SI NO LO ES -->
+  <xsl:function name="gbt:n" as="element()">
+    <xsl:param name="clave" as="xs:string"/>
+    <xsl:param name="valor" as="xs:anyAtomicType?"/>
+    <xsl:choose>
+      <xsl:when test="normalize-space(string($valor)) castable as xs:integer">
+        <fn:number key="{$clave}"><xsl:value-of select="xs:integer(normalize-space(string($valor)))"/></fn:number>
+      </xsl:when>
+      <xsl:otherwise><fn:null key="{$clave}"/></xsl:otherwise>
+    </xsl:choose>
+  </xsl:function>
+
+  <xsl:function name="gbt:b" as="element()">
+    <xsl:param name="clave" as="xs:string"/>
+    <xsl:param name="valor" as="xs:boolean"/>
+    <fn:boolean key="{$clave}"><xsl:value-of select="$valor"/></fn:boolean>
+  </xsl:function>
+
+  <!-- ==================================================================
+       VERIFICAR (generar_thoth_libro.sh, -it:verificar): UN RENGLÓN POR
+       PROBLEMA, SEPARADO POR TABULADOR
+         freno  mensaje      NO SE GENERA EL JSON
+         aviso  mensaje      SE GENERA Y SE INFORMA
+       Y AL FINAL UNO DE RESUMEN:
+         libro  título  piezas  contribuciones
+       ================================================================== -->
+  <xsl:template name="verificar">
+    <xsl:result-document format="texto">
+      <xsl:variable name="lineas" as="xs:string*">
+        <!-- EL LIBRO -->
+        <xsl:if test="gbt:texto($info/db:title) = ''">
+          <xsl:sequence select="'freno&#9;el libro no tiene título'"/>
+        </xsl:if>
+        <xsl:if test="gbt:locale($book/@xml:lang) = ''">
+          <xsl:sequence select="concat('freno&#9;el idioma principal del libro («', $book/@xml:lang, '») no tiene código en Thoth')"/>
+        </xsl:if>
+        <xsl:if test="$doi-libro != '' and not(gbt:doi-valido($doi-libro))">
+          <xsl:sequence select="concat('freno&#9;el DOI del libro, ', $doi-libro, ', no tiene la forma 10.NNNN/…')"/>
+        </xsl:if>
+        <xsl:for-each select="$info/db:biblioid[@class = 'isbn'][normalize-space() != '']">
+          <xsl:if test="not(gbt:isbn-valido(.))">
+            <xsl:sequence select="concat('freno&#9;el ISBN ', normalize-space(.), ' (', @role, ') no es un ISBN-13 válido: falla el dígito de control o la forma')"/>
+          </xsl:if>
+        </xsl:for-each>
+        <xsl:variable name="isbn-p" select="normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'print'][1])"/>
+        <xsl:variable name="isbn-e" select="normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'electronic'][1])"/>
+        <xsl:if test="$isbn-p != '' and $isbn-p = $isbn-e">
+          <xsl:sequence select="concat('freno&#9;el ISBN impreso y el electrónico son el mismo (', $isbn-p, '): Thoth no repite un ISBN entre publicaciones')"/>
+        </xsl:if>
+        <xsl:if test="$isbn-e != ''">
+          <xsl:sequence select="'aviso&#9;el ISBN electrónico va en la publicación PDF: gbpublisher guarda uno solo para PDF y EPUB'"/>
+        </xsl:if>
+        <xsl:if test="$fecha != '' and not($fecha castable as xs:date)">
+          <xsl:sequence select="concat('freno&#9;la fecha de publicación («', $fecha, '») no es una fecha AAAA-MM-DD')"/>
+        </xsl:if>
+        <xsl:if test="$estado = ('ACTIVE', 'WITHDRAWN') and $fecha = ''">
+          <xsl:sequence select="'freno&#9;el libro figura publicado y no tiene fecha completa de publicación: Thoth no acepta una obra publicada sin fecha'"/>
+        </xsl:if>
+        <xsl:if test="$estado = 'WITHDRAWN'">
+          <xsl:sequence select="'aviso&#9;el libro está descatalogado: Thoth pide la fecha de retiro, que gbpublisher no guarda; cargala en Thoth'"/>
+        </xsl:if>
+        <xsl:variable name="corto" select="gbt:texto($info/db:bibliomisc[@role = 'descripcion'][1])"/>
+        <xsl:if test="string-length($corto) gt 350">
+          <xsl:sequence select="concat('freno&#9;la descripción del libro (resumen corto en Thoth) tiene ', string-length($corto), ' caracteres y Thoth admite 350')"/>
+        </xsl:if>
+        <xsl:if test="$url-libro = ''">
+          <xsl:sequence select="'aviso&#9;el libro no tiene url-libro: sin página de la obra, sin dirección de la tapa ni de los capítulos'"/>
+        </xsl:if>
+        <xsl:for-each select="tokenize(normalize-space($info/db:bibliomisc[@role = 'idiomas-publicacion'][1]), '\s*,\s*')[. != '']">
+          <xsl:if test="gbt:idioma(.) = ''">
+            <xsl:sequence select="concat('aviso&#9;el idioma de publicación «', ., '» no tiene código ISO 639-2: no va')"/>
+          </xsl:if>
+        </xsl:for-each>
+        <xsl:if test="count($info/db:publisher) gt 1">
+          <xsl:sequence select="concat('aviso&#9;coedición: en Thoth la obra tiene un solo sello; va «', gbt:texto($info/db:publisher[1]/db:publishername), '»')"/>
+        </xsl:if>
+        <xsl:for-each select="$info/db:biblioset[normalize-space(db:biblioid[@class = 'issn']) != '']">
+          <xsl:sequence select="concat('aviso&#9;el ISSN de «', gbt:texto(db:title), '» va como impreso: gbpublisher guarda uno solo')"/>
+        </xsl:for-each>
+        <xsl:for-each select="$info/db:biblioset[normalize-space(db:volumenum) != ''][empty(gbt:numero(db:volumenum))]">
+          <xsl:sequence select="concat('aviso&#9;el número en «', gbt:texto(db:title), '» («', normalize-space(db:volumenum), '») no es un número: Thoth lo pide entero; no va')"/>
+        </xsl:for-each>
+        <xsl:sequence select="'aviso&#9;sin códigos Thema ni BISAC: gbpublisher todavía no los guarda; cargalos en Thoth'"/>
+        <xsl:sequence select="gbt:verificar-personas($info, 'el libro')"/>
+
+        <!-- LAS PIEZAS -->
+        <xsl:for-each select="$piezas">
+          <xsl:variable name="archivo" select="gbt:archivo(.)"/>
+          <xsl:variable name="doi" select="gbt:doi(db:info/db:biblioid[@class = 'doi'][1])"/>
+          <xsl:if test="$doi != '' and not(gbt:doi-valido($doi))">
+            <xsl:sequence select="concat('freno&#9;', $archivo, ': el DOI ', $doi, ' no tiene la forma 10.NNNN/…')"/>
+          </xsl:if>
+          <xsl:if test="$doi != '' and $doi-libro != ''
+                        and substring-before($doi, '/') != substring-before($doi-libro, '/')">
+            <xsl:sequence select="concat('freno&#9;', $archivo, ': el DOI ', $doi, ' no es del prefijo del libro (', substring-before($doi-libro, '/'), ')')"/>
+          </xsl:if>
+          <xsl:if test="normalize-space(db:info/db:bibliomisc[@role = 'paginas'][1]) = ''">
+            <xsl:sequence select="concat('aviso&#9;', $archivo, ': sin páginas; componé el PDF del libro y volvé a generar')"/>
+          </xsl:if>
+          <xsl:if test="gbt:locale(gbt:idioma-pieza(.)) = ''">
+            <xsl:sequence select="concat('aviso&#9;', $archivo, ': su idioma («', gbt:idioma-pieza(.), '») no tiene código en Thoth; va el del libro')"/>
+          </xsl:if>
+          <xsl:sequence select="gbt:verificar-personas(db:info, $archivo)"/>
+        </xsl:for-each>
+      </xsl:variable>
+
+      <xsl:for-each select="distinct-values($lineas)">
+        <xsl:value-of select="."/>
+        <xsl:text>&#10;</xsl:text>
+      </xsl:for-each>
+      <xsl:value-of select="string-join(('libro', gbt:texto($info/db:title), string(count($piezas)),
+          string(count(gbt:contribuyentes($info)) + sum(for $p in $piezas return count(gbt:contribuyentes($p/db:info))))), '&#9;')"/>
+      <xsl:text>&#10;</xsl:text>
+    </xsl:result-document>
+  </xsl:template>
+
+  <!-- ==================================================================
+       COMPROBAR (generar_thoth_libro.sh, -it:comprobar): RELEE EL JSON
+       ESCRITO CON json-doc() Y LO CONTRASTA CON EL CANÓNICO. UN RENGLÓN
+       «error<TAB>mensaje» POR DIFERENCIA; NINGUNO SI ESTÁ BIEN. SI EL JSON
+       NO SE PUEDE LEER, json-doc() FALLA Y SAXON TERMINA CON ERROR
+       ================================================================== -->
+  <xsl:param name="json" as="xs:string" select="''"/>
+  <xsl:template name="comprobar">
+    <xsl:result-document format="texto">
+      <xsl:variable name="obra" select="json-doc($json)"/>
+      <xsl:variable name="hijos" select="array:flatten($obra?relations)"/>
+      <xsl:variable name="errores" as="xs:string*">
+        <xsl:if test="not($obra?workType = ('MONOGRAPH', 'EDITED_BOOK', 'TEXTBOOK'))">
+          <xsl:sequence select="'error&#9;la obra no tiene un workType de libro'"/>
+        </xsl:if>
+        <xsl:if test="count(array:flatten($obra?titles)[?canonical]) != 1">
+          <xsl:sequence select="'error&#9;la obra no tiene exactamente un título canónico'"/>
+        </xsl:if>
+        <xsl:if test="count($hijos) != count($piezas)">
+          <xsl:sequence select="concat('error&#9;el JSON tiene ', count($hijos), ' capítulo(s) y el canónico ', count($piezas), ' pieza(s) que van')"/>
+        </xsl:if>
+        <xsl:for-each select="$hijos">
+          <xsl:if test="not(?relatedWork?workType = 'BOOK_CHAPTER') or count(array:flatten(?relatedWork?titles)[?canonical]) != 1">
+            <xsl:sequence select="concat('error&#9;el capítulo ', ?relationOrdinal, ' no es BOOK_CHAPTER o no tiene un título canónico')"/>
+          </xsl:if>
+        </xsl:for-each>
+      </xsl:variable>
+      <xsl:for-each select="$errores">
+        <xsl:value-of select="."/>
+        <xsl:text>&#10;</xsl:text>
+      </xsl:for-each>
+    </xsl:result-document>
+  </xsl:template>
+
+  <!-- ==================================================================
+       VALIDAR (validar_sabor.sh thoth, -it:validar): EL PERFIL THOTH DE LA
+       SOLAPA «VALIDACIONES». LEE SOLO EL JSON (json-doc), SIN EL CANÓNICO,
+       Y LO MIRA CON LAS REGLAS DE THOTH (thoth-api v1.19.0): LAS FORMAS DE
+       DOI, ISBN, ORCID Y ROR, EL RESUMEN CORTO, LA FECHA DE UNA OBRA
+       PUBLICADA, UN TÍTULO CANÓNICO POR OBRA, EL CAPÍTULO SIN ISBN. LAS
+       FUNCIONES SON LAS MISMAS DE «verificar»: UNA SOLA REGLA (SC-75).
+       UN RENGLÓN POR REGISTRO, SEIS CAMPOS SEPARADOS POR TABULADOR:
+         grupo  comprobacion  estado  encontrado  esperado  detalle
+       ================================================================== -->
+  <xsl:template name="validar">
+    <xsl:result-document format="texto">
+      <xsl:variable name="obra" select="json-doc($json)"/>
+      <xsl:variable name="registros" as="xs:string*">
+        <xsl:sequence select="gbt:validar-obra($obra, 'libro', ())"/>
+        <xsl:for-each select="array:flatten($obra?relations)">
+          <xsl:variable name="hijo" select="?relatedWork"/>
+          <xsl:variable name="titulo" select="(array:flatten($hijo?titles)[?canonical]?title, '(sin título)')[1]"/>
+          <xsl:sequence select="gbt:validar-obra($hijo,
+              concat(format-number(?relationOrdinal, '00'), ' ', substring($titulo, 1, 40)),
+              gbt:doi(string($obra?doi)))"/>
+        </xsl:for-each>
+      </xsl:variable>
+      <xsl:for-each select="$registros">
+        <xsl:value-of select="."/>
+        <xsl:text>&#10;</xsl:text>
+      </xsl:for-each>
+    </xsl:result-document>
+  </xsl:template>
+
+  <!-- UN REGISTRO DEL CONTRATO, EN TSV -->
+  <xsl:function name="gbt:reg" as="xs:string">
+    <xsl:param name="grupo" as="xs:string"/>
+    <xsl:param name="comprobacion" as="xs:string"/>
+    <xsl:param name="estado" as="xs:string"/>
+    <xsl:param name="encontrado" as="xs:string?"/>
+    <xsl:param name="esperado" as="xs:string?"/>
+    <xsl:param name="detalle" as="xs:string?"/>
+    <xsl:sequence select="string-join(($grupo, $comprobacion, $estado,
+        ($encontrado, $esperado, $detalle) ! replace(string(.), '[\t\r\n]+', ' ')), '&#9;')"/>
+  </xsl:function>
+
+  <!-- UNA CADENA DEL JSON, VACÍA SI ES null O FALTA -->
+  <xsl:function name="gbt:j" as="xs:string">
+    <xsl:param name="valor" as="item()*"/>
+    <xsl:sequence select="normalize-space(string-join($valor ! string(.), ' '))"/>
+  </xsl:function>
+
+  <!-- LOS REGISTROS DE UNA OBRA: EL LIBRO O UN CAPÍTULO. $doi-padre VACÍO
+       ES EL LIBRO -->
+  <xsl:function name="gbt:validar-obra" as="xs:string*">
+    <xsl:param name="o" as="map(*)"/>
+    <xsl:param name="g" as="xs:string"/>
+    <xsl:param name="doi-padre" as="xs:string?"/>
+    <xsl:variable name="es-libro" select="empty($doi-padre)"/>
+    <xsl:variable name="titulos" select="array:flatten($o?titles)"/>
+    <xsl:variable name="resumenes" select="array:flatten($o?abstracts)"/>
+    <xsl:variable name="estado" select="gbt:j($o?workStatus)"/>
+    <xsl:variable name="fecha" select="gbt:j($o?publicationDate)"/>
+    <xsl:variable name="doi" select="gbt:doi(gbt:j($o?doi))"/>
+
+    <!-- TIPO Y ESTADO -->
+    <xsl:variable name="tipo" select="gbt:j($o?workType)"/>
+    <xsl:sequence select="gbt:reg($g, 'Tipo', if ($es-libro and $tipo = ('MONOGRAPH', 'EDITED_BOOK', 'TEXTBOOK')
+        or not($es-libro) and $tipo = 'BOOK_CHAPTER') then 'OK' else 'ERROR', $tipo,
+        if ($es-libro) then 'MONOGRAPH, EDITED_BOOK o TEXTBOOK' else 'BOOK_CHAPTER', '')"/>
+    <xsl:choose>
+      <xsl:when test="$estado = ('ACTIVE', 'WITHDRAWN', 'SUPERSEDED') and $fecha = ''">
+        <xsl:sequence select="gbt:reg($g, 'Estado y fecha', 'ERROR', concat($estado, ', sin fecha'), 'una fecha de publicación',
+            'Thoth no acepta una obra publicada sin fecha')"/>
+      </xsl:when>
+      <xsl:when test="$estado = 'WITHDRAWN' and gbt:j($o?withdrawnDate) = ''">
+        <xsl:sequence select="gbt:reg($g, 'Estado y fecha', 'ERROR', 'WITHDRAWN, sin fecha de retiro', 'la fecha de retiro',
+            'gbpublisher no la guarda: hay que cargarla en Thoth antes de importar')"/>
+      </xsl:when>
+      <xsl:otherwise>
+        <xsl:sequence select="gbt:reg($g, 'Estado y fecha', 'OK', string-join(($estado, $fecha)[. != ''], ', '), '', '')"/>
+      </xsl:otherwise>
+    </xsl:choose>
+
+    <!-- TÍTULOS Y RESÚMENES -->
+    <xsl:sequence select="gbt:reg($g, 'Título canónico', if (count($titulos[?canonical]) = 1) then 'OK' else 'ERROR',
+        string(count($titulos[?canonical])), '1', gbt:j($titulos[?canonical][1]?fullTitle))"/>
+    <xsl:variable name="sin-idioma" select="count(($titulos, $resumenes)[gbt:j(?localeCode) = ''])"/>
+    <xsl:sequence select="gbt:reg($g, 'Idioma de títulos y resúmenes', if ($sin-idioma = 0) then 'OK' else 'ERROR',
+        if ($sin-idioma = 0) then string-join(distinct-values(($titulos, $resumenes) ! gbt:j(?localeCode)), ', ')
+        else concat($sin-idioma, ' sin localeCode'), 'un localeCode cada uno', '')"/>
+    <xsl:if test="$es-libro">
+      <xsl:variable name="corto" select="gbt:j($resumenes[?abstractType = 'SHORT'][1]?content)"/>
+      <xsl:sequence select="if ($corto = '') then gbt:reg($g, 'Resumen corto', 'AVISO', 'ninguno', 'hasta 350 caracteres', 'Sale de la descripción del libro')
+          else gbt:reg($g, 'Resumen corto', if (string-length($corto) le 350) then 'OK' else 'ERROR',
+                       concat(string-length($corto), ' caracteres'), 'hasta 350', '')"/>
+    </xsl:if>
+    <xsl:variable name="largos" select="count($resumenes[?abstractType = 'LONG'])"/>
+    <xsl:sequence select="gbt:reg($g, 'Resúmenes largos', if ($largos gt 0) then 'OK' else 'INFO', string($largos), '',
+        string-join($resumenes[?abstractType = 'LONG'] ! gbt:j(?localeCode), ', '))"/>
+
+    <!-- DOI -->
+    <xsl:choose>
+      <xsl:when test="$doi = ''">
+        <xsl:sequence select="gbt:reg($g, 'DOI', if ($es-libro) then 'AVISO' else 'INFO', 'ninguno', '', '')"/>
+      </xsl:when>
+      <xsl:when test="not(gbt:doi-valido($doi))">
+        <xsl:sequence select="gbt:reg($g, 'DOI', 'ERROR', $doi, '10.NNNN/…', 'Thoth rechaza un DOI con otra forma')"/>
+      </xsl:when>
+      <xsl:when test="not($es-libro) and $doi-padre != '' and substring-before($doi, '/') != substring-before($doi-padre, '/')">
+        <xsl:sequence select="gbt:reg($g, 'DOI', 'ERROR', $doi, concat('el prefijo del libro, ', substring-before($doi-padre, '/')), '')"/>
+      </xsl:when>
+      <xsl:otherwise>
+        <xsl:sequence select="gbt:reg($g, 'DOI', 'OK', $doi, '', '')"/>
+      </xsl:otherwise>
+    </xsl:choose>
+
+    <!-- PUBLICACIONES E ISBN -->
+    <xsl:variable name="publicaciones" select="array:flatten($o?publications)"/>
+    <xsl:variable name="isbns" select="$publicaciones ! gbt:j(?isbn)[. != '']"/>
+    <xsl:choose>
+      <xsl:when test="not($es-libro)">
+        <xsl:sequence select="if (empty($isbns)) then () else
+            gbt:reg($g, 'ISBN', 'ERROR', string-join($isbns, ', '), 'ninguno', 'Thoth no acepta ISBN en un capítulo')"/>
+      </xsl:when>
+      <xsl:when test="empty($isbns)">
+        <xsl:sequence select="gbt:reg($g, 'ISBN', 'AVISO', 'ninguno', 'el ISBN de cada formato', '')"/>
+      </xsl:when>
+      <xsl:otherwise>
+        <xsl:for-each select="$publicaciones[gbt:j(?isbn) != '']">
+          <xsl:sequence select="gbt:reg($g, concat('ISBN ', gbt:j(?publicationType)),
+              if (gbt:isbn-valido(gbt:j(?isbn))) then 'OK' else 'ERROR', gbt:j(?isbn), 'un ISBN-13 válido', '')"/>
+        </xsl:for-each>
+        <xsl:if test="count($isbns) != count(distinct-values($isbns))">
+          <xsl:sequence select="gbt:reg($g, 'ISBN repetido', 'ERROR', string-join($isbns, ', '), 'uno por publicación', '')"/>
+        </xsl:if>
+      </xsl:otherwise>
+    </xsl:choose>
+    <xsl:if test="$es-libro">
+      <xsl:sequence select="gbt:reg($g, 'Publicaciones', if (exists($publicaciones)) then 'OK' else 'AVISO',
+          string-join($publicaciones ! gbt:j(?publicationType), ', '), '', '')"/>
+    </xsl:if>
+
+    <!-- DIRECCIONES Y DATOS DE LA OBRA -->
+    <xsl:sequence select="gbt:reg($g, 'Página de la obra', if (matches(gbt:j($o?landingPage), '^https?://\S+$')) then 'OK' else 'AVISO',
+        (gbt:j($o?landingPage)[. != ''], 'ninguna')[1], 'una URL http(s)', '')"/>
+    <xsl:if test="$es-libro">
+      <xsl:sequence select="gbt:reg($g, 'Tapa', if (gbt:j($o?coverUrl) != '') then 'OK' else 'AVISO', (gbt:j($o?coverUrl)[. != ''], 'ninguna')[1], '', '')"/>
+      <xsl:sequence select="gbt:reg($g, 'Lugar', if (gbt:j($o?place) != '') then 'OK' else 'AVISO', (gbt:j($o?place)[. != ''], 'ninguno')[1], '', '')"/>
+      <xsl:sequence select="gbt:reg($g, 'Sello', if (gbt:j($o?imprint?imprintName) != '') then 'OK' else 'ERROR',
+          (gbt:j($o?imprint?imprintName)[. != ''], 'ninguno')[1], '', gbt:j($o?imprint?publisher?publisherName))"/>
+      <xsl:for-each select="array:flatten($o?issues)">
+        <xsl:sequence select="gbt:reg($g, concat('Serie ', ?issueOrdinal), if (gbt:j(?issueNumber) != '') then 'OK' else 'AVISO',
+            gbt:j(?series?seriesName), '', if (gbt:j(?issueNumber) = '') then 'sin número entero' else concat('número ', gbt:j(?issueNumber)))"/>
+      </xsl:for-each>
+      <xsl:variable name="materias" select="array:flatten($o?subjects)"/>
+      <xsl:variable name="codigos" select="$materias[?subjectType = ('THEMA', 'BISAC', 'BIC', 'LCC')]"/>
+      <xsl:sequence select="gbt:reg($g, 'Materias', if (exists($codigos)) then 'OK' else 'AVISO',
+          concat(count($codigos), ' códigos, ', count($materias[?subjectType = 'KEYWORD']), ' palabras clave'),
+          'algún código Thema o BISAC', '')"/>
+    </xsl:if>
+    <xsl:sequence select="gbt:reg($g, 'Licencia', if (gbt:j($o?license) != '') then 'OK' else 'AVISO', (gbt:j($o?license)[. != ''], 'ninguna')[1], '', '')"/>
+    <xsl:if test="not($es-libro)">
+      <xsl:sequence select="gbt:reg($g, 'Páginas', if (gbt:j($o?firstPage) != '') then 'OK' else 'AVISO',
+          (gbt:j($o?pageInterval)[. != ''], 'ninguna')[1], '', '')"/>
+    </xsl:if>
+    <xsl:variable name="idiomas" select="array:flatten($o?languages)"/>
+    <xsl:sequence select="gbt:reg($g, 'Idiomas', if (exists($idiomas[gbt:j(?languageCode) != ''])) then 'OK' else 'ERROR',
+        string-join($idiomas ! concat(gbt:j(?languageCode), ' ', gbt:j(?languageRelation)), ', '), '', '')"/>
+
+    <!-- CONTRIBUCIONES -->
+    <xsl:variable name="contribuciones" select="array:flatten($o?contributions)"/>
+    <xsl:sequence select="gbt:reg($g, 'Contribuciones', if (exists($contribuciones)) then 'OK' else 'INFO', string(count($contribuciones)), '',
+        concat('Con ORCID: ', count($contribuciones[gbt:j(?contributor?orcid) != '']),
+               '. Con biografía: ', count($contribuciones[array:size(?biographies) gt 0])))"/>
+    <xsl:for-each select="$contribuciones">
+      <xsl:variable name="quien" select="(gbt:j(?fullName)[. != ''], concat('n.º ', ?contributionOrdinal))[1]"/>
+      <xsl:if test="gbt:j(?lastName) = '' or gbt:j(?fullName) = ''">
+        <xsl:sequence select="gbt:reg($g, concat('Contribución ', ?contributionOrdinal), 'ERROR', 'sin apellido o sin nombre completo', '', '')"/>
+      </xsl:if>
+      <xsl:variable name="orcid" select="gbt:orcid-id(gbt:j(?contributor?orcid))"/>
+      <xsl:if test="$orcid != '' and not(gbt:orcid-valido($orcid))">
+        <xsl:sequence select="gbt:reg($g, concat('ORCID de ', $quien), 'ERROR', $orcid, 'un ORCID válido', '')"/>
+      </xsl:if>
+      <xsl:for-each select="array:flatten(?affiliations)">
+        <xsl:variable name="ror" select="gbt:ror-id(gbt:j(?institution?ror))"/>
+        <xsl:if test="$ror != '' and not(gbt:ror-valido($ror))">
+          <xsl:sequence select="gbt:reg($g, concat('ROR de ', $quien), 'ERROR', $ror, 'un ROR (0 y 8 caracteres)', gbt:j(?institution?institutionName))"/>
+        </xsl:if>
+      </xsl:for-each>
+    </xsl:for-each>
+  </xsl:function>
+
+  <!-- LOS CONTROLES DE LAS PERSONAS DE UN info: ORCID, ROR Y LOS ROLES QUE
+       NO VAN O VAN DISTINTO -->
+  <xsl:function name="gbt:verificar-personas" as="xs:string*">
+    <xsl:param name="info" as="element()"/>
+    <xsl:param name="donde" as="xs:string"/>
+    <xsl:for-each select="$info/(db:author | db:editor | db:othercredit)">
+      <xsl:variable name="nombre" select="gbt:texto((db:personname, db:orgname)[1])"/>
+      <xsl:variable name="orcid" select="gbt:orcid-id(db:uri[@type = 'orcid'][1])"/>
+      <xsl:if test="$orcid != '' and not(gbt:orcid-valido($orcid))">
+        <xsl:sequence select="concat('freno&#9;', $donde, ': el ORCID de ', $nombre, ' (', $orcid, ') no es válido: falla la forma o el dígito de control')"/>
+      </xsl:if>
+      <xsl:for-each select=".//db:otheraddr[@role = 'ror'][normalize-space() != '']">
+        <xsl:if test="not(gbt:ror-valido(gbt:ror-id(.)))">
+          <xsl:sequence select="concat('freno&#9;', $donde, ': el ROR de la afiliación de ', $nombre, ' (', normalize-space(.), ') no tiene la forma de ROR')"/>
+        </xsl:if>
+      </xsl:for-each>
+    </xsl:for-each>
+    <xsl:for-each select="$info/db:author[db:orgname] | $info/db:authorgroup/db:collab">
+      <xsl:sequence select="concat('aviso&#9;', $donde, ': «', gbt:texto(db:orgname), '» es un autor corporativo: va como contribución con el nombre entero en el apellido')"/>
+    </xsl:for-each>
+    <xsl:for-each select="$info/db:othercredit[@otherclass = 'director-coleccion']">
+      <xsl:sequence select="concat('aviso&#9;', $donde, ': ', gbt:texto(db:personname), ' (dirección de colección) no va: Thoth no tiene ese rol')"/>
+    </xsl:for-each>
+    <xsl:if test="$info/db:author/db:personname/db:othername[@role = 'anonymous']">
+      <xsl:sequence select="concat('aviso&#9;', $donde, ': autoría anónima: no va ninguna contribución por ella')"/>
+    </xsl:if>
+  </xsl:function>
+
+  <!-- ==================================================================
+       RAÍZ: LA OBRA
+       ================================================================== -->
+  <xsl:template match="/">
+    <xsl:variable name="json" as="element(fn:map)">
+      <fn:map>
+        <xsl:sequence select="gbt:s('jsonGeneratedAt', $generado)"/>
+        <xsl:sequence select="gbt:s('workStatus', $estado)"/>
+        <xsl:sequence select="gbt:s('workType', gbt:tipo-obra(normalize-space($info/db:bibliomisc[@role = 'tipo-libro'][1])))"/>
+        <fn:null key="reference"/>
+        <xsl:sequence select="gbt:n('edition', $info/db:edition[@role = 'numeric'][1])"/>
+        <xsl:sequence select="gbt:s('doi', if ($doi-libro = '') then '' else concat('https://doi.org/', $doi-libro))"/>
+        <xsl:sequence select="gbt:s('publicationDate', $fecha)"/>
+        <fn:null key="withdrawnDate"/>
+        <xsl:sequence select="gbt:s('license', $licencia)"/>
+        <fn:null key="copyrightHolder"/>
+        <xsl:sequence select="gbt:s('place', string-join(($info/db:publisher[1]/db:address/(db:city, db:country))
+            [normalize-space() != ''] ! normalize-space(), ', '))"/>
+        <xsl:sequence select="gbt:n('pageCount', $info/db:bibliomisc[@role = 'numero-paginas'][1])"/>
+        <xsl:sequence select="gbt:s('landingPage', $url-libro)"/>
+        <xsl:variable name="tapa" select="tokenize(normalize-space($info/db:mediaobject[@role = 'tapa'][1]//db:imagedata/@fileref), '/')[last()]"/>
+        <xsl:sequence select="gbt:s('coverUrl', if ($url-libro != '' and $tapa != '') then concat($url-libro, 'assets/media/', $tapa) else '')"/>
+        <xsl:sequence select="gbt:s('coverCaption', gbt:texto($info/db:mediaobject[@role = 'tapa'][1]/db:textobject))"/>
+
+        <!-- TÍTULOS: EL DEL LIBRO, CANÓNICO; EL ORIGINAL DE UNA TRADUCCIÓN, EN SU IDIOMA -->
+        <fn:array key="titles">
+          <xsl:sequence select="gbt:titulo($info/db:title, $info/db:subtitle, string($book/@xml:lang), true())"/>
+          <xsl:for-each select="$info/db:bibliomisc[@role = 'titulo-original'][normalize-space() != ''][gbt:locale(@xml:lang) != '']">
+            <xsl:sequence select="gbt:titulo(., (), string(@xml:lang), false())"/>
+          </xsl:for-each>
+        </fn:array>
+
+        <fn:array key="abstracts">
+          <xsl:if test="gbt:texto($info/db:bibliomisc[@role = 'descripcion'][1]) != ''">
+            <xsl:sequence select="gbt:resumen($info/db:bibliomisc[@role = 'descripcion'][1], string($book/@xml:lang), 'SHORT', true())"/>
+          </xsl:if>
+          <xsl:sequence select="gbt:resumenes($info, string($book/@xml:lang))"/>
+        </fn:array>
+
+        <!-- EL SELLO: LA EDITORIAL PRINCIPAL; LA INSTITUCIÓN EDITORA, SI LA HAY, ES LA PUBLISHER -->
+        <fn:map key="imprint">
+          <xsl:sequence select="gbt:s('imprintName', gbt:texto($info/db:publisher[1]/db:publishername))"/>
+          <fn:map key="publisher">
+            <xsl:sequence select="gbt:s('publisherName', (gbt:texto($info/db:publisher[1]/db:address/db:orgname)[. != ''],
+                gbt:texto($info/db:publisher[1]/db:publishername))[1])"/>
+          </fn:map>
+        </fn:map>
+
+        <!-- COLECCIÓN Y SERIE -->
+        <fn:array key="issues">
+          <xsl:for-each select="$info/db:biblioset[@relation = ('series', 'subseries')]">
+            <fn:map>
+              <xsl:sequence select="gbt:n('issueOrdinal', position())"/>
+              <xsl:sequence select="gbt:n('issueNumber', gbt:numero(string(db:volumenum)))"/>
+              <fn:map key="series">
+                <fn:string key="seriesType">BOOK_SERIES</fn:string>
+                <xsl:sequence select="gbt:s('seriesName', gbt:texto(db:title))"/>
+                <xsl:sequence select="gbt:s('issnPrint', normalize-space(db:biblioid[@class = 'issn'][1]))"/>
+                <fn:null key="issnDigital"/>
+                <fn:null key="seriesUrl"/>
+              </fn:map>
+            </fn:map>
+          </xsl:for-each>
+        </fn:array>
+
+        <xsl:sequence select="gbt:contribuciones($info, string($book/@xml:lang))"/>
+
+        <!-- IDIOMAS: LOS DE PUBLICACIÓN; EN UNA TRADUCCIÓN, EL DEL TÍTULO ORIGINAL -->
+        <fn:array key="languages">
+          <xsl:variable name="original" select="gbt:idioma($info/db:bibliomisc[@role = 'titulo-original'][1]/@xml:lang)"/>
+          <xsl:variable name="publicacion" select="distinct-values((
+              tokenize(normalize-space($info/db:bibliomisc[@role = 'idiomas-publicacion'][1]), '\s*,\s*') ! gbt:idioma(.),
+              gbt:idioma($book/@xml:lang))[. != ''])"/>
+          <xsl:for-each select="$publicacion">
+            <fn:map>
+              <fn:string key="languageCode"><xsl:value-of select="."/></fn:string>
+              <fn:string key="languageRelation"><xsl:value-of select="if ($original != '') then 'TRANSLATED_INTO' else 'ORIGINAL'"/></fn:string>
+            </fn:map>
+          </xsl:for-each>
+          <xsl:if test="$original != ''">
+            <fn:map>
+              <fn:string key="languageCode"><xsl:value-of select="$original"/></fn:string>
+              <fn:string key="languageRelation">TRANSLATED_FROM</fn:string>
+            </fn:map>
+          </xsl:if>
+        </fn:array>
+
+        <!-- PUBLICACIONES (LO POR FORMATO QUEDA PARA EL FINAL) -->
+        <fn:array key="publications">
+          <xsl:variable name="isbn-p" select="normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'print'][1])"/>
+          <xsl:variable name="isbn-e" select="normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'electronic'][1])"/>
+          <xsl:variable name="pdf" select="normalize-space($info/db:bibliomisc[@role = 'url-descarga-pdf'][1])"/>
+          <xsl:variable name="epub" select="normalize-space($info/db:bibliomisc[@role = 'url-descarga-epub'][1])"/>
+          <xsl:if test="$isbn-p != ''">
+            <xsl:sequence select="gbt:publicacion('PAPERBACK', $isbn-p, '', '')"/>
+          </xsl:if>
+          <xsl:if test="$isbn-e != '' or $pdf != ''">
+            <xsl:sequence select="gbt:publicacion('PDF', $isbn-e, $url-libro, $pdf)"/>
+          </xsl:if>
+          <xsl:if test="$epub != ''">
+            <xsl:sequence select="gbt:publicacion('EPUB', '', $url-libro, $epub)"/>
+          </xsl:if>
+          <xsl:if test="$url-libro != ''">
+            <xsl:sequence select="gbt:publicacion('HTML', '', $url-libro, $url-libro)"/>
+          </xsl:if>
+        </fn:array>
+
+        <!-- MATERIAS: LAS PALABRAS CLAVE Y LAS ÁREAS DE gbpublisher COMO CUSTOM -->
+        <fn:array key="subjects">
+          <xsl:sequence select="gbt:materias($info/db:keywordset[1]/db:keyword,
+              $info/db:subjectset[@scheme = ('area-conocimiento', 'disciplina', 'subdisciplina')]//db:subjectterm)"/>
+        </fn:array>
+
+        <fn:array key="fundings"/>
+
+        <!-- LAS PIEZAS -->
+        <fn:array key="relations">
+          <xsl:for-each select="$piezas">
+            <fn:map>
+              <fn:string key="relationType">HAS_CHILD</fn:string>
+              <xsl:sequence select="gbt:n('relationOrdinal', position())"/>
+              <xsl:apply-templates select="." mode="pieza"/>
+            </fn:map>
+          </xsl:for-each>
+        </fn:array>
+
+        <fn:array key="references"/>
+      </fn:map>
+    </xsl:variable>
+    <xsl:value-of select="xml-to-json($json, map {'indent': true()})"/>
+  </xsl:template>
+
+  <!-- ==================================================================
+       UNA PIEZA COMO relatedWork (BOOK_CHAPTER)
+       ================================================================== -->
+  <xsl:template match="*" mode="pieza">
+    <xsl:variable name="i" select="db:info"/>
+    <xsl:variable name="idioma" select="(gbt:idioma-pieza(.)[gbt:locale(.) != ''], string($book/@xml:lang))[1]"/>
+    <xsl:variable name="doi" select="gbt:doi($i/db:biblioid[@class = 'doi'][1])"/>
+    <xsl:variable name="paginas" select="tokenize(normalize-space($i/db:bibliomisc[@role = 'paginas'][1]), '\s*[\-–]\s*')"/>
+    <xsl:variable name="original" select="gbt:idioma($i/db:bibliomisc[@role = 'idioma-original'][1])"/>
+    <fn:map key="relatedWork">
+      <fn:string key="workType">BOOK_CHAPTER</fn:string>
+      <xsl:sequence select="gbt:n('edition', ())"/>
+      <xsl:sequence select="gbt:s('doi', if ($doi = '') then '' else concat('https://doi.org/', $doi))"/>
+      <xsl:sequence select="gbt:s('publicationDate', $fecha)"/>
+      <fn:null key="withdrawnDate"/>
+      <xsl:sequence select="gbt:s('workStatus', $estado)"/>
+      <xsl:sequence select="gbt:s('license', (normalize-space(($i/db:legalnotice[@role = 'licencia']//db:link/@xlink:href)[1])[. != ''], $licencia)[1])"/>
+      <xsl:sequence select="gbt:s('copyrightHolder', gbt:texto($i/db:copyright/db:holder))"/>
+      <fn:null key="generalNote"/>
+      <fn:null key="place"/>
+      <xsl:sequence select="gbt:s('firstPage', $paginas[1])"/>
+      <xsl:sequence select="gbt:s('lastPage', $paginas[2])"/>
+      <xsl:sequence select="gbt:n('pageCount', $i/db:bibliomisc[@role = 'numero-paginas'][1])"/>
+      <xsl:sequence select="gbt:s('pageInterval', if (count($paginas) = 2) then concat($paginas[1], '–', $paginas[2]) else '')"/>
+      <xsl:sequence select="gbt:s('landingPage', if ($url-libro = '') then '' else concat($url-libro, 'h-', gbt:archivo(.), '.html'))"/>
+      <fn:array key="titles">
+        <xsl:sequence select="gbt:titulo($i/db:title, $i/db:subtitle, $idioma, true())"/>
+        <!-- EL TÍTULO TRADUCIDO ES EL TÍTULO EN OTRO IDIOMA (LÓGICA DE LOS INDEXADORES) -->
+        <xsl:for-each select="$i/db:bibliomisc[@role = 'titulo-traducido'][normalize-space() != ''][gbt:locale(@xml:lang) != '']">
+          <xsl:sequence select="gbt:titulo(., (), string(@xml:lang), false())"/>
+        </xsl:for-each>
+      </fn:array>
+      <fn:array key="abstracts">
+        <xsl:sequence select="gbt:resumenes($i, $idioma)"/>
+      </fn:array>
+      <fn:map key="imprint">
+        <fn:null key="crossmarkDoi"/>
+        <fn:map key="publisher">
+          <xsl:sequence select="gbt:s('publisherName', (gbt:texto($info/db:publisher[1]/db:address/db:orgname)[. != ''],
+              gbt:texto($info/db:publisher[1]/db:publishername))[1])"/>
+        </fn:map>
+      </fn:map>
+      <xsl:sequence select="gbt:contribuciones($i, $idioma)"/>
+      <fn:array key="languages">
+        <fn:map>
+          <fn:string key="languageCode"><xsl:value-of select="gbt:idioma($idioma)"/></fn:string>
+          <fn:string key="languageRelation"><xsl:value-of select="if ($original != '') then 'TRANSLATED_INTO' else 'ORIGINAL'"/></fn:string>
+        </fn:map>
+        <xsl:if test="$original != ''">
+          <fn:map>
+            <fn:string key="languageCode"><xsl:value-of select="$original"/></fn:string>
+            <fn:string key="languageRelation">TRANSLATED_FROM</fn:string>
+          </fn:map>
+        </xsl:if>
+      </fn:array>
+      <fn:array key="publications"/>
+      <fn:array key="subjects">
+        <!-- LAS PALABRAS CLAVE DEL IDIOMA DE LA PIEZA, SI NO LAS PRIMERAS -->
+        <xsl:sequence select="gbt:materias(($i/db:keywordset[@xml:lang = $idioma], $i/db:keywordset)[1]/db:keyword, ())"/>
+      </fn:array>
+      <fn:array key="fundings"/>
+      <fn:array key="references"/>
+    </fn:map>
+  </xsl:template>
+
+  <!-- ==================================================================
+       FUNCIONES: PARTES DE LA OBRA
+       ================================================================== -->
+
+  <xsl:function name="gbt:titulo" as="element(fn:map)">
+    <xsl:param name="titulo" as="element()?"/>
+    <xsl:param name="subtitulo" as="element()?"/>
+    <xsl:param name="idioma" as="xs:string"/>
+    <xsl:param name="canonico" as="xs:boolean"/>
+    <xsl:variable name="t" select="gbt:texto($titulo)"/>
+    <xsl:variable name="s" select="gbt:texto($subtitulo)"/>
+    <fn:map>
+      <xsl:sequence select="gbt:s('localeCode', gbt:locale($idioma))"/>
+      <xsl:sequence select="gbt:s('fullTitle', if ($s = '') then $t else concat($t, ': ', $s))"/>
+      <xsl:sequence select="gbt:s('title', $t)"/>
+      <xsl:sequence select="gbt:s('subtitle', $s)"/>
+      <xsl:sequence select="gbt:b('canonical', $canonico)"/>
+    </fn:map>
+  </xsl:function>
+
+  <xsl:function name="gbt:resumen" as="element(fn:map)">
+    <xsl:param name="nodo" as="element()"/>
+    <xsl:param name="idioma" as="xs:string"/>
+    <xsl:param name="tipo" as="xs:string"/>
+    <xsl:param name="canonico" as="xs:boolean"/>
+    <fn:map>
+      <xsl:sequence select="gbt:s('content', gbt:texto($nodo))"/>
+      <xsl:sequence select="gbt:s('localeCode', gbt:locale($idioma))"/>
+      <fn:string key="abstractType"><xsl:value-of select="$tipo"/></fn:string>
+      <xsl:sequence select="gbt:b('canonical', $canonico)"/>
+    </fn:map>
+  </xsl:function>
+
+  <!-- LOS RESÚMENES LARGOS: CANÓNICO EL DEL IDIOMA DE LA OBRA (O EL PRIMERO);
+       LOS DEMÁS, CON SU IDIOMA, NO CANÓNICOS -->
+  <xsl:function name="gbt:resumenes" as="element(fn:map)*">
+    <xsl:param name="info" as="element()"/>
+    <xsl:param name="idioma" as="xs:string"/>
+    <xsl:variable name="todos" select="$info/db:abstract[gbt:texto(.) != '']"/>
+    <xsl:variable name="principal" select="($todos[@xml:lang = $idioma], $todos[not(@xml:lang)], $todos)[1]"/>
+    <xsl:for-each select="$todos">
+      <xsl:sequence select="gbt:resumen(., (@xml:lang, $idioma)[1], 'LONG', . is $principal)"/>
+    </xsl:for-each>
+  </xsl:function>
+
+  <xsl:function name="gbt:contribuciones" as="element(fn:array)">
+    <xsl:param name="info" as="element()"/>
+    <xsl:param name="idioma" as="xs:string"/>
+    <fn:array key="contributions">
+      <xsl:for-each select="gbt:contribuyentes($info)">
+        <xsl:variable name="rol" select="gbt:rol(.)"/>
+        <xsl:variable name="org" select="gbt:texto(db:orgname)"/>
+        <xsl:variable name="nombre" select="gbt:texto(db:personname/db:firstname)"/>
+        <xsl:variable name="apellido" select="if ($org != '') then $org else gbt:texto(db:personname/db:surname)"/>
+        <fn:map>
+          <fn:string key="contributionType"><xsl:value-of select="$rol"/></fn:string>
+          <xsl:sequence select="gbt:s('firstName', $nombre)"/>
+          <xsl:sequence select="gbt:s('lastName', $apellido)"/>
+          <xsl:sequence select="gbt:s('fullName', normalize-space(concat($nombre, ' ', $apellido)))"/>
+          <xsl:sequence select="gbt:b('mainContribution', $rol = ('AUTHOR', 'EDITOR'))"/>
+          <fn:array key="biographies">
+            <xsl:for-each select="db:personblurb[@role = 'biografia'][gbt:texto(.) != '']">
+              <fn:map>
+                <xsl:sequence select="gbt:s('content', gbt:texto(.))"/>
+                <xsl:sequence select="gbt:b('canonical', position() = 1)"/>
+                <xsl:sequence select="gbt:s('localeCode', gbt:locale($idioma))"/>
+              </fn:map>
+            </xsl:for-each>
+          </fn:array>
+          <xsl:sequence select="gbt:n('contributionOrdinal', position())"/>
+          <fn:map key="contributor">
+            <xsl:variable name="orcid" select="gbt:orcid-id(db:uri[@type = 'orcid'][1])"/>
+            <xsl:sequence select="gbt:s('orcid', if ($orcid = '') then '' else concat('https://orcid.org/', $orcid))"/>
+            <fn:null key="website"/>
+          </fn:map>
+          <fn:array key="affiliations">
+            <xsl:for-each select="db:affiliation[gbt:texto(db:orgname) != '']">
+              <xsl:variable name="ror" select="gbt:ror-id(.//db:otheraddr[@role = 'ror'][1])"/>
+              <fn:map>
+                <fn:null key="position"/>
+                <xsl:sequence select="gbt:n('affiliationOrdinal', position())"/>
+                <fn:map key="institution">
+                  <xsl:sequence select="gbt:s('institutionName', gbt:texto(db:orgname))"/>
+                  <fn:null key="institutionDoi"/>
+                  <xsl:sequence select="gbt:s('ror', if ($ror = '') then '' else concat('https://ror.org/', $ror))"/>
+                  <fn:null key="countryCode"/>
+                </fn:map>
+              </fn:map>
+            </xsl:for-each>
+          </fn:array>
+        </fn:map>
+      </xsl:for-each>
+    </fn:array>
+  </xsl:function>
+
+  <xsl:function name="gbt:publicacion" as="element(fn:map)">
+    <xsl:param name="tipo" as="xs:string"/>
+    <xsl:param name="isbn" as="xs:string"/>
+    <xsl:param name="pagina" as="xs:string"/>
+    <xsl:param name="texto" as="xs:string"/>
+    <fn:map>
+      <fn:string key="publicationType"><xsl:value-of select="$tipo"/></fn:string>
+      <xsl:sequence select="gbt:s('isbn', $isbn)"/>
+      <fn:array key="prices"/>
+      <fn:array key="locations">
+        <xsl:if test="$pagina != '' or $texto != ''">
+          <fn:map>
+            <xsl:sequence select="gbt:s('landingPage', $pagina)"/>
+            <xsl:sequence select="gbt:s('fullTextUrl', $texto)"/>
+            <fn:string key="locationPlatform">PUBLISHER_WEBSITE</fn:string>
+            <fn:boolean key="canonical">true</fn:boolean>
+          </fn:map>
+        </xsl:if>
+      </fn:array>
+    </fn:map>
+  </xsl:function>
+
+  <!-- LAS PALABRAS CLAVE (KEYWORD) Y LAS ÁREAS (CUSTOM), CADA TIPO CON SU
+       ORDINAL. UNA PALABRA CLAVE CON «;» ADENTRO SE PARTE: ES UN DATO MAL
+       CARGADO (EL SEPARADOR ES LA COMA), PERO THOTH NO DEBE RECIBIRLO PEGADO -->
+  <xsl:function name="gbt:materias" as="element(fn:map)*">
+    <xsl:param name="claves" as="element()*"/>
+    <xsl:param name="areas" as="element()*"/>
+    <xsl:variable name="k" select="distinct-values($claves ! tokenize(gbt:texto(.), '\s*;\s*')[. != ''])"/>
+    <xsl:variable name="a" select="distinct-values($areas ! gbt:texto(.)[. != ''])"/>
+    <xsl:for-each select="$a">
+      <fn:map>
+        <fn:string key="subjectCode"><xsl:value-of select="."/></fn:string>
+        <fn:string key="subjectType">CUSTOM</fn:string>
+        <xsl:sequence select="gbt:n('subjectOrdinal', position())"/>
+      </fn:map>
+    </xsl:for-each>
+    <xsl:for-each select="$k">
+      <fn:map>
+        <fn:string key="subjectCode"><xsl:value-of select="."/></fn:string>
+        <fn:string key="subjectType">KEYWORD</fn:string>
+        <xsl:sequence select="gbt:n('subjectOrdinal', position())"/>
+      </fn:map>
+    </xsl:for-each>
+  </xsl:function>
+
+</xsl:stylesheet>

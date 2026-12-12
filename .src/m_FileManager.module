@@ -74,6 +74,18 @@ Public PedirDirectorio As String
 ' RUTA DEL ELEMENTO QUE SE RENOMBRA; VACÍA AL CREAR
 Public PedirRutaOriginal As String
 
+' --- PARÁMETROS Y RETORNO DE FElegirArchivo (12/12/2026) ---
+' EL SELECTOR DE UN ARCHIVO DEL PROYECTO. MISMO PATRÓN QUE FPedirNombre
+' (RC-GM-13): ElegirArchivo FIJA LOS PARÁMETROS ANTES DE ShowModal, EL
+' FORMULARIO LOS LEE EN Form_Open Y DEVUELVE LA RUTA EN RutaElegida.
+' NO DEPENDE DEL MODO DEL GESTOR: SU RAÍZ ES SIEMPRE EL PROYECTO EN CURSO
+Public ElegirTitulo As String
+Public ElegirRaiz As String
+Public ElegirCarpetaInicial As String
+' PATRONES DE FileView.Filter (Like, SOLO SOBRE ARCHIVOS); NULL = TODOS
+Public ElegirFiltro As String[]
+Public RutaElegida As String
+
 ' --- CONTADORES DE DescribirBorrado ---
 ' GV-24: LOS PRIMITIVOS VAN SIEMPRE POR VALOR, ASÍ QUE LA RECURSIÓN DE
 ' ContarContenido ACUMULA EN VARIABLES DEL MÓDULO
@@ -332,9 +344,25 @@ End
 ' Parámetros: sRuta As String — ruta absoluta a controlar
 ' Retorna   : Boolean — True si el destino real está dentro de la raíz
 ' Nota      : EL NOMBRE ES DE ANTES DE LOS MODOS: LA RAÍZ ES LA DE Raiz(),
-'             PROYECTO O PROGRAMA
+'             PROYECTO O PROGRAMA. EL CONTROL ESTÁ EN DentroDeRaiz
 ' ============================================
 Public Function DentroDelProyecto(sRuta As String) As Boolean
+
+  Return DentroDeRaiz(sRuta, Raiz())
+
+End
+
+' ============================================
+' Función   : DentroDeRaiz
+' Propósito : Dice si una ruta, resuelta hasta su destino real, queda dentro
+'             de una raíz dada (o es la raíz). La usan el gestor (por
+'             DentroDelProyecto, con la raíz del modo) y FElegirArchivo
+'             (con la del proyecto, sin depender del modo)
+' Parámetros: sRuta As String — ruta absoluta a controlar
+'             sRaiz As String — raíz contra la que se controla
+' Retorna   : Boolean — True si el destino real está dentro de la raíz
+' ============================================
+Public Function DentroDeRaiz(sRuta As String, sRaiz As String) As Boolean
 
   ' --- 1. INICIALIZACIÓN ---
   Dim sRaizReal As String
@@ -342,7 +370,8 @@ Public Function DentroDelProyecto(sRuta As String) As Boolean
 
   ' --- 2. LAS DOS RUTAS RESUELTAS ---
   ' File.RealPath DEVUELVE VACÍO SI LA RUTA NO EXISTE (GV-01)
-  sRaizReal = File.RealPath(Raiz())
+  If sRaiz = "" Then Return False
+  sRaizReal = File.RealPath(sRaiz)
   If sRaizReal = "" Then Return False
   sRutaReal = File.RealPath(sRuta)
   If sRutaReal = "" Then Return False
@@ -889,6 +918,52 @@ Public Function PedirNombre(sTitulo As String, sInicial As String, bCarpeta As B
   If FPedirNombre.ShowModal() <> 1 Then Return ""
 
   Return NombreElegido
+
+End
+
+' ============================================
+' Función   : ElegirArchivo
+' Propósito : Muestra FElegirArchivo, el selector de un archivo del proyecto
+'             en curso, y devuelve la ruta elegida. Navega solo dentro del
+'             proyecto (DentroDeRaiz). No toca el modo del gestor
+' Parámetros: sTitulo As String — título de la ventana
+'             sCarpetaInicial As String — carpeta donde arranca; vacía o
+'             fuera del proyecto, arranca en la raíz
+'             aFiltro As String[] — patrones de los archivos que se listan
+'             (por ejemplo ["*.md"]); Null lista todos
+' Retorna   : String — la ruta absoluta elegida; vacía si se canceló o si no
+'             hay proyecto abierto
+' ============================================
+Public Function ElegirArchivo(sTitulo As String, sCarpetaInicial As String, aFiltro As String[]) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRaiz As String
+
+  RutaElegida = ""
+
+  ' --- 2. VALIDACIÓN: PROYECTO ABIERTO Y ACCESIBLE ---
+  ' SIN RAÍZ NO SE ABRE NADA: SIN Root, DirView ARRANCA EN User.Home (RF-15)
+  sRaiz = RaizProyecto()
+  If sRaiz = "" Then Return ""
+
+  ' --- 3. PARÁMETROS PARA EL FORMULARIO ---
+  ' LA CARPETA INICIAL SE ACEPTA SOLO SI EXISTE Y QUEDA DENTRO DEL PROYECTO
+  ElegirTitulo = sTitulo
+  ElegirRaiz = sRaiz
+  ElegirCarpetaInicial = sRaiz
+  If sCarpetaInicial <> "" Then
+    If IsDir(sCarpetaInicial) Then
+      If DentroDeRaiz(sCarpetaInicial, sRaiz) Then ElegirCarpetaInicial = SinBarraFinal(sCarpetaInicial)
+    Endif
+  Endif
+  ElegirFiltro = aFiltro
+
+  ' --- 4. SELECTOR ---
+  ' LA DECISIÓN VUELVE POR ShowModal (Me.Close(1)) Y LA RUTA POR EL MÓDULO
+  ' (RC-GM-13)
+  If FElegirArchivo.ShowModal() <> 1 Then Return ""
+
+  Return RutaElegida
 
 End
 
