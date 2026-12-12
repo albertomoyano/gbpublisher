@@ -1293,8 +1293,8 @@ End
 ' Función   : gbLibro_Click
 ' Propósito : Al seleccionar una fila de la tabla, reflejar el rol de esa
 '             persona en el ComboBox cmbAutoria_rol. NO guarda: solo muestra.
-'             Usa la bandera bCargandoRolLibro para que el _Click del combo
-'             (si existiera) no interprete esto como un cambio del usuario.
+'             Usa la bandera bCargandoRolLibro para que cmbAutoria_rol_Click
+'             no interprete esto como un cambio del usuario ni lo grabe.
 ' ════════════════════════════════════════════════════════════════════════════
 Public Sub gbLibro_Click()
 
@@ -1425,18 +1425,25 @@ Private Sub VincularAutorAlLibro(iIdLibro As Integer, iIdAutor As Integer)
 End
 
 ' ════════════════════════════════════════════════════════════════════════════
-' Función   : btnGuardarCambiosAutorLibro_Click
-' Propósito : Guardar (UPDATE) el rol de la persona seleccionada en gbLibro,
-'             tomando el valor del ComboBox cmbAutoria_rol. Guardado EXPLÍCITO
-'             (Opción 1), independiente del guardar de metadatos del libro.
+' Función   : cmbAutoria_rol_Click
+' Propósito : Guardar (UPDATE) el rol de la persona seleccionada en gbLibro
+'             en el momento de elegirlo (RC-GM-03: guardar en el evento, no
+'             en el botón), igual que cmbRolAutor en FMetadatosCapitulos.
+'             Independiente del guardar de metadatos del libro.
+' Parámetros: ninguno
+' Retorna   : nada
 ' ════════════════════════════════════════════════════════════════════════════
-Public Sub btnGuardarCambiosAutorLibro_Click()
+Public Sub cmbAutoria_rol_Click()
 
   Dim iIdLibro As Integer
   Dim iFila As Integer
   Dim iIdAutor As Integer
   Dim sRolNuevo As String
   Dim sQuery As String
+
+  ' --- 0. EL ROL LO PUSO gbLibro_Click AL MOSTRAR LA FILA: NO SE GRABA ---
+  ' Text_Write DE UN COMBO DE SOLO LECTURA DISPARA Click SI CAMBIA EL ÍNDICE
+  If bCargandoRolLibro Then Return
 
   ' --- 1. RESOLVER EL LIBRO ACTIVO ---
   iIdLibro = m_XML.ObtenerIdLibro(CInt(id_proyecto.Value))
@@ -1454,13 +1461,9 @@ Public Sub btnGuardarCambiosAutorLibro_Click()
     Return
   Endif
 
-  ' --- 3. VALIDAR QUE HAYA UN ROL ELEGIDO EN EL COMBO ---
+  ' --- 3. EL ROL ELEGIDO (EL COMBO ES DE SOLO LECTURA: VACÍO NO SE GRABA) ---
   sRolNuevo = Trim(cmbAutoria_rol.Text)
-  If sRolNuevo = "" Then
-    m_Sonido.sonar("Warning")
-    Message.Warning("Seleccione un rol para la persona.")
-    Return
-  Endif
+  If sRolNuevo = "" Then Return
 
   ' --- 4. UPDATE DEL ROL ---
   iIdAutor = aIdsAutoresLibro[iFila]
@@ -1474,9 +1477,15 @@ Public Sub btnGuardarCambiosAutorLibro_Click()
     Return
   Endif
 
-  ' --- 5. REFRESCAR LA TABLA (REFLEJA EL ROL ACTUALIZADO) ---
+  ' --- 5. REFRESCAR LA TABLA Y VOLVER A ELEGIR LA MISMA PERSONA ---
+  ' CargarAutoresLibro DEJA LA TABLA SIN SELECCIÓN Y OCULTA EL COMBO: SE
+  ' REPONE LA FILA PARA QUE EL ROL RECIÉN ELEGIDO SIGA A LA VISTA
   m_Sonido.sonar("ok")
   CargarAutoresLibro(iIdLibro)
+  If iFila < gbLibro.Rows.Count Then
+    gbLibro.Row = iFila
+    gbLibro_Click()
+  Endif
 
 End
 
@@ -1541,7 +1550,6 @@ End
 Private Sub HabilitarBotonesAutorLibro(bSi As Boolean)
 
   ' CONTROLES QUE OPERAN SOBRE LA PERSONA SELECCIONADA EN LA TABLA.
-  btnGuardarCambiosAutorLibro.Visible = bSi
   btnBorrarAutorLibro.Visible = bSi
   cmbAutoria_rol.Visible = bSi
 

@@ -15,6 +15,8 @@
 '    aIdsParte             array paralelo al ComboBox id_parte (FK)
 '    aIdsAutores           array paralelo al listadoAutores (futuro)
 '    iAutorCreditActual    id del autor activo para taxonomia_credit (futuro)
+'    $bCargandoRol         True MIENTRAS EL CÓDIGO PONE EL ROL EN cmbRolAutor:
+'                          EL _Click NO LO TOMA COMO UNA ELECCIÓN DEL USUARIO
 
 Private bCierrePermitido As Boolean
 Private iCapituloActual As Integer = 0
@@ -22,6 +24,7 @@ Private iLibroActual As Integer = 0
 Private aIdsParte As New Integer[]
 Private aIdsAutores As New Integer[]
 Private iAutorCreditActual As Integer = 0
+Private $bCargandoRol As Boolean
 
 ' ============================================
 ' Función   : Form_Show
@@ -142,11 +145,13 @@ Private Sub CargarComboBoxes()
 
   ' --- 2. (EL DEPÓSITO EN CROSSREF ES DEL LIBRO: FMetadatosLibro, 2.3.0) ---
 
-  ' --- 3. ROL_AUTOR (para el bloque de autores, futuro) ---
-  rol_autor.Clear()
-  rol_autor.List = ["autor", "traductor"]
-  rol_autor.ReadOnly = True
-  rol_autor.Text = "autor"
+  ' --- 3. ROL DEL AUTOR EN EL CAPÍTULO (ENUM capitulo_autor.rol_autor) ---
+  ' EL COMBO VIVE JUNTO A LOS BOTONES DE AUTORÍA, COMO cmbAutoria_rol EN
+  ' FMetadatosLibro, Y SE VE SOLO CON UNA PERSONA ELEGIDA EN LA LISTA
+  cmbRolAutor.Clear()
+  cmbRolAutor.List = ["autor", "traductor"]
+  cmbRolAutor.ReadOnly = True
+  MostrarRolAutor("autor")
 
   ' --- 4. ESTADO_CAPITULO ---
   estado_capitulo.Clear()
@@ -603,7 +608,8 @@ Private Sub LimpiarFormulario()
   author_notes.Clear()
   autoria_apertura.Clear()
   autor_seleccionado.Clear()
-  rol_autor.Text = "autor"
+  MostrarRolAutor("autor")
+  HabilitarRolAutor(False)
   publicar_email.Value = False
   taxonomia_credit.Clear()
 
@@ -943,7 +949,7 @@ Public Sub btnDesvincularAutor_Click()
   ' --- 6. LIMPIAR UI Y REFRESCAR ---
   m_Sonido.sonar("ok")
   autor_seleccionado.Clear()
-  rol_autor.Text = "autor"
+  MostrarRolAutor("autor")
   publicar_email.Value = False
   taxonomia_credit.Text = ""
   iAutorCreditActual = 0
@@ -979,7 +985,8 @@ Public Sub listadoAutores_Click()
   iIndice = listadoAutores.Index
   If iIndice < 0 Then
     autor_seleccionado.Text = ""
-    rol_autor.Text = "autor"
+    MostrarRolAutor("autor")
+    HabilitarRolAutor(False)
     publicar_email.Value = False
     taxonomia_credit.Text = ""
     btnCreditRoles.Enabled = False
@@ -990,7 +997,8 @@ Public Sub listadoAutores_Click()
   ' --- 3. VALIDAR ARRAY PARALELO ---
   If aIdsAutores.Count = 0 Or If iIndice >= aIdsAutores.Count Then
     autor_seleccionado.Text = ""
-    rol_autor.Text = "autor"
+    MostrarRolAutor("autor")
+    HabilitarRolAutor(False)
     publicar_email.Value = False
     taxonomia_credit.Text = ""
     btnCreditRoles.Enabled = False
@@ -1011,7 +1019,8 @@ Public Sub listadoAutores_Click()
   Try $result = m_ConexionBD.mConn.Exec(sQuery, iCapituloActual, iIdAutor)
   If Error Or If Not $result.Available Then
     autor_seleccionado.Text = ""
-    rol_autor.Text = "autor"
+    MostrarRolAutor("autor")
+    HabilitarRolAutor(False)
     publicar_email.Value = False
     taxonomia_credit.Text = ""
     btnCreditRoles.Enabled = False
@@ -1022,8 +1031,11 @@ Public Sub listadoAutores_Click()
   ' --- 6. MOSTRAR APELLIDOS, NOMBRE EN EL TEXTBOX ---
   autor_seleccionado.Text = $result!apellidos & ", " & $result!nombre
 
-  ' --- 7. CARGAR rol_autor Y publicar_email DE LA RELACIÓN ---
-  rol_autor.Text = $result!rol_autor
+  ' --- 7. CARGAR EL ROL Y publicar_email DE LA RELACIÓN ---
+  ' MostrarRolAutor: SIN LA BANDERA, PONER EL TEXTO DISPARA EL _Click CUANDO
+  ' CAMBIA EL ÍNDICE Y VOLVÍA A GRABAR EL MISMO ROL
+  MostrarRolAutor($result!rol_autor)
+  HabilitarRolAutor(True)
   ' RC-GM-01: TINYINT(1) ES BOOLEAN
   publicar_email.Value = $result!publicar_email
 
@@ -1070,8 +1082,10 @@ Private Sub CargarAutoresCapitulo(iIdCapitulo As Integer)
   Endif
 
   ' --- LIMPIAR LISTADO Y ARRAY ANTES DE REPOBLAR ---
+  ' LA LISTA QUEDA SIN SELECCIÓN: EL COMBO DE ROL SE OCULTA HASTA ELEGIR
   listadoAutores.Clear()
   aIdsAutores.Clear()
+  HabilitarRolAutor(False)
   iAutorCreditActual = 0
   btnCreditRoles.Enabled = False
   autor_seleccionado.Text = ""
@@ -1091,18 +1105,23 @@ Private Sub CargarAutoresCapitulo(iIdCapitulo As Integer)
 End
 
 ' ════════════════════════════════════════════════════════════════════════════
-' Función   : rol_autor_Click
-' Propósito : Persistir inmediatamente el cambio de rol_autor en
-'             capitulo_autor (RC-GM-03: guardar en el evento, no en el
-'             botón). Refrescar el listadoAutores para que el sufijo
-'             "(traductor)" aparezca/desaparezca según el nuevo rol.
+' Función   : cmbRolAutor_Click
+' Propósito : Persistir inmediatamente el cambio de rol en capitulo_autor
+'             (RC-GM-03: guardar en el evento, no en el botón). Refrescar
+'             el listadoAutores para que el sufijo "(traductor)"
+'             aparezca/desaparezca según el nuevo rol.
+' Parámetros: ninguno
+' Retorna   : nada
 ' ════════════════════════════════════════════════════════════════════════════
-Public Sub rol_autor_Click()
+Public Sub cmbRolAutor_Click()
 
   Dim iIndice As Integer
   Dim iIdAutor As Integer
+  Dim iIndiceGuardado As Integer
 
   ' --- 1. VALIDACIONES DE GUARDIA ---
+  ' EL ROL LO PUSO EL CÓDIGO AL MOSTRAR UNA PERSONA: NO HAY NADA QUE GRABAR
+  If $bCargandoRol Then Return
   If iCapituloActual <= 0 Then Return
   iIndice = listadoAutores.Index
   If iIndice < 0 Or If iIndice >= aIdsAutores.Count Then Return
@@ -1113,7 +1132,7 @@ Public Sub rol_autor_Click()
   Try m_ConexionBD.mConn.Exec(
     "UPDATE capitulo_autor SET rol_autor = &1 " &
     "WHERE id_capitulo = &2 AND id_autor = &3",
-    rol_autor.Text, iCapituloActual, iIdAutor)
+    cmbRolAutor.Text, iCapituloActual, iIdAutor)
   If Error Then
     m_Sonido.sonar("Error")
     Message.Error("Error al actualizar rol del autor:" & Chr(10) & Error.Text)
@@ -1122,12 +1141,43 @@ Public Sub rol_autor_Click()
 
   ' --- 3. REFRESCAR EL LISTADO PARA QUE EL SUFIJO SE ACTUALICE ---
   ' GUARDAMOS EL ÍNDICE PORQUE Clear+Add LO PIERDE
-  Dim iIndiceGuardado As Integer = iIndice
+  iIndiceGuardado = iIndice
   CargarAutoresCapitulo(iCapituloActual)
   If iIndiceGuardado < listadoAutores.Count Then
     listadoAutores.Index = iIndiceGuardado
     listadoAutores_Click()
   Endif
+
+End
+
+' ============================================
+' Función   : MostrarRolAutor
+' Propósito : Poner un rol en cmbRolAutor desde el código sin que el
+'             _Click lo grabe. Text_Write de un ComboBox de solo lectura
+'             dispara Click cuando el índice cambia (fuente de gb.gui.base,
+'             ComboBox.class; GV-53 lo mide para Index)
+' Parámetros: sRol As String — valor del enum rol_autor
+' Retorna   : nada
+' ============================================
+Private Sub MostrarRolAutor(sRol As String)
+
+  $bCargandoRol = True
+  cmbRolAutor.Text = sRol
+  $bCargandoRol = False
+
+End
+
+' ============================================
+' Función   : HabilitarRolAutor
+' Propósito : Mostrar u ocultar el combo de rol según haya una persona
+'             elegida en listadoAutores, como cmbAutoria_rol en
+'             FMetadatosLibro (HabilitarBotonesAutorLibro)
+' Parámetros: bSi As Boolean — True con una persona elegida
+' Retorna   : nada
+' ============================================
+Private Sub HabilitarRolAutor(bSi As Boolean)
+
+  cmbRolAutor.Visible = bSi
 
 End
 
