@@ -82,13 +82,22 @@
   <xsl:variable name="info" select="$book/db:info"/>
   <xsl:variable name="manif" select="doc($manifiesto)/manifiesto-libro"/>
 
-  <!-- LOS TIPOS DE PIEZA QUE NO VAN (DECISIÓN 7) -->
-  <xsl:variable name="tipos-fuera" select="('portadilla', 'portada', 'creditos', 'colofon')"/>
+  <!-- QUÉ PIEZAS VAN (DECISIÓN 7, REVISADA EL 13/12/2026 CON EL CRITERIO DE
+       THOTH: VA LO QUE TIENE CONTENIDO E IDENTIDAD PROPIOS; LAS DEDICATORIAS,
+       LOS AGRADECIMIENTOS SIN AUTOR Y LOS DIVISORES LLEGAN A CROSSREF, OAPEN Y
+       LOS CATÁLOGOS COMO ÍTEMS SIN CONTENIDO). LAS PARTES NO SON PIEZAS: NO VAN.
+       tipos-fuera: NUNCA VAN. tipos-con-identidad: SOLO CON AUTORÍA O DOI
+       PROPIOS. EL RESTO DE LOS TIPOS (capitulo, prologo, introduccion,
+       apendice...) VA SIEMPRE -->
+  <xsl:variable name="tipos-fuera" select="('portadilla', 'portada', 'creditos', 'colofon', 'dedicatoria',
+      'lista_figuras', 'lista_tablas', 'lista_abreviaturas', 'indice_onomastico', 'indice_concepto', 'indice_autores')"/>
+  <xsl:variable name="tipos-con-identidad" select="('agradecimientos', 'sobre_autores', 'nota_traductor', 'nota_editor',
+      'glosario', 'bibliografia', 'cronologia', 'otro')"/>
 
-  <!-- LAS PIEZAS: LOS ELEMENTOS CON xml:id cap-<id> (EL MISMO PATRÓN QUE
-       libro-a-crossref.xsl), MENOS LOS TIPOS QUE NO VAN -->
-  <xsl:variable name="piezas" select="$book//*[matches(@xml:id, '^cap-[0-9]+$')]
-      [not(gbt:tipo-pieza(.) = $tipos-fuera)]"/>
+  <!-- TODAS LAS PIEZAS: LOS ELEMENTOS CON xml:id cap-<id> (EL MISMO PATRÓN QUE
+       libro-a-crossref.xsl); LAS QUE VAN, SEGÚN gbt:va -->
+  <xsl:variable name="todas" select="$book//*[matches(@xml:id, '^cap-[0-9]+$')]"/>
+  <xsl:variable name="piezas" select="$todas[gbt:va(.)]"/>
 
   <xsl:variable name="url-libro" select="normalize-space($info/db:bibliomisc[@role = 'url-libro'][1])"/>
   <xsl:variable name="doi-libro" select="gbt:doi($info/db:biblioid[@class = 'doi'][1])"/>
@@ -426,6 +435,17 @@
 
   <!-- EL tipo_capitulo Y EL nombre_archivo DE UNA PIEZA, POR SU id EN EL
        MANIFIESTO -->
+  <!-- SI UNA PIEZA VA A THOTH (VER $tipos-fuera Y $tipos-con-identidad) -->
+  <xsl:function name="gbt:va" as="xs:boolean">
+    <xsl:param name="pieza" as="element()"/>
+    <xsl:variable name="tipo" select="gbt:tipo-pieza($pieza)"/>
+    <xsl:sequence select="
+        if ($tipo = $tipos-fuera) then false()
+        else if ($tipo = $tipos-con-identidad)
+          then exists(gbt:contribuyentes($pieza/db:info)) or normalize-space($pieza/db:info/db:biblioid[@class = 'doi'][1]) != ''
+        else true()"/>
+  </xsl:function>
+
   <xsl:function name="gbt:tipo-pieza" as="xs:string">
     <xsl:param name="pieza" as="element()"/>
     <xsl:sequence select="string(($manif//capitulo[@id_capitulo = substring-after($pieza/@xml:id, 'cap-')]/@tipo_capitulo)[1])"/>
@@ -595,8 +615,29 @@
         <xsl:for-each select="$info/db:biblioset[normalize-space(db:volumenum) != ''][empty(gbt:numero(db:volumenum))]">
           <xsl:sequence select="concat('aviso&#9;el número en «', gbt:texto(db:title), '» («', normalize-space(db:volumenum), '») no es un número: Thoth lo pide entero; no va')"/>
         </xsl:for-each>
-        <xsl:sequence select="'aviso&#9;sin códigos Thema ni BISAC: gbpublisher todavía no los guarda; cargalos en Thoth'"/>
+        <!-- MATERIAS (ESQUEMA 2.10.0, libro_materia): SIN THEMA LO PIERDEN LOS AGREGADORES
+             Y LAS BIBLIOTECAS QUE CLASIFICAN POR THEMA; SIN BISAC, LAS SALIDAS DE THOTH
+             PARA JSTOR, PROJECT MUSE Y GOOGLE BOOKS (QUE LO EXIGEN O PIDEN BIC/LCC) -->
+        <xsl:variable name="thema" select="$info/db:subjectset[@scheme = 'thema']//db:subjectterm[normalize-space() != '']"/>
+        <xsl:variable name="bisac" select="$info/db:subjectset[@scheme = 'bisac']//db:subjectterm[normalize-space() != '']"/>
+        <xsl:if test="empty($thema) and empty($bisac)">
+          <xsl:sequence select="'aviso&#9;sin códigos Thema ni BISAC: cargalos en la ficha del libro (Materias)'"/>
+        </xsl:if>
+        <xsl:if test="exists($bisac) and empty($thema)">
+          <xsl:sequence select="'aviso&#9;sin código Thema: OAPEN y DOAB lo usan, y Thoth lo prefiere si hay uno solo'"/>
+        </xsl:if>
+        <xsl:if test="exists($thema) and empty($bisac)">
+          <xsl:sequence select="'aviso&#9;sin código BISAC: las salidas de Thoth para JSTOR, Project MUSE y Google Books lo piden'"/>
+        </xsl:if>
+        <xsl:for-each select="$bisac[not(matches(normalize-space(.), '^[A-Z]{3}[0-9]{6}$'))]">
+          <xsl:sequence select="concat('freno&#9;el código BISAC «', normalize-space(.), '» no tiene la forma de tres letras y seis dígitos')"/>
+        </xsl:for-each>
         <xsl:sequence select="gbt:verificar-personas($info, 'el libro')"/>
+        <!-- LAS QUE NO VAN, PARA QUE SE VEA POR QUÉ FALTAN (NO LAS ESTRUCTURALES) -->
+        <xsl:for-each select="$todas[not(gbt:va(.))][not(gbt:tipo-pieza(.) = ('portadilla', 'portada', 'creditos', 'colofon'))]">
+          <xsl:sequence select="concat('aviso&#9;', gbt:archivo(.), ': no va a Thoth (', gbt:tipo-pieza(.),
+              if (gbt:tipo-pieza(.) = $tipos-con-identidad) then ' sin autoría ni DOI propios' else '', ')')"/>
+        </xsl:for-each>
 
         <!-- LAS PIEZAS -->
         <xsl:for-each select="$piezas">
@@ -907,8 +948,9 @@
         <!-- TÍTULOS: EL DEL LIBRO, CANÓNICO; EL ORIGINAL DE UNA TRADUCCIÓN, EN SU IDIOMA -->
         <fn:array key="titles">
           <xsl:sequence select="gbt:titulo($info/db:title, $info/db:subtitle, string($book/@xml:lang), true())"/>
+          <!-- EL SUBTÍTULO ORIGINAL (ESQUEMA 2.10.0) VA EN SU CAMPO, NO DENTRO DEL TÍTULO -->
           <xsl:for-each select="$info/db:bibliomisc[@role = 'titulo-original'][normalize-space() != ''][gbt:locale(@xml:lang) != '']">
-            <xsl:sequence select="gbt:titulo(., (), string(@xml:lang), false())"/>
+            <xsl:sequence select="gbt:titulo(., $info/db:bibliomisc[@role = 'subtitulo-original'][1], string(@xml:lang), false())"/>
           </xsl:for-each>
         </fn:array>
 
@@ -932,7 +974,10 @@
         <fn:array key="issues">
           <xsl:for-each select="$info/db:biblioset[@relation = ('series', 'subseries')]">
             <fn:map>
-              <xsl:sequence select="gbt:n('issueOrdinal', position())"/>
+              <!-- issueOrdinal ES EL LUGAR DEL LIBRO EN LA SERIE, ÚNICO EN ELLA: EL
+                   NÚMERO EN LA COLECCIÓN; SIN NÚMERO, LA POSICIÓN (YA AVISADO EN verificar).
+                   INFORME DE THOTH DEL 13/12/2026, FILAS 7 Y 8 -->
+              <xsl:sequence select="gbt:n('issueOrdinal', (gbt:numero(string(db:volumenum)), position())[1])"/>
               <xsl:sequence select="gbt:n('issueNumber', gbt:numero(string(db:volumenum)))"/>
               <fn:map key="series">
                 <fn:string key="seriesType">BOOK_SERIES</fn:string>
@@ -987,8 +1032,11 @@
           </xsl:if>
         </fn:array>
 
-        <!-- MATERIAS: LAS PALABRAS CLAVE Y LAS ÁREAS DE gbpublisher COMO CUSTOM -->
+        <!-- MATERIAS: THEMA Y BISAC EN SU ORDEN (EL PRIMERO ES EL PRINCIPAL: ORDINAL 1,
+             EL MAIN SUBJECT DE ONIX); LAS PALABRAS CLAVE Y LAS ÁREAS DE gbpublisher COMO CUSTOM -->
         <fn:array key="subjects">
+          <xsl:sequence select="gbt:codigos($info/db:subjectset[@scheme = 'thema']//db:subjectterm, 'THEMA')"/>
+          <xsl:sequence select="gbt:codigos($info/db:subjectset[@scheme = 'bisac']//db:subjectterm, 'BISAC')"/>
           <xsl:sequence select="gbt:materias($info/db:keywordset[1]/db:keyword,
               $info/db:subjectset[@scheme = ('area-conocimiento', 'disciplina', 'subdisciplina')]//db:subjectterm)"/>
         </fn:array>
@@ -1039,9 +1087,10 @@
       <xsl:sequence select="gbt:s('landingPage', if ($url-libro = '') then '' else concat($url-libro, 'h-', gbt:archivo(.), '.html'))"/>
       <fn:array key="titles">
         <xsl:sequence select="gbt:titulo($i/db:title, $i/db:subtitle, $idioma, true())"/>
-        <!-- EL TÍTULO TRADUCIDO ES EL TÍTULO EN OTRO IDIOMA (LÓGICA DE LOS INDEXADORES) -->
-        <xsl:for-each select="$i/db:bibliomisc[@role = 'titulo-traducido'][normalize-space() != ''][gbt:locale(@xml:lang) != '']">
-          <xsl:sequence select="gbt:titulo(., (), string(@xml:lang), false())"/>
+        <!-- EL TÍTULO ORIGINAL DE UNA PIEZA TRADUCIDA, EN SU IDIOMA, CON SU
+             SUBTÍTULO EN EL CAMPO PROPIO (ESQUEMA 2.10.0; ANTES titulo-traducido) -->
+        <xsl:for-each select="$i/db:bibliomisc[@role = 'titulo-original'][normalize-space() != ''][gbt:locale(@xml:lang) != '']">
+          <xsl:sequence select="gbt:titulo(., $i/db:bibliomisc[@role = 'subtitulo-original'][1], string(@xml:lang), false())"/>
         </xsl:for-each>
       </fn:array>
       <fn:array key="abstracts">
@@ -1197,6 +1246,19 @@
   <!-- LAS PALABRAS CLAVE (KEYWORD) Y LAS ÁREAS (CUSTOM), CADA TIPO CON SU
        ORDINAL. UNA PALABRA CLAVE CON «;» ADENTRO SE PARTE: ES UN DATO MAL
        CARGADO (EL SEPARADOR ES LA COMA), PERO THOTH NO DEBE RECIBIRLO PEGADO -->
+  <!-- LOS CÓDIGOS DE UN ESQUEMA (THEMA O BISAC), SIN REPETIDOS, CON SU ORDINAL -->
+  <xsl:function name="gbt:codigos" as="element(fn:map)*">
+    <xsl:param name="terminos" as="element()*"/>
+    <xsl:param name="tipo" as="xs:string"/>
+    <xsl:for-each select="distinct-values($terminos ! normalize-space(.)[. != ''])">
+      <fn:map>
+        <fn:string key="subjectCode"><xsl:value-of select="."/></fn:string>
+        <fn:string key="subjectType"><xsl:value-of select="$tipo"/></fn:string>
+        <xsl:sequence select="gbt:n('subjectOrdinal', position())"/>
+      </fn:map>
+    </xsl:for-each>
+  </xsl:function>
+
   <xsl:function name="gbt:materias" as="element(fn:map)*">
     <xsl:param name="claves" as="element()*"/>
     <xsl:param name="areas" as="element()*"/>

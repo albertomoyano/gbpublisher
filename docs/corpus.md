@@ -11965,9 +11965,9 @@ Es lo que hacen `\gbselectlanguage{código}` y `gbotroidioma{código}` del contr
 
 **Relaciones:** vinculo:GV-163
 
-### GV-199 — babel-spanish: ~ se lleva el token siguiente, y < > " son activos y rompen los marcadores, el sumario y el texto
+### GV-199 — babel-spanish: ~ se lleva el token siguiente, y < > " son activos y rompen los marcadores, el sumario, el texto y el código en línea
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** biblatex 3.19 / biber 2.19 / babel / LuaLaTeX (TeX Live 2023) / contenedor Ubuntu 24.04 · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** biblatex 3.19 / biber 2.19 / babel / babel-spanish 5.0q / fontspec / LuaLaTeX (TeX Live 2023) / SaxonC-HE / contenedor Ubuntu 24.04; libro Authier en Linux Mint · **Verificado:** 2026-12
 
 Con `\usepackage[spanish]{babel}` (TeX Live 2023), medido:
 
@@ -11977,9 +11977,16 @@ Con `\usepackage[spanish]{babel}` (TeX Live 2023), medido:
 
 El maestro del número escapa los tres (`gbm:tex`: `\textless{}`, `\textgreater{}`, `\textquotedbl{}`). `f:latex` (`tex-comun.xsl`, común con libros) no escapa la comilla recta: en el PDF de un artículo sale rota.
 
-**Relaciones:** vinculo:GV-163
+EN EL CÓDIGO EN LÍNEA (13/12/2026, libro Authier). `\texttt{<institution-id institution-id-type="ror">}` frena con «! Bad character code (-1). \es@chf ->\char \hyphenchar \font». La causa, leída en las fuentes:
+- `spanish.ldf` 5.0q declara `"r` como `\discretionary{\es@chf}{}{r}`, y `\es@chf` es `\char\hyphenchar\font`.
+- `fontspec.cfg` pone `HyphenChar=None` a `\ttfamily`: en la fuente mono `\hyphenchar` vale -1.
+`<` y `>` sueltos no son el problema. Las líneas que compilan salen mal en el PDF: `"doi">` imprime `"doi»` (`">` es el atajo del cierre de comillas) y `="orcid">` imprime `=.orcid»` (pdftotext del PDF de Alberto).
 
-**PENDIENTE:** Decidir dónde se escapa la comilla recta: en f:latex para libros y revistas, o solo en el camino de revistas (al final de la serie de salidas de revistas, decisión de Alberto del 14/11).
+MEDIDO (LuaLaTeX, TeX Live 2023, fontspec con Latin Modern Mono, `[main=spanish]{babel}`, hyperref): con `"ror"` crudo en `\texttt`, el mismo error; con `\textquotedbl{}`, `\textless{}` y `\textgreater{}`, ningún error, el texto sale `<institution-id institution-id-type="ror">`, y el título del capítulo con los tres sale bien en el sumario y en el marcador.
+
+DECISIÓN (Alberto, 13/12/2026). Se escapan en `f:latex`, para libros y revistas: `f:mapa-tex` (`tex-comun.xsl`) suma `"` → `\textquotedbl{}`, `<` → `\textless{}` y `>` → `\textgreater{}`, como `gbm:tex`. `f:indice-xindy` corre después de `f:latex`, así que no ve la comilla. Un término de índice con comilla recta ordena por `\textquotedbl{}`.
+
+**Relaciones:** vinculo:GV-163,vinculo:SC-68
 
 ### GV-200 — babel: castellano y gallego en el mismo documento frenan con «Command \quoting already defined»
 

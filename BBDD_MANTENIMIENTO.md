@@ -313,6 +313,32 @@ juntas en todos los puestos**: la validación de arranque exige la cantidad
 exacta de columnas, así que la nueva no abre una base sin la 2.9.0 y la
 anterior no abre una base con ella.
 
+**2.10.0.** El título traducido del capítulo pasa a ser su título original,
+como en el libro: `capitulos.titulo_traducido` se renombra
+`titulo_original` (en su misma posición) y se borra `idioma_titulo_traducido`,
+porque el idioma del original es el `idioma_original` de la 2.9.0. Suma
+`subtitulo_original` al final de `capitulos` y de `libros_md`. **Frena** si
+una pieza tiene un título traducido que no es el original (un idioma distinto
+del idioma original, o sin idioma original): lo lista para resolverlo con la
+aplicación actual, y no se pierde nada en silencio. Escribe junto al respaldo
+un `gbpublisher-volver-2.10.0-*.sql` que deshace solo este cambio. Van juntas
+en todos los puestos: `libros_md` pasa de 82 a 83 columnas.
+
+La misma 2.10.0 crea las materias del libro: `libro_materia` (los códigos
+Thema y BISAC de cada libro, en orden; el 1 es la materia principal) y
+`thema`, el catálogo de EDItEUR, que queda **vacío**. Se carga aparte, y se
+vuelve a cargar con cada versión nueva de Thema:
+
+    sudo bash cargar-catalogo-thema.sh thema-en.json [thema-es.json]
+
+El primero es la lista en inglés que se baja de EDItEUR (da los códigos y la
+versión); el segundo, opcional, la misma lista en español (solo aporta los
+encabezados). El reemplazo es todo o nada y no toca los libros: si un código
+cargado en un libro no está en el catálogo nuevo, el script lo lista y la
+ficha lo frena al guardar. BISAC no tiene catálogo: su lista completa exige
+la licencia de BISG, y se controla solo la forma (tres letras y seis
+dígitos).
+
 ---
 
 ## 4. Cuándo conviene rebasear

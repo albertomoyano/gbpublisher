@@ -2794,30 +2794,43 @@ Public Function GenerarInfoCapituloXML(iIdCapitulo As Integer) As Boolean
       "</titleabbrev>" & Chr(10)
   Endif
 
-  ' TÍTULO TRADUCIDO: VA EN <bibliomisc role="titulo-traducido"> CON SU
-  ' xml:lang. DocBook 5.2 ADMITE UN SOLO <title> EN <info>: UN SEGUNDO
-  ' <title role="traducido"> INVALIDA EL CANÓNICO CONTRA EL RNG (VERIFICADO).
-  ' bibliomisc CON role ES EL PATRÓN DEL CANÓNICO PARA LOS DATOS SIN
-  ' ELEMENTO PROPIO (tipo-capitulo, mes-publicacion): EL DATO QUEDA EN EL
-  ' XML, QUE SIGUE SIENDO AUTÓNOMO (RC-XJ-02). NO CORTA: VA PLANO (SC-28)
-  If Not IsNull(hCapitulo["titulo_traducido"]) And
-      Len(TrimUTF8(hCapitulo["titulo_traducido"])) > 0 Then
-    sIdiomaTit = ""
-    If Not IsNull(hCapitulo["idioma_titulo_traducido"]) Then
-      sIdiomaTit = TrimUTF8(hCapitulo["idioma_titulo_traducido"])
+  ' TÍTULO ORIGINAL DE UNA PIEZA TRADUCIDA (esquema 2.10.0): VA EN
+  ' <bibliomisc role="titulo-original"> CON EL xml:lang DE idioma_original,
+  ' COMO EL DEL LIBRO. DocBook 5.2 ADMITE UN SOLO <title> EN <info>: UN SEGUNDO
+  ' <title> INVALIDA EL CANÓNICO CONTRA EL RNG (VERIFICADO). bibliomisc CON
+  ' role ES EL PATRÓN DEL CANÓNICO PARA LOS DATOS SIN ELEMENTO PROPIO: EL DATO
+  ' QUEDA EN EL XML, QUE SIGUE SIENDO AUTÓNOMO (RC-XJ-02). NO CORTA: VA PLANO
+  ' (SC-28). EL SUBTÍTULO ORIGINAL VA EN SU PROPIO bibliomisc, CON EL MISMO
+  ' IDIOMA. If ANIDADOS (RC-GM-17)
+  sIdiomaTit = ""
+  If Not IsNull(hCapitulo["idioma_original"]) Then
+    sIdiomaTit = TrimUTF8(hCapitulo["idioma_original"])
+  Endif
+  If Not IsNull(hCapitulo["titulo_original"]) Then
+    If Len(TrimUTF8(hCapitulo["titulo_original"])) > 0 Then
+      sXML &= "  <bibliomisc role=" & cQ & "titulo-original" & cQ
+      If sIdiomaTit <> "" Then
+        sXML &= " xml:lang=" & cQ & EscaparXML(sIdiomaTit) & cQ
+      Endif
+      sXML &= ">" & EscaparXML(m_CorteTitulo.Plano(hCapitulo["titulo_original"])) &
+        "</bibliomisc>" & Chr(10)
+      If Not IsNull(hCapitulo["subtitulo_original"]) Then
+        If Len(TrimUTF8(hCapitulo["subtitulo_original"])) > 0 Then
+          sXML &= "  <bibliomisc role=" & cQ & "subtitulo-original" & cQ
+          If sIdiomaTit <> "" Then
+            sXML &= " xml:lang=" & cQ & EscaparXML(sIdiomaTit) & cQ
+          Endif
+          sXML &= ">" & EscaparXML(m_CorteTitulo.Plano(hCapitulo["subtitulo_original"])) &
+            "</bibliomisc>" & Chr(10)
+        Endif
+      Endif
     Endif
-    sXML &= "  <bibliomisc role=" & cQ & "titulo-traducido" & cQ
-    If sIdiomaTit <> "" Then
-      sXML &= " xml:lang=" & cQ & EscaparXML(sIdiomaTit) & cQ
-    Endif
-    sXML &= ">" & EscaparXML(m_CorteTitulo.Plano(hCapitulo["titulo_traducido"])) &
-      "</bibliomisc>" & Chr(10)
   Endif
 
   ' IDIOMA DE LA PIEZA E IDIOMA ORIGINAL: bibliomisc CON role, COMO
   ' idiomas-publicacion DEL LIBRO. idioma-original SOLO SI LA PIEZA ES UNA
-  ' TRADUCCIÓN (esquema 2.9.0); NO ES EL titulo-traducido, QUE ES EL TÍTULO EN
-  ' OTRO IDIOMA PARA LOS INDEXADORES. LOS DOS LOS USA LA SALIDA THOTH (language
+  ' TRADUCCIÓN (esquema 2.9.0); ES TAMBIÉN EL IDIOMA DEL titulo-original
+  ' (2.10.0). LOS DOS LOS USA LA SALIDA THOTH (language
   ' DEL CAPÍTULO Y SU RELACIÓN TRANSLATED_FROM). If ANIDADOS (RC-GM-17)
   If Not IsNull(hCapitulo["idioma_capitulo"]) Then
     If Len(TrimUTF8(hCapitulo["idioma_capitulo"])) > 0 Then
@@ -3623,6 +3636,10 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
   ' VARIABLES PARA TÍTULO ORIGINAL (BLOQUE 1)
   Dim sIdiomaOrig As String
 
+  ' VARIABLES PARA THEMA Y BISAC (BLOQUE 10, libro_materia, 2.10.0)
+  Dim rMaterias As Result
+  Dim sEsquemaMat As String
+
   ' VARIABLES PARA CRediT DE AUTORES (BLOQUE 3)
   Dim sJsonLimpio As String
 
@@ -3776,6 +3793,18 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
       Endif
       sXML &= ">" & EscaparXML(m_CorteTitulo.Plano(hLibro["titulo_original"])) &
         "</bibliomisc>" & Chr(10)
+      ' SUBTÍTULO ORIGINAL (esquema 2.10.0): SOLO CON TÍTULO ORIGINAL, CON SU
+      ' MISMO IDIOMA, EN SU PROPIO bibliomisc
+      If Not IsNull(hLibro["subtitulo_original"]) Then
+        If Len(TrimUTF8(hLibro["subtitulo_original"])) > 0 Then
+          sXML &= "  <bibliomisc role=" & cQ & "subtitulo-original" & cQ
+          If sIdiomaOrig <> "" Then
+            sXML &= " xml:lang=" & cQ & EscaparXML(sIdiomaOrig) & cQ
+          Endif
+          sXML &= ">" & EscaparXML(m_CorteTitulo.Plano(hLibro["subtitulo_original"])) &
+            "</bibliomisc>" & Chr(10)
+        Endif
+      Endif
     Endif
   Endif
 
@@ -4380,6 +4409,30 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
       sXML &= "  </subjectset>" & Chr(10)
     Endif
   Endif
+
+  ' THEMA Y BISAC (libro_materia, 2.10.0): UN subjectset POR ESQUEMA, EN EL
+  ' ORDEN DE LA FICHA; EL PRIMERO ES LA MATERIA PRINCIPAL (ORDINAL 1 EN THOTH,
+  ' MAIN SUBJECT EN ONIX). docbook-to-latex.xsl SUPRIME subjectset: NO SE
+  ' IMPRIME. EL ORDER BY esquema PONE thema ANTES QUE bisac (ORDEN DEL ENUM)
+  Try rMaterias = m_ConexionBD.mConn.Exec(
+    "SELECT esquema, codigo FROM libro_materia WHERE id_libro = &1 ORDER BY esquema, orden", iIdLibro)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("Error al consultar las materias del libro:" & Chr(10) & Error.Text)
+    Return False
+  Endif
+  sEsquemaMat = ""
+  For Each rMaterias
+    ' CAMBIO DE ESQUEMA: SE CIERRA EL subjectset ANTERIOR Y SE ABRE OTRO
+    If rMaterias!esquema <> sEsquemaMat Then
+      If sEsquemaMat <> "" Then sXML &= "  </subjectset>" & Chr(10)
+      sEsquemaMat = rMaterias!esquema
+      sXML &= "  <subjectset scheme=" & cQ & sEsquemaMat & cQ & ">" & Chr(10)
+    Endif
+    sXML &= "    <subject><subjectterm>" & EscaparXML(rMaterias!codigo) &
+      "</subjectterm></subject>" & Chr(10)
+  Next
+  If sEsquemaMat <> "" Then sXML &= "  </subjectset>" & Chr(10)
 
   ' PALABRAS CLAVE DEL LIBRO — CSV
   If Not IsNull(hLibro["palabras_clave_libro"]) Then

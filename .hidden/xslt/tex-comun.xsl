@@ -93,6 +93,9 @@
   <!-- LOCATOR IMPLÍCITO DE LAS CITAS) SALE COMO EL ~ DE LaTeX: ASÍ -->
   <!-- EL PDF NO DEPENDE DE CÓMO TRATEN EL CARÁCTER LA FUENTE O     -->
   <!-- LuaLaTeX (SC-68).                                            -->
+  <!-- " < > SALEN POR SU NOMBRE: babel-spanish LOS HACE ACTIVOS.   -->
+  <!-- "r EN \texttt TERMINA EN \char-1 («Bad character code»), ">  -->
+  <!-- IMPRIME » Y < > ROMPEN MARCADORES Y SUMARIO (GV-199).        -->
   <!-- ============================================================ -->
   <xsl:variable name="f:mapa-tex" as="map(xs:string, xs:string)" select="
     map {
@@ -106,12 +109,16 @@
       '#'      : '\#',
       '_'      : '\_',
       '^'      : '\textasciicircum{}',
-      '~'      : '\textasciitilde{}'
+      '~'      : '\textasciitilde{}',
+      '&quot;' : '\textquotedbl{}',
+      '&lt;'   : '\textless{}',
+      '&gt;'   : '\textgreater{}'
     }"/>
 
   <!-- ============================================================ -->
   <!-- FUNCIÓN : f:latex                                            -->
-  <!-- PROPÓSITO: ESCAPA LOS DIEZ CARACTERES ACTIVOS DE LATEX EN    -->
+  <!-- PROPÓSITO: ESCAPA LOS DIEZ CARACTERES ACTIVOS DE LATEX Y     -->
+  <!--            LOS TRES ACTIVOS DE babel-spanish (GV-199) EN     -->
   <!--            TEXTO PROVENIENTE DEL XML Y PASA EL ESPACIO DURO  -->
   <!--            A ~ (SC-68).                                      -->
   <!-- PARÁMETROS: t As xs:string — texto crudo                     -->

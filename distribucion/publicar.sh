@@ -282,13 +282,14 @@ if [ "$MODO" = "revision" ]; then
   cmp -s "$DEB" "${SALIDA}/${DEB_NOMBRE}" || frenar "El .deb de ${DIR_DEB} no es el publicado en ${TAG}: una revisión solo cambia el instalador."
 else
   cp "$DEB" "${SALIDA}/" || frenar "No se pudo copiar el .deb."
-  # EL PAQUETE DE LA BASE: EL BASELINE, TODOS LOS SCRIPTS DE ESQUEMA Y
-  # configurar-conexion.sh, BAJO UNA CARPETA CON LA VERSIÓN. tar CON ORDEN,
+  # EL PAQUETE DE LA BASE: EL BASELINE, TODOS LOS SCRIPTS DE ESQUEMA,
+  # configurar-conexion.sh Y cargar-catalogo-thema.sh (2.10.0: EL CATÁLOGO NO
+  # VIAJA, CADA INSTALACIÓN LO CARGA DESDE EDItEUR), BAJO UNA CARPETA CON LA VERSIÓN. tar CON ORDEN,
   # FECHA Y DUEÑO FIJOS: EL MISMO CONTENIDO DA EL MISMO ARCHIVO
   DIR_BASE="${TMP}/gbpublisher-base-${VERSION}"
   mkdir -p "$DIR_BASE"
   cp "${DIR_REPO}/gbpublisher-baseline-${BASELINE}.sql" "${DIR_REPO}"/actualizar-esquema-*.sh \
-     "${DIR_REPO}/configurar-conexion.sh" "$DIR_BASE/" || frenar "No se pudo armar el paquete de la base."
+     "${DIR_REPO}/configurar-conexion.sh" "${DIR_REPO}/cargar-catalogo-thema.sh" "$DIR_BASE/" || frenar "No se pudo armar el paquete de la base."
   tar --sort=name --mtime='2000-01-01 00:00:00 UTC' --owner=0 --group=0 --numeric-owner \
       -C "$TMP" -cf - "gbpublisher-base-${VERSION}" | gzip -n > "${SALIDA}/${BASE_NOMBRE}" \
       || frenar "No se pudo comprimir el paquete de la base."

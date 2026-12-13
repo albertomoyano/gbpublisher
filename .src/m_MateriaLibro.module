@@ -1,0 +1,375 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo    : m_MateriaLibro
+' Propósito : Las materias del libro (tabla libro_materia, esquema 2.10.0):
+'             los códigos Thema y BISAC, en orden; el primero de cada esquema
+'             es la materia principal (ordinal 1 en Thoth, main subject en
+'             ONIX). Carga, valida y guarda las dos cajas de FMetadatosLibro,
+'             que muestran los códigos separados por coma, como
+'             idiomas_publicacion. Busca en el catálogo thema para
+'             FBuscarThema. El catálogo lo carga cargar-catalogo-thema.sh.
+'             BISAC no tiene catálogo (su lista completa exige la licencia de
+'             BISG): se controla solo la forma.
+' Dependencias: m_ConexionBD, m_Sonido, FMetadatosLibro.
+' ==============================================================================
+
+' LOS VALORES DEL ENUM libro_materia.esquema
+Public Const ESQUEMA_THEMA As String = "thema"
+Public Const ESQUEMA_BISAC As String = "bisac"
+
+' LOS CARACTERES DE UN CÓDIGO THEMA (EL CHECK chk_libro_materia_codigo)
+Private Const CARACTERES_THEMA As String = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-"
+Private Const LETRAS As String = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+Private Const DIGITOS As String = "0123456789"
+
+' ============================================
+' Función   : Codigos
+' Propósito : Parte el texto de una caja en códigos: separados por coma, sin
+'             espacios y en mayúsculas (todos los códigos Thema y BISAC lo
+'             son), en el orden en que se escribieron. No quita repetidos:
+'             eso lo avisa Validar
+' Parámetros: sTexto As String — el contenido de la caja
+' Retorna   : String[] — los códigos, sin vacíos
+' ============================================
+Public Function Codigos(sTexto As String) As String[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aCodigos As New String[]
+  Dim sCodigo As String
+
+  ' --- 2. CADA TROZO ENTRE COMAS ---
+  For Each sCodigo In Split(sTexto, ",")
+    sCodigo = String.UCase(Trim(sCodigo))
+    If sCodigo <> "" Then aCodigos.Add(sCodigo)
+  Next
+
+  Return aCodigos
+
+End
+
+' ============================================
+' Función   : FormaValida
+' Propósito : Controla la forma de un código con la regla del CHECK de
+'             libro_materia, para dar un aviso claro en vez del error de la
+'             base. Thema: letras, dígitos y guiones, sin guion al principio,
+'             hasta 20. BISAC: tres letras y seis dígitos
+' Parámetros: sEsquema As String — ESQUEMA_THEMA o ESQUEMA_BISAC
+'             sCodigo As String — el código, ya en mayúsculas
+' Retorna   : Boolean — True si tiene la forma del esquema
+' ============================================
+Private Function FormaValida(sEsquema As String, sCodigo As String) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iPos As Integer
+  Dim sCaracter As String
+
+  ' --- 2. BISAC: NUEVE CARACTERES, TRES LETRAS Y SEIS DÍGITOS ---
+  If sEsquema = ESQUEMA_BISAC Then
+    If String.Len(sCodigo) <> 9 Then Return False
+    For iPos = 1 To 9
+      sCaracter = String.Mid(sCodigo, iPos, 1)
+      If iPos <= 3 Then
+        If InStr(LETRAS, sCaracter) = 0 Then Return False
+      Else
+        If InStr(DIGITOS, sCaracter) = 0 Then Return False
+      Endif
+    Next
+    Return True
+  Endif
+
+  ' --- 3. THEMA ---
+  If String.Len(sCodigo) > 20 Then Return False
+  If String.Left(sCodigo, 1) = "-" Then Return False
+  For iPos = 1 To String.Len(sCodigo)
+    If InStr(CARACTERES_THEMA, String.Mid(sCodigo, iPos, 1)) = 0 Then Return False
+  Next
+  Return True
+
+End
+
+' ============================================
+' Función   : Cargar
+' Propósito : Llena las cajas Thema y BISAC con las materias del libro, en
+'             orden, y muestra los encabezados de los códigos Thema
+' Parámetros: iIdLibro As Integer — el libro
+' Retorna   : Boolean — True si se leyeron
+' ============================================
+Public Function Cargar(iIdLibro As Integer) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rMaterias As Result
+  Dim aThema As New String[]
+  Dim aBisac As New String[]
+
+  ' LAS CAJAS SE VACÍAN SIEMPRE: AL CAMBIAR DE PROYECTO NO QUEDAN LAS DEL ANTERIOR
+  FMetadatosLibro.txtThema.Text = ""
+  FMetadatosLibro.txtBisac.Text = ""
+  FMetadatosLibro.lblThemaEncabezados.Text = ""
+
+  ' --- 2. CONSULTA ---
+  Try rMaterias = m_ConexionBD.mConn.Exec("SELECT esquema, codigo FROM libro_materia WHERE id_libro = &1 ORDER BY esquema, orden", iIdLibro)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron leer las materias del libro:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  ' --- 3. CADA FILA A SU CAJA ---
+  For Each rMaterias
+    If rMaterias!esquema = ESQUEMA_THEMA Then
+      aThema.Add(rMaterias!codigo)
+    Else
+      aBisac.Add(rMaterias!codigo)
+    Endif
+  Next
+  FMetadatosLibro.txtThema.Text = aThema.Join(", ")
+  FMetadatosLibro.txtBisac.Text = aBisac.Join(", ")
+  MostrarEncabezados()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : MostrarEncabezados
+' Propósito : Escribe debajo de la caja Thema qué significa cada código, para
+'             que se vea sin abrir el buscador. Lo llaman Cargar, el buscador
+'             y la salida de la caja
+' Parámetros: (ninguno)
+' Retorna   : (nada)
+' ============================================
+Public Sub MostrarEncabezados()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aCodigos As String[]
+  Dim aPartes As New String[]
+  Dim sCodigo As String
+  Dim sEncabezado As String
+
+  ' --- 2. CADA CÓDIGO CON SU ENCABEZADO ---
+  aCodigos = Codigos(FMetadatosLibro.txtThema.Text)
+  For Each sCodigo In aCodigos
+    sEncabezado = Encabezado(sCodigo)
+    If sEncabezado = "" Then sEncabezado = "(no está en el catálogo)"
+    aPartes.Add(sCodigo & ": " & sEncabezado)
+  Next
+
+  ' --- 3. A LA PANTALLA ---
+  ' EL TOOLTIP LLEVA LA LISTA ENTERA, UNO POR RENGLÓN: LA ETIQUETA PUEDE CORTARSE
+  FMetadatosLibro.lblThemaEncabezados.Text = aPartes.Join("  ·  ")
+  FMetadatosLibro.lblThemaEncabezados.ToolTip = aPartes.Join(gb.NewLine)
+
+End
+
+' ============================================
+' Función   : Encabezado
+' Propósito : El encabezado de un código del catálogo: el español si se
+'             cargó la traducción; si no, el inglés
+' Parámetros: sCodigo As String — el código Thema
+' Retorna   : String — el encabezado; "" si no está o si falló la lectura
+' ============================================
+Public Function Encabezado(sCodigo As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rTema As Result
+
+  ' --- 2. CONSULTA ---
+  ' UN FALLO DE LECTURA NO INTERRUMPE: EL ENCABEZADO ES SOLO INFORMATIVO
+  Try rTema = m_ConexionBD.mConn.Exec("SELECT COALESCE(encabezado_es, encabezado_en) AS texto FROM thema WHERE codigo = &1", sCodigo)
+  If Error Then Return ""
+  If Not rTema.Available Then Return ""
+
+  Return rTema!texto
+
+End
+
+' ============================================
+' Función   : TamanoCatalogo
+' Propósito : Cuántos códigos tiene el catálogo Thema cargado
+' Parámetros: (ninguno)
+' Retorna   : Integer — la cantidad; -1 si no se pudo leer
+' ============================================
+Public Function TamanoCatalogo() As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rCuenta As Result
+
+  ' --- 2. CONSULTA ---
+  Try rCuenta = m_ConexionBD.mConn.Exec("SELECT COUNT(*) AS n FROM thema")
+  If Error Then Return -1
+
+  Return rCuenta!n
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Busca en el catálogo Thema por código o por encabezado (inglés
+'             o español), para FBuscarThema. Los comodines del texto se toman
+'             literales (SC-08). Primero los códigos que empiezan con lo
+'             escrito
+' Parámetros: sTexto As String — lo que escribió el usuario
+' Retorna   : Result — codigo, texto (encabezado); Null si falló (ya se informó)
+' ============================================
+Public Function Buscar(sTexto As String) As Result
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rDatos As Result
+  Dim sPatron As String
+  Dim sInicio As String
+
+  ' --- 2. PATRÓN: PRIMERO EL CARÁCTER DE ESCAPE, DESPUÉS LOS COMODINES (SC-08) ---
+  sPatron = Trim(sTexto)
+  sPatron = Replace(sPatron, "!", "!!")
+  sPatron = Replace(sPatron, "%", "!%")
+  sPatron = Replace(sPatron, "_", "!_")
+  sInicio = String.UCase(sPatron) & "%"
+  sPatron = "%" & sPatron & "%"
+
+  ' --- 3. CONSULTA ---
+  ' LA COLACIÓN utf8mb4_unicode_ci DE LOS ENCABEZADOS NO DISTINGUE ACENTOS NI
+  ' MAYÚSCULAS. EL CÓDIGO ES utf8mb4_bin: SE COMPARA EN MAYÚSCULAS
+  Try rDatos = m_ConexionBD.mConn.Exec("SELECT codigo, COALESCE(encabezado_es, encabezado_en) AS texto FROM thema " &
+    "WHERE codigo LIKE &2 ESCAPE '!' OR encabezado_en LIKE &1 ESCAPE '!' OR encabezado_es LIKE &1 ESCAPE '!' " &
+    "ORDER BY (codigo LIKE &2 ESCAPE '!') DESC, codigo LIMIT 300", sPatron, sInicio)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo buscar en el catálogo Thema:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  Return rDatos
+
+End
+
+' ============================================
+' Función   : Validar
+' Propósito : Controla las dos cajas antes de guardar: la forma de cada
+'             código, que no se repitan y que los Thema estén en el catálogo.
+'             Con el catálogo vacío avisa y deja guardar: Thoth vuelve a
+'             controlar los Thema contra su propia lista
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True si se puede guardar
+' ============================================
+Public Function Validar() As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aThema As String[]
+  Dim aBisac As String[]
+  Dim aFuera As New String[]
+  Dim sCodigo As String
+  Dim iPos As Integer
+  Dim iCatalogo As Integer
+
+  aThema = Codigos(FMetadatosLibro.txtThema.Text)
+  aBisac = Codigos(FMetadatosLibro.txtBisac.Text)
+
+  ' --- 2. FORMA Y REPETIDOS, POR ESQUEMA ---
+  For iPos = 0 To aThema.Max
+    If Not FormaValida(ESQUEMA_THEMA, aThema[iPos]) Then
+      Return Frenar(FMetadatosLibro.txtThema, "«" & aThema[iPos] & "» no es un código Thema: letras, dígitos y guiones.")
+    Endif
+    If aThema.Find(aThema[iPos]) < iPos Then
+      Return Frenar(FMetadatosLibro.txtThema, "El código Thema «" & aThema[iPos] & "» está repetido.")
+    Endif
+  Next
+  For iPos = 0 To aBisac.Max
+    If Not FormaValida(ESQUEMA_BISAC, aBisac[iPos]) Then
+      Return Frenar(FMetadatosLibro.txtBisac, "«" & aBisac[iPos] & "» no es un código BISAC: tres letras y seis dígitos (por ejemplo, LAN027000).")
+    Endif
+    If aBisac.Find(aBisac[iPos]) < iPos Then
+      Return Frenar(FMetadatosLibro.txtBisac, "El código BISAC «" & aBisac[iPos] & "» está repetido.")
+    Endif
+  Next
+
+  ' --- 3. LOS THEMA, CONTRA EL CATÁLOGO ---
+  If aThema.Count = 0 Then Return True
+  iCatalogo = TamanoCatalogo()
+  If iCatalogo <= 0 Then
+    ' SIN CATÁLOGO NO HAY CONTRA QUÉ CONTROLAR: SE AVISA Y SE GUARDA
+    m_Sonido.sonar("Warning")
+    Message.Warning("El catálogo Thema está vacío: los códigos se guardan sin controlar." & gb.NewLine &
+      "Cárguelo con cargar-catalogo-thema.sh y el archivo de EDItEUR.")
+    Return True
+  Endif
+  For Each sCodigo In aThema
+    If Encabezado(sCodigo) = "" Then aFuera.Add(sCodigo)
+  Next
+  If aFuera.Count > 0 Then
+    Return Frenar(FMetadatosLibro.txtThema, "No están en el catálogo Thema: " & aFuera.Join(", ") & "." & gb.NewLine &
+      "Búsquelos con el botón de la lupa.")
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Frenar
+' Propósito : Avisa por qué no se guarda y deja el foco en la caja
+' Parámetros: hCaja As TextBox — la caja con el problema
+'             sMotivo As String — el aviso
+' Retorna   : Boolean — siempre False, para devolverlo de una vez
+' ============================================
+Private Function Frenar(hCaja As TextBox, sMotivo As String) As Boolean
+
+  m_Sonido.sonar("Warning")
+  Message.Warning(sMotivo)
+  hCaja.SetFocus
+  Return False
+
+End
+
+' ============================================
+' Función   : Guardar
+' Propósito : Reescribe las materias del libro con lo que tienen las cajas,
+'             todo o nada (una transacción). El orden de la caja es el orden
+'             de la tabla: el primero es el principal
+' Parámetros: iIdLibro As Integer — el libro (ya guardado en libros_md)
+' Retorna   : Boolean — True si se guardaron
+' ============================================
+Public Function Guardar(iIdLibro As Integer) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aEsquemas As String[] = [ESQUEMA_THEMA, ESQUEMA_BISAC]
+  Dim aCajas As Object[] = [FMetadatosLibro.txtThema, FMetadatosLibro.txtBisac]
+  Dim aCodigos As String[]
+  Dim sError As String
+  Dim iEsquema As Integer
+  Dim iPos As Integer
+
+  ' --- 2. TRANSACCIÓN ---
+  ' Begin Y Commit EN PAR: EL DELETE Y LOS INSERT VAN JUNTOS (COMO m_VentaLibro)
+  m_ConexionBD.mConn.Begin()
+
+  Try m_ConexionBD.mConn.Exec("DELETE FROM libro_materia WHERE id_libro = &1", iIdLibro)
+  If Error Then sError = Error.Text
+
+  For iEsquema = 0 To aEsquemas.Max
+    If sError <> "" Then Break
+    aCodigos = Codigos(aCajas[iEsquema].Text)
+    For iPos = 0 To aCodigos.Max
+      ' orden EMPIEZA EN 1: EL CHECK chk_libro_materia_orden
+      Try m_ConexionBD.mConn.Exec("INSERT INTO libro_materia (id_libro, esquema, orden, codigo) VALUES (&1, &2, &3, &4)",
+        iIdLibro, aEsquemas[iEsquema], iPos + 1, aCodigos[iPos])
+      If Error Then
+        sError = Error.Text
+        Break
+      Endif
+    Next
+  Next
+
+  ' --- 3. CONFIRMACIÓN, O NADA A MEDIAS ---
+  ' EL TEXTO DEL ERROR SE GUARDA ANTES: Rollback PUEDE PISAR Error
+  If sError <> "" Then
+    m_ConexionBD.mConn.Rollback()
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron guardar las materias del libro:" & gb.NewLine & sError)
+    Return False
+  Endif
+
+  m_ConexionBD.mConn.Commit()
+  Return True
+
+End

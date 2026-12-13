@@ -1,0 +1,177 @@
+' Gambas class file
+
+' ============================================
+' Formulario : FBuscarThema
+' Propósito  : Buscador del catálogo Thema (tabla thema, esquema 2.10.0) para
+'              la ficha del libro. Copia la forma de FBuscarAutor. La lógica
+'              de la consulta está en m_MateriaLibro.Buscar
+' Uso        : If FBuscarThema.ShowModal() = 1 Then sCodigo = FBuscarThema.Elegido
+'              1 ES «SE ELIGIÓ UN CÓDIGO»; 0, «NO SE ELIGIÓ»
+' ============================================
+
+' EL CÓDIGO ELEGIDO, PARA EL LLAMADOR (Me.Close SOLO DEVUELVE UN ENTERO)
+Public Elegido As String
+
+' COLUMNAS DE LA GRILLA (GV-58: CONTEO FIJO)
+Private Const COLUMNAS_THEMA As Integer = 2
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Aplicar la configuración de botones del marco (SC-20)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Prepara la grilla, avisa si el catálogo está vacío y deja el
+'             foco en la búsqueda
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. NADA ELEGIDO TODAVÍA ---
+  Elegido = ""
+
+  ' --- 2. GRILLA ---
+  With gvThema
+    .Header = GridView.Horizontal
+    .Columns.Count = COLUMNAS_THEMA
+    .Columns[0].Title = "Código"
+    .Columns[0].Width = 140
+    .Columns[1].Title = "Encabezado"
+    .Columns[1].Width = 600
+    .Rows.Count = 0
+  End With
+  btnElegirThema.Enabled = False
+
+  ' --- 3. SIN CATÁLOGO NO HAY DÓNDE BUSCAR ---
+  If m_MateriaLibro.TamanoCatalogo() <= 0 Then
+    lblAvisoBuscarThema.Text = "El catálogo está vacío: cárguelo con cargar-catalogo-thema.sh."
+    txtBuscarThema.Enabled = False
+    btnBuscarThema.Enabled = False
+    Return
+  Endif
+  txtBuscarThema.SetFocus()
+
+End
+
+' ============================================
+' Función   : txtBuscarThema_Activate
+' Propósito : Enter en el campo busca
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub txtBuscarThema_Activate()
+
+  Buscar()
+
+End
+
+' ============================================
+' Función   : btnBuscarThema_Click
+' Propósito : Busca con lo escrito
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnBuscarThema_Click()
+
+  Buscar()
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Llena la grilla con los códigos que coinciden
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Buscar()
+
+  Dim rDatos As Result
+  Dim iFila As Integer
+
+  ' --- 1. LIMPIEZA ---
+  gvThema.Rows.Count = 0
+  btnElegirThema.Enabled = False
+
+  ' --- 2. AL MENOS UN CARÁCTER: UN CÓDIGO PUEDE SER UNA SOLA LETRA ---
+  If String.Len(Trim(txtBuscarThema.Text)) < 1 Then Return
+
+  ' --- 3. LECTURA ---
+  rDatos = m_MateriaLibro.Buscar(txtBuscarThema.Text)
+  If Not rDatos Then Return
+
+  ' --- 4. GRILLA ---
+  gvThema.Rows.Count = rDatos.Count
+  iFila = 0
+  While rDatos.Available
+    gvThema[iFila, 0].Text = rDatos!codigo
+    gvThema[iFila, 1].Text = rDatos!texto
+    Inc iFila
+    rDatos.MoveNext
+  Wend
+
+  ' --- 5. RESULTADO ---
+  If rDatos.Count = 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info("No hay códigos con ese texto.")
+  Endif
+
+End
+
+' ============================================
+' Función   : gvThema_Click
+' Propósito : Con una fila elegida se puede agregar
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvThema_Click()
+
+  btnElegirThema.Enabled = gvThema.Row >= 0
+
+End
+
+' ============================================
+' Función   : gvThema_DblClick
+' Propósito : Doble clic agrega la fila
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvThema_DblClick()
+
+  btnElegirThema_Click()
+
+End
+
+' ============================================
+' Función   : btnElegirThema_Click
+' Propósito : Devuelve el código de la fila elegida y cierra
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnElegirThema_Click()
+
+  If gvThema.Row < 0 Or gvThema.Row >= gvThema.Rows.Count Then Return
+  Elegido = gvThema[gvThema.Row, 0].Text
+  Me.Close(1)
+
+End
+
+' ============================================
+' Función   : btnCancelarThema_Click
+' Propósito : Cierra sin elegir
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCancelarThema_Click()
+
+  Me.Close(0)
+
+End

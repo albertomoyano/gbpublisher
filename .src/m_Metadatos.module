@@ -140,6 +140,7 @@ Public Function CargarMetadatosDeLibro() As Boolean
     .titulo_abreviado.Text = NullToString(resultado["titulo_abreviado"])
     .titulo_original.Text = NullToString(resultado["titulo_original"])
     .idioma_titulo_original.Text = NullToString(resultado["idioma_titulo_original"])
+    .subtitulo_original.Text = NullToString(resultado["subtitulo_original"])
 
     ' TIPOLOGÍA Y EDICIÓN (COMBOBOX ENUM)
     SeleccionarComboEnum(.tipo_libro, NullToString(resultado["tipo_libro"]), aTipoLibro)
@@ -292,6 +293,9 @@ Public Function CargarMetadatosDeLibro() As Boolean
   ' --- 5. EDITORIALES DEL LIBRO (TABLA libro_editorial, 2.2.0) ---
   If Not FMetadatosLibro.CargarEditoriales(resultado["id_libro"]) Then Return False
 
+  ' --- 6. MATERIAS THEMA Y BISAC (TABLA libro_materia, 2.10.0) ---
+  If Not m_MateriaLibro.Cargar(resultado["id_libro"]) Then Return False
+
   Return True
 
 Catch
@@ -345,6 +349,29 @@ Private Function UrlPortalValida() As Boolean
   If Right(sUrl, 1) <> "/" Then sUrl &= "/"
   FMetadatosLibro.url_portal.Text = sUrl
   Return True
+
+End
+
+' ============================================
+' Función   : SubtituloConTitulo
+' Propósito : Frenar el guardado de un subtítulo original sin título
+'             original: el subtítulo acompaña al título en el canónico y en
+'             la salida Thoth, y solo no tiene a qué acompañar (esquema 2.10.0)
+' Parámetros: hTitulo As TextBox — el título original
+'             hSubtitulo As TextBox — el subtítulo original
+' Retorna   : Boolean — True si no hay subtítulo o si hay título
+' ============================================
+Private Function SubtituloConTitulo(hTitulo As TextBox, hSubtitulo As TextBox) As Boolean
+
+  ' --- 1. SIN SUBTÍTULO, O CON TÍTULO, NO HAY NADA QUE EXIGIR ---
+  If Trim(hSubtitulo.Text) = "" Then Return True
+  If Trim(hTitulo.Text) <> "" Then Return True
+
+  ' --- 2. AVISO ---
+  m_Sonido.sonar("Warning")
+  Message.Warning("Hay un subtítulo original sin título original." & gb.NewLine & "Cargue el título original o deje vacío el subtítulo.")
+  hTitulo.SetFocus
+  Return False
 
 End
 
@@ -408,6 +435,8 @@ Public Function GuardarMetadatosDeLibro() As Boolean
 
   ' PARES TEXTO + IDIOMA: SI EL TEXTO ESTÁ CARGADO, SU IDIOMA ES OBLIGATORIO
   If Not m_Idiomas.IdiomaAsignado(FMetadatosLibro.titulo_original.Text, FMetadatosLibro.idioma_titulo_original, "el título original") Then Return False
+  ' UN SUBTÍTULO ORIGINAL SIN TÍTULO ORIGINAL NO TIENE A QUÉ ACOMPAÑAR (esquema 2.10.0)
+  If Not SubtituloConTitulo(FMetadatosLibro.titulo_original, FMetadatosLibro.subtitulo_original) Then Return False
   If Not m_Idiomas.IdiomaAsignado(FMetadatosLibro.resumen_traducido.Text, FMetadatosLibro.idioma_resumen_traducido, "el resumen traducido") Then Return False
   If Not m_Idiomas.IdiomaAsignado(FMetadatosLibro.resumen_traducido_2.Text, FMetadatosLibro.idioma_resumen_traducido_2, "el segundo resumen traducido") Then Return False
   If Not m_Idiomas.IdiomaAsignado(FMetadatosLibro.palabras_clave_traducidas.Text, FMetadatosLibro.idioma_palabras_clave_traducidas, "las palabras clave traducidas") Then Return False
@@ -420,6 +449,10 @@ Public Function GuardarMetadatosDeLibro() As Boolean
 
   ' PUNTOS DE VENTA: DIRECCIONES, COMO EXIGE EL CHECK DE libro_venta
   If Not m_VentaLibro.Validar() Then Return False
+
+  ' MATERIAS: LA FORMA DE CADA CÓDIGO (EL CHECK DE libro_materia), SIN
+  ' REPETIDOS, Y LOS THEMA EN EL CATÁLOGO (2.10.0)
+  If Not m_MateriaLibro.Validar() Then Return False
 
   ' CAMPOS NUMÉRICOS: SOLO DÍGITOS (GV-96). ANTES IBAN COMO TEXTO Y UNO CON
   ' PUNTO O COMA LO RECHAZABA MySQL CON UN ERROR DE TIPO
@@ -526,6 +559,7 @@ Public Function GuardarMetadatosDeLibro() As Boolean
       resultado!titulo_abreviado = StringToNull(.titulo_abreviado.Text)
       resultado!titulo_original = StringToNull(.titulo_original.Text)
       resultado!idioma_titulo_original = StringToNull(.idioma_titulo_original.Text)
+      resultado!subtitulo_original = StringToNull(.subtitulo_original.Text)
 
       ' TIPOLOGÍA Y EDICIÓN
       resultado!tipo_libro = ObtenerEnumDeCombo(.tipo_libro, aTipoLibro)
@@ -659,6 +693,10 @@ Public Function GuardarMetadatosDeLibro() As Boolean
     ' TAMBIÉN DESPUÉS DEL LIBRO, POR EL MISMO MOTIVO. REEMPLAZO ENTERO (SC-73)
     If Not m_EditorialLibro.Guardar(verificacion!id_libro, FMetadatosLibro.EditorialesElegidas()) Then Return False
 
+    ' --- 5.d MATERIAS THEMA Y BISAC (TABLA libro_materia, 2.10.0) ---
+    ' TAMBIÉN DESPUÉS DEL LIBRO. REEMPLAZO ENTERO, COMO LOS PUNTOS DE VENTA
+    If Not m_MateriaLibro.Guardar(verificacion!id_libro) Then Return False
+
     m_Sonido.sonar("Info")
     Message.Info("Metadatos de libro guardados correctamente.")
 
@@ -746,8 +784,9 @@ Public Sub CargarMetadatosDeCapitulo(iIdCapitulo As Integer)
     .titulo_capitulo.Text = CStr(hRes["titulo_capitulo"])
     .subtitulo.Text = CStr(hRes["subtitulo"])
     .titulo_corto.Text = CStr(hRes["titulo_corto"])
-    .titulo_traducido.Text = CStr(hRes["titulo_traducido"])
-    .idioma_titulo_traducido.Text = CStr(hRes["idioma_titulo_traducido"])
+    ' TÍTULO ORIGINAL DE UNA PIEZA TRADUCIDA; SU IDIOMA ES idioma_original (2.10.0)
+    .titulo_original.Text = CStr(hRes["titulo_original"])
+    .subtitulo_original.Text = CStr(hRes["subtitulo_original"])
 
     ' DOI E IDENTIFICADORES
     .doi.Text = CStr(hRes["doi"])
@@ -943,6 +982,13 @@ Public Sub GuardarMetadatosDeCapitulo()
     Endif
   Endif
 
+  ' --- 2e. EL TÍTULO ORIGINAL ES EL DE UNA TRADUCCIÓN ---
+  ' SU IDIOMA ES idioma_original: SIN ÉL, EL TÍTULO NO TIENE IDIOMA EN EL
+  ' CANÓNICO NI EN LA SALIDA THOTH. EL SUBTÍTULO ORIGINAL ACOMPAÑA AL TÍTULO
+  ' ORIGINAL (esquema 2.10.0)
+  If Not m_Idiomas.IdiomaAsignado(FMetadatosCapitulos.titulo_original.Text, FMetadatosCapitulos.idioma_original, "el título original") Then Return
+  If Not SubtituloConTitulo(FMetadatosCapitulos.titulo_original, FMetadatosCapitulos.subtitulo_original) Then Return
+
     ' --- 3. ABRIR EL REGISTRO EN MODO EDICIÓN ---
     Try $result = m_ConexionBD.mConn.Edit("capitulos", "id_capitulo = " & Str(iIdCap))
     If Error Then
@@ -1032,8 +1078,8 @@ Public Sub GuardarMetadatosDeCapitulo()
       $result!titulo_capitulo = .titulo_capitulo.Text
       $result!subtitulo = If(.subtitulo.Text <> "", .subtitulo.Text, Null)
       $result!titulo_corto = If(.titulo_corto.Text <> "", .titulo_corto.Text, Null)
-      $result!titulo_traducido = If(.titulo_traducido.Text <> "", .titulo_traducido.Text, Null)
-      $result!idioma_titulo_traducido = If(.idioma_titulo_traducido.Text <> "", .idioma_titulo_traducido.Text, Null)
+      $result!titulo_original = If(.titulo_original.Text <> "", .titulo_original.Text, Null)
+      $result!subtitulo_original = If(.subtitulo_original.Text <> "", .subtitulo_original.Text, Null)
 
       ' DOI E IDENTIFICADORES
       $result!doi = If(.doi.Text <> "", .doi.Text, Null)
