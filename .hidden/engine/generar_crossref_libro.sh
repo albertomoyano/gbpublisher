@@ -16,8 +16,8 @@
 #     libro (markup guide, «books and chapters»);
 #   - van como content_item las piezas con DOI; si hay alguna, una pieza de
 #     tipo «capitulo» sin DOI frena; un DOI de otro prefijo frena;
-#   - el ISBN impreso igual al electrónico frena (dos ediciones no comparten
-#     ISBN); sin ISBN va noisbn, con aviso;
+#   - el ISBN del impreso (que comparte el PDF) igual al del EPUB frena: un
+#     ISBN por formato (esquema 2.11.0); sin ISBN va noisbn, con aviso;
 #   - F4: el resource de cada pieza es url-libro + h-{nombre_archivo}.html; el
 #     del libro, url-libro. Sin url-libro, o sin la barra final con la que el
 #     HTML arma esas direcciones, frena.
@@ -159,7 +159,7 @@ SEP=$'\037'
 problemas=()
 declare -A vistos=()
 con_doi=0
-IFS="$SEP" read -r _ DOI_LIBRO ISBN_IMPRESO ISBN_ELECTRONICO URL_LIBRO TIPO_LIBRO < <(grep "^libro$SEP" <<< "$datos")
+IFS="$SEP" read -r _ DOI_LIBRO ISBN_IMPRESO ISBN_EPUB URL_LIBRO TIPO_LIBRO < <(grep "^libro$SEP" <<< "$datos")
 
 # EL LIBRO: DOI, PREFIJO, ISBN Y DIRECCIÓN
 if [[ -z "$DOI_LIBRO" ]]; then
@@ -170,8 +170,8 @@ elif [[ "$DOI_LIBRO" != "$PREFIJO/"?* ]]; then
 else
     vistos["$DOI_LIBRO"]="el libro"
 fi
-if [[ -n "$ISBN_IMPRESO" && "$ISBN_IMPRESO" == "$ISBN_ELECTRONICO" ]]; then
-    problemas+=("el ISBN impreso y el electrónico son el mismo ($ISBN_IMPRESO): dos ediciones no comparten ISBN")
+if [[ -n "$ISBN_IMPRESO" && "$ISBN_IMPRESO" == "$ISBN_EPUB" ]]; then
+    problemas+=("el ISBN del impreso y PDF y el del EPUB son el mismo ($ISBN_IMPRESO): un ISBN por formato")
 fi
 if [[ ! "$URL_LIBRO" =~ ^https?://[^[:space:]]+/$ ]]; then
     problemas+=("la dirección del libro (url-libro) falta o no termina en «/»: es la del DOI y la base de la de cada capítulo")
@@ -202,7 +202,7 @@ if (( ${#problemas[@]} > 0 )); then
     printf '%s\n' "${problemas[@]}" | sed 's/^/     /'
     morir "${#problemas[@]} problema(s): corregí los metadatos del libro o de esas piezas"
 fi
-[[ -n "$ISBN_IMPRESO$ISBN_ELECTRONICO" ]] ||
+[[ -n "$ISBN_IMPRESO$ISBN_EPUB" ]] ||
     aviso "el libro no tiene ISBN: se deposita con noisbn"
 ok "libro $DOI_LIBRO ($TIPO_LIBRO); $con_doi pieza(s) con DOI"
 

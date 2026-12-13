@@ -339,6 +339,19 @@ ficha lo frena al guardar. BISAC no tiene catálogo: su lista completa exige
 la licencia de BISG, y se controla solo la forma (tres letras y seis
 dígitos).
 
+**2.11.0.** Un ISBN por formato, como pide la Cámara del Libro: el impreso y
+el PDF comparten uno y el EPUB lleva el suyo. `libros_md.isbn_electronico`
+se renombra `isbn_epub` (en su misma posición: ese número ya era el
+identificador del EPUB) e `isbn_impreso` queda como el ISBN del impreso y
+del PDF. Suma `encuadernacion` al final (`rustica` o `tapa_dura`; vacío es
+sin cargar). La vista `v_web_libro` se recrea leyendo `isbn_epub` pero lo
+sigue entregando como `isbn_electronico`: el contrato con gbWeb no cambia.
+**Frena** si otra vista usa la columna vieja. No toca los números: **lista**
+los libros con el mismo ISBN en impreso y electrónico (el EPUB necesita el
+suyo) y los que tienen electrónico sin impreso (el PDF queda sin ISBN). Escribe
+junto al respaldo un `gbpublisher-volver-2.11.0-*.sql`. Van juntas en todos
+los puestos: `libros_md` pasa de 83 a 84 columnas.
+
 ---
 
 ## 4. Cuándo conviene rebasear

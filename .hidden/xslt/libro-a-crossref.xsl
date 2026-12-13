@@ -19,8 +19,10 @@
     - SERIE: LA MÁS ESPECÍFICA CON ISSN (subseries > series); SIN ISSN, EL
       LIBRO VA COMO book_metadata COMÚN. book_series_metadata ADMITE UNA SOLA
       EDITORIAL: EN UNA COEDICIÓN VA LA PRINCIPAL;
-    - ISBN: UNO POR SOPORTE; SIN ISBN, noisbn reason="monograph" (CROSSREF LO
-      EXIGE, markup guide «books and chapters»);
+    - ISBN: UNO POR FORMATO (ESQUEMA 2.11.0): EL DEL IMPRESO, QUE COMPARTE
+      EL PDF, VA COMO print; EL DEL EPUB COMO electronic. SIN ISBN, noisbn
+      reason="monograph" (CROSSREF LO EXIGE, markup guide «books and
+      chapters»);
     - F4: EL resource DE UNA PIEZA ES url-libro + h-{nombre_archivo}.html (LA
       PÁGINA QUE YA GENERA EL HTML); EL DEL LIBRO, url-libro;
     - F5: SOLO LAS PIEZAS CON DOI VAN COMO content_item;
@@ -117,7 +119,7 @@
   <!-- ==================================================================
        VERIFICAR (generar_crossref_libro.sh, -it:verificar): LO QUE EL
        SCRIPT NECESITA PARA FRENAR, EN TEXTO SEPARADO POR TABULADORES
-         libro  doi  isbn-impreso  isbn-electronico  url-libro  tipo-libro
+         libro  doi  isbn-impreso  isbn-epub  url-libro  tipo-libro
          pieza  id  nombre_archivo  tipo_capitulo  doi  paginas
        ================================================================== -->
   <xsl:template name="verificar">
@@ -125,7 +127,7 @@
       <xsl:value-of select="string-join(('libro',
           normalize-space($info/db:biblioid[@class = 'doi'][1]),
           normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'print'][1]),
-          normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'electronic'][1]),
+          normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'epub'][1]),
           $url-libro,
           normalize-space($info/db:bibliomisc[@role = 'tipo-libro'][1])), '&#9;')"/>
       <xsl:text>&#10;</xsl:text>
@@ -246,12 +248,13 @@
       </xsl:choose>
     </publication_date>
 
-    <!-- ISBN: UNO POR SOPORTE; SIN NINGUNO, noisbn -->
+    <!-- ISBN: UNO POR FORMATO; EL DEL EPUB ES electronic, EL DEL IMPRESO Y
+         EL PDF print (2.11.0). SIN NINGUNO, noisbn -->
     <xsl:variable name="isbns" select="$info/db:biblioid[@class = 'isbn'][normalize-space()]"/>
     <xsl:choose>
       <xsl:when test="$isbns">
         <xsl:for-each select="$isbns">
-          <isbn media_type="{if (@role = 'electronic') then 'electronic' else 'print'}">
+          <isbn media_type="{if (@role = 'epub') then 'electronic' else 'print'}">
             <xsl:value-of select="normalize-space(.)"/>
           </isbn>
         </xsl:for-each>

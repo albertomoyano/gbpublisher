@@ -205,10 +205,12 @@ RC APLICADAS:
        | $info/biblioid[@class='isbn'][@role='print'])[1])"/>
   </xsl:variable>
 
-  <xsl:variable name="isbn_electronic" as="xs:string">
+  <!-- UN ISBN POR FORMATO (ESQUEMA 2.11.0): role="print" ES DEL IMPRESO
+       Y EL PDF, role="epub" DEL EPUB -->
+  <xsl:variable name="isbn_epub" as="xs:string">
     <xsl:value-of select="normalize-space(
-      ($info/db:biblioid[@class='isbn'][@role='electronic']
-       | $info/biblioid[@class='isbn'][@role='electronic'])[1])"/>
+      ($info/db:biblioid[@class='isbn'][@role='epub']
+       | $info/biblioid[@class='isbn'][@role='epub'])[1])"/>
   </xsl:variable>
 
   <!-- LAS EDITORIALES DEL LIBRO, EN ORDEN: LA PRIMERA ES LA PRINCIPAL. EN
@@ -466,8 +468,8 @@ RC APLICADAS:
       <meta name="citation_isbn" content="{$isbn_print}"/>
     </xsl:if>
 
-    <xsl:if test="$isbn_electronic != ''">
-      <meta name="citation_isbn" content="{$isbn_electronic}"/>
+    <xsl:if test="$isbn_epub != ''">
+      <meta name="citation_isbn" content="{$isbn_epub}"/>
     </xsl:if>
 
     <xsl:if test="$editorial != ''">
@@ -607,22 +609,22 @@ RC APLICADAS:
       </xsl:call-template>
 
       <!-- ==========================================================
-           BLOQUE DE IDENTIFICADORES: ISBN, eISBN, DOI, LICENCIA
+           BLOQUE DE IDENTIFICADORES: ISBN (IMPRESO Y PDF, EPUB), DOI, LICENCIA
            Van juntos tras la tapa. Rótulos en mayúscula con dos puntos
            (mismo patrón: meta-key negro + valor/enlace).
            ========================================================== -->
 
-      <!-- ISBN (IMPRESO) -->
+      <!-- ISBN (IMPRESO Y PDF) -->
       <xsl:if test="$isbn_print != ''">
-        <div class="meta-issn"><span class="meta-key">ISBN: </span>
+        <div class="meta-issn"><span class="meta-key">ISBN (impreso y PDF): </span>
           <xsl:value-of select="$isbn_print"/>
         </div>
       </xsl:if>
 
-      <!-- eISBN (ELECTRÓNICO) -->
-      <xsl:if test="$isbn_electronic != ''">
-        <div class="meta-issn"><span class="meta-key">eISBN: </span>
-          <xsl:value-of select="$isbn_electronic"/>
+      <!-- ISBN (EPUB) -->
+      <xsl:if test="$isbn_epub != ''">
+        <div class="meta-issn"><span class="meta-key">ISBN (EPUB): </span>
+          <xsl:value-of select="$isbn_epub"/>
         </div>
       </xsl:if>
 
@@ -3645,8 +3647,8 @@ RC APLICADAS:
     <xsl:if test="$isbn_print != ''">
       <meta name="citation_isbn" content="{$isbn_print}"/>
     </xsl:if>
-    <xsl:if test="$isbn_electronic != ''">
-      <meta name="citation_isbn" content="{$isbn_electronic}"/>
+    <xsl:if test="$isbn_epub != ''">
+      <meta name="citation_isbn" content="{$isbn_epub}"/>
     </xsl:if>
     <xsl:if test="$editorial != ''">
       <meta name="citation_publisher" content="{$editorial}"/>
