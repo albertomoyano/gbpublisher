@@ -521,10 +521,10 @@ Cuando se hace `apply-templates` sobre nodos cargados con `document()`, el ident
 
 En DocBook 5.2, `<info>` admite un solo `<title>`. Un segundo `<title role="...">` invalida el canónico contra el RNG; xmllint lo informa como «Extra element title in interleave».
 
-DocBook 5.2 no tiene elemento propio para el título traducido de un capítulo ni para el título original de un libro traducido. Van en `<bibliomisc>` con `role` y su `xml:lang`:
+DocBook 5.2 no tiene elemento propio para el título original de un libro o de una pieza traducidos. Van en `<bibliomisc>` con `role` y su `xml:lang`:
 
-    <bibliomisc role="titulo-traducido" xml:lang="en">...</bibliomisc>
     <bibliomisc role="titulo-original" xml:lang="en">...</bibliomisc>
+    <bibliomisc role="subtitulo-original" xml:lang="en">...</bibliomisc>
 
 Es el patrón del canónico para todo dato sin elemento propio (`tipo-capitulo`, `mes-publicacion`, `url-libro`). El dato queda en el XML, que sigue siendo autónomo (RC-XJ-02), y una derivación futura como BITS lo encuentra ahí.
 
@@ -532,7 +532,9 @@ Verificado contra `schemas/docbook/docbook.rng` del repositorio: con el segundo 
 
 Hasta la corrección, `m_XML` emitía el segundo `<title>` con un comentario que afirmaba lo contrario («DOCBOOK 5.2 PERMITE MÚLTIPLES <title> EN <info>»).
 
-**Relaciones:** vinculo:RC-XJ-02,vinculo:SC-28
+DESDE LA 2.10.0 (13/12/2026, SC-128). El capítulo ya no lleva `titulo-traducido`: lleva `titulo-original` y `subtitulo-original`, con el `xml:lang` de `idioma_original`, como el libro.
+
+**Relaciones:** vinculo:RC-XJ-02,vinculo:SC-28,vinculo:SC-128
 
 ---
 
@@ -1324,7 +1326,7 @@ LÍMITE ACEPTADO
 
 ### SC-22 — Cambio de esquema de la base de gbpublisher: un script por versión y el lote completo
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / bash / Linux Mint · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / bash / Linux Mint · **Verificado:** 2026-12
 
 DECISIÓN CERRADA. Todo cambio de estructura de la base de gbpublisher sobre una instalación en uso se aplica con un script `actualizar-esquema-X.Y.Z.sh`, con las reglas de `BBDD_LEEME.md` §5. Cadena: 1.1.0 (bibtex: trazabilidad y FULLTEXT), 1.2.0 (licencias), 1.3.0 (idiomas), 1.4.0 (primeras del libro, SC-25), 1.5.0 (leyenda de autoría, SC-25), 1.6.0 (autoría en la apertura de capítulo, SC-26), 1.7.0 (retiro de la tabla shortcodes, SC-34); 1.8.0 (valores de los formatos de sistema Estudio 2A); 1.9.0 (`libros_md.estilo_cita` al identificador del estilo biblatex); 1.10.0 (notas internas, SC-60); 1.11.0 (tipos de pieza `indice_concepto` e `indice_autores`); 1.12.0 (retiro de la tabla `postits`, SC-60); 1.13.0 a 1.17.0 (rediseño de revistas, SC-71: las 23 tablas nuevas, NULL en lugar de '', ROR de la afiliación, vocabulario controlado y dos términos CRediT); 1.18.0 (siglas, SC-78); 1.19.0 (contrato con gbWeb, SC-81); 1.20.0 (la licencia en el contrato con gbWeb, SC-81); 1.21.0 (el libro en tres idiomas, `libro_venta` y el contrato con gbWeb, SC-81); 1.22.0 (el destino del HTML del libro, SC-85). La 2.0.0 (la bibliografía en pares campo/valor, SC-102) cierra la cadena 1.x.
 
@@ -1408,7 +1410,17 @@ Probado en el contenedor: el generador sobre una base 2.0.0 escribió los númer
 
 LA 2.7.0 (08/12/2026, SC-120). Agrega `proyectos.dias_plazo` (SMALLINT UNSIGNED NOT NULL DEFAULT 120), el plazo de producción. Aditiva, sobre el molde de la 2.3.0: respaldo verificado, la columna al final, la verificación de que todas las filas quedaron en 120 y la vuelta atrás con `DROP COLUMN`. Exige la 2.6.0. Va junto con la aplicación nueva en todos los puestos: `hEsquema["proyectos"]` pasa de 9 a 10 y la cuenta es exacta. El instalador la toma sola, porque recorre los `actualizar-esquema-2.*.sh` del paquete. Probada por Alberto en Mint.
 
-**Relaciones:** vinculo:GV-58,vinculo:GV-63,vinculo:RC-GM-04,vinculo:GV-67,vinculo:SC-26,vinculo:SC-34,vinculo:SC-60,vinculo:SC-71,vinculo:SC-78,vinculo:SC-81,apoya:GV-169,vinculo:SC-83,vinculo:SC-85,vinculo:SC-88,vinculo:SC-90,vinculo:SC-102,vinculo:GV-217,vinculo:SC-104,vinculo:SC-108,apoya:GV-224,apoya:GV-235,vinculo:SC-107,vinculo:SC-107,vinculo:SC-120
+LA 2.8.0 A LA 2.12.0 (10 A 13/12/2026)
+
+- 2.8.0 (SC-122): las cuatro tablas del trabajo compartido. No toca tablas existentes; antes de la aplicación nueva.
+- 2.9.0 (SC-128): `capitulos.idioma_original`.
+- 2.10.0 (SC-128, SC-125): `titulo_traducido` → `titulo_original` en su posición, se borra `idioma_titulo_traducido`, `subtitulo_original` en `capitulos` y `libros_md` (82 → 83); frena si un título traducido no es el original. Crea `thema` (vacía, se carga con `cargar-catalogo-thema.sh`) y `libro_materia`.
+- 2.11.0 (SC-126): `isbn_electronico` → `isbn_epub` en su posición, `encuadernacion` al final (83 → 84), `v_web_libro` recreada desde su `VIEW_DEFINITION` con el alias viejo; frena si otra vista usa la columna (GV-169).
+- 2.12.0 (SC-127): `libro_financiamiento` y `capitulo_financiamiento`; migra y borra `capitulos.financiamiento` y `numero_proyecto` (78 → 76); frena con un texto de otra forma.
+
+Desde la 2.10.0, un script que renombra o borra escribe junto al respaldo un `gbpublisher-volver-X.Y.Z-*.sql` que deshace solo su cambio, en lugar de restaurar el respaldo entero. De la 2.9.0 en adelante, el script y la aplicación nueva van juntos en todos los puestos: la cuenta de columnas de `hEsquema` es exacta. Probadas en MySQL 8.0.46 (contenedor): aplicar, frenos, vuelta atrás y segunda corrida; aplicadas por Alberto en Mint.
+
+**Relaciones:** vinculo:GV-58,vinculo:GV-63,vinculo:RC-GM-04,vinculo:GV-67,vinculo:SC-26,vinculo:SC-34,vinculo:SC-60,vinculo:SC-71,vinculo:SC-78,vinculo:SC-81,apoya:GV-169,vinculo:SC-83,vinculo:SC-85,vinculo:SC-88,vinculo:SC-90,vinculo:SC-102,vinculo:GV-217,vinculo:SC-104,vinculo:SC-108,apoya:GV-224,apoya:GV-235,vinculo:SC-107,vinculo:SC-107,vinculo:SC-120,vinculo:SC-122,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128
 
 ### SC-23 — Vocabularios de metadatos: el catálogo en la base alimenta el formulario, el registro guarda su valor
 
@@ -1595,6 +1607,7 @@ Gambas los reemplaza ANTES de Pandoc: así Pandoc escapa los caracteres especial
 - Un valor vacío sale como `??`, igual que una referencia no resuelta. Es el caso de `{paginas}` en la primera compilación.
 - `{paginas}` y `{formato}` solo valen en los textos del impreso; en un texto digital detienen la generación.
 - No hay `{isbn}` a secas: ningún texto depende de adivinar en qué salida está.
+- Desde la 2.11.0 (SC-126), `{isbn_impreso}` es el ISBN del impreso y del PDF, y `{isbn_digital}` el del EPUB (`libros_md.isbn_epub`). Los créditos del EPUB rotulan «ISBN (EPUB)» e «ISBN (impreso y PDF)».
 - `{url_libro}` se reemplaza como autoenlace `<url>`: Pandoc da `\url{}`, que corta la línea en las barras, y `<a href>` en el EPUB. Una URL desnuda sale como texto común y no se corta (verificado).
 
 PLANTILLAS
@@ -1622,7 +1635,7 @@ ESQUEMA
 
 Por un script de actualización (SC-22). El `enum` de `tipo_capitulo` se reescribe partiendo del REAL, leído en information_schema: el baseline no tiene `indice_concepto` ni `indice_autores`, que el código usa, y `MODIFY` reemplaza la lista entera. Los handlers nuevos de logo declaran sus variables al principio (RC-GM-18), a diferencia de `btnBuscarTapa_Click`.
 
-**Relaciones:** vinculo:SC-22,vinculo:GV-66,vinculo:SC-05,apoya:GV-23,vinculo:RC-GM-18,vinculo:SC-21,vinculo:GV-68,vinculo:SC-26,vinculo:SC-45,vinculo:SC-56,vinculo:SC-76,vinculo:SC-85,vinculo:SC-104,vinculo:SC-109,vinculo:SC-108
+**Relaciones:** vinculo:SC-22,vinculo:GV-66,vinculo:SC-05,apoya:GV-23,vinculo:RC-GM-18,vinculo:SC-21,vinculo:GV-68,vinculo:SC-26,vinculo:SC-45,vinculo:SC-56,vinculo:SC-76,vinculo:SC-85,vinculo:SC-104,vinculo:SC-109,vinculo:SC-108,vinculo:SC-126
 
 **PENDIENTE:** PDF implementado y probado con un libro real. EPUB implementado: las páginas generadas por el código real pasan epubcheck en el contenedor; falta probarlo con un libro real y verlo en un lector. Esquema: actualizar-esquema-1.4.0.sh y 1.5.0.sh.
 
@@ -5173,7 +5186,9 @@ sitio.xml
         <licencia url>, <coleccion id numero>, <persona id rol orcid>…,
         <venta tienda>url</venta>…, <tapa archivo ancho alto sha256/>
 
-Un dato que falta no aparece: la XSLT decide con eso. El resumen y las palabras clave del idioma principal van primero.
+Un dato que falta no aparece: la XSLT decide con eso.
+
+Desde la 2.11.0 de gbpublisher (SC-126), `isbn-electronico` es el ISBN del EPUB: `v_web_libro` lee `isbn_epub` y lo entrega con el nombre viejo, así que gbWeb no cambió. El del impreso vale también para el PDF. El resumen y las palabras clave del idioma principal van primero.
 
 construir_sitio.sh
 
@@ -5213,7 +5228,7 @@ Los scripts del repositorio de gbWeb siguen las reglas de SC-22 (cadena en SC-22
 
 MEDIDO (contenedor; Saxon-HE 12.5, Pandoc 3.1.3, MySQL 8.0.46): la misma huella en dos construcciones seguidas, también después de reescribir `sitio.xml`; 1758 enlaces locales sin uno roto en el portal de prueba (18 libros, tres idiomas); los sugeridos de SC-80 con un `sitio.xml` armado para cada escalón.
 
-**Relaciones:** vinculo:SC-80,vinculo:SC-81,vinculo:SC-84,vinculo:SC-50,vinculo:SC-53,vinculo:SC-13,vinculo:SC-22,vinculo:SC-28,apoya:GV-179,apoya:GV-180,apoya:GV-181,apoya:GV-182,apoya:GV-183,apoya:GV-186,vinculo:SC-85,apoya:GV-188
+**Relaciones:** vinculo:SC-80,vinculo:SC-81,vinculo:SC-84,vinculo:SC-50,vinculo:SC-53,vinculo:SC-13,vinculo:SC-22,vinculo:SC-28,apoya:GV-179,apoya:GV-180,apoya:GV-181,apoya:GV-182,apoya:GV-183,apoya:GV-186,vinculo:SC-85,apoya:GV-188,vinculo:SC-126
 
 **PENDIENTE:** Las imágenes dentro de las páginas escritas. El índice de búsqueda y `sitemap.xml` (SC-80).
 
@@ -6529,7 +6544,7 @@ MAPEOS
 
 - `book_type`: monografia, manual y traduccion → monograph; obra_colectiva, compilacion y actas → edited_book; referencia → reference.
 - Roles: author → author; editor, cualquiera sea su role → editor; othercredit translator → translator. Los demás no van.
-- ISBN: impreso → `media_type="print"`, electrónico → `electronic`. Sin ninguno, `noisbn reason="monograph"` con aviso. Impreso igual al electrónico: FRENO, es un error de carga.
+- ISBN (desde la 2.11.0, SC-126): el del impreso y del PDF → `media_type="print"`; el del EPUB → `electronic`. Sin ninguno, `noisbn reason="monograph"` con aviso. Impreso igual al EPUB: FRENO, es un error de carga.
 - Serie: la más específica con ISSN (la subserie antes que la serie); `volume` es el número en la colección.
 - Editoriales: un `publisher` por editorial del libro, en orden; en la serie, solo la principal (SC-88).
 - Licencia: `ai:program` con `ai:license_ref applies_to="vor"`.
@@ -6559,7 +6574,11 @@ PROBADO
 
 Por Alberto en Mint, con las pruebas de los frenos, incluido un DOI falso.
 
-**Relaciones:** vinculo:SC-13,vinculo:SC-22,vinculo:SC-25,vinculo:SC-52,vinculo:SC-53,vinculo:SC-72,vinculo:SC-85,vinculo:SC-88,vinculo:SC-105,vinculo:SC-109,vinculo:GV-162,vinculo:GV-226
+FINANCIAMIENTO (13/12/2026, SC-127)
+
+`fr:program name="fundref"` con el financiador, su identificador y el número de proyecto: en el libro, antes de `ai:program`; en cada pieza, antes de `doi_data`. Valida contra el XSD 5.4.0.
+
+**Relaciones:** vinculo:SC-13,vinculo:SC-22,vinculo:SC-25,vinculo:SC-52,vinculo:SC-53,vinculo:SC-72,vinculo:SC-85,vinculo:SC-88,vinculo:SC-105,vinculo:SC-109,vinculo:GV-162,vinculo:GV-226,vinculo:SC-124,vinculo:SC-126,vinculo:SC-127
 
 **PENDIENTE:** Partes con DOI: Alberto tiene libros con partes, todavía sin DOI de libro. Las partes viven solo en la base (`partes_libro`, `capitulos.id_parte`); el canónico es plano. Para depositarlas como `content_item component_type="part"` hacen falta el DOI y el título en el manifiesto, y una página de destino para la parte, que hoy no existe (en el HTML la parte es un rótulo del índice). Se decide cuando haya un libro con partes y DOI. Aparte: un registro del depósito como este para los números de revista.
 
@@ -7336,6 +7355,190 @@ LA PESTAÑA «Respaldos» DE FSysAdmin
 **Relaciones:** vinculo:SC-101,vinculo:SC-106,vinculo:SC-13,vinculo:SC-22,vinculo:GV-214,vinculo:GV-169,vinculo:GV-235,vinculo:GV-17,vinculo:GV-20
 
 **PENDIENTE:** Verificar en Mint: pkexec lanzado desde la aplicación (agente de polkit de Cinnamon), la pestaña con gb.qt6 (evento Select del TreeView, Expand) y el circuito completo: respaldo del día, primera rotación de los meses viejos, restaurar un día de un mes cerrado.
+
+### SC-124 — Salida Thoth del libro: un JSON con la forma de Thoth desde el canónico, con verificar antes, comprobar después y perfil en Validar; el envío por la API, en diseño
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Saxon-HE 12.5 / jing / Thoth v1.19.0 (código fuente) / Linux Mint, probado por Alberto con l-THOTH; gbc3 3.19 y MySQL 8.0.46 en el contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+DECISIONES CERRADAS (Alberto, 12 y 13/12/2026), en conversación con Thoth (Tobias Steiner). Solo libros: las revistas no van a Thoth.
+
+LOS DOS PÚBLICOS
+
+Las editoriales de gbpublisher no necesariamente usan Thoth, y las que lo usan no necesitan Crossref desde gbpublisher. La salida Thoth es una salida más, como la de Crossref (SC-108), no un reemplazo.
+
+EL CAMINO: GENERAR, VALIDAR, ENVIAR
+
+- 12/12: se acordó que gbpublisher escribía un JSON y Thoth armaba un importador. 13/12: Thoth respondió que no hará importador (no tiene capacidad) y propuso que gbpublisher escriba por su API GraphQL. Validó nuestro JSON contra su esquema vivo: sin rechazos, solo avisos menores.
+- DECISIÓN (Alberto, 13/12): se genera el JSON, se valida en gbpublisher y se envía por la API. Reemplaza «se sube a mano». La validación con autoridad es la de Thoth; la de gbpublisher va antes, para no mandar lo que Thoth va a rechazar.
+- El esquema de referencia es el de la API: `api.thoth.pub/schema.graphql` y la GraphiQL. Thoth no publica un JSON Schema.
+
+CÓMO SE ARMA (molde de SC-108)
+
+- Menú del libro (`m_GenerarSalidasLibro.GenerarThothLibro`) lanza `engine/generar_thoth_libro.sh` (SC-13, SC-53). No hay volcado: ningún dato propio de Thoth se guarda todavía en la base; todo sale del canónico ensamblado y del manifiesto.
+- `xslt/libro-a-thoth.xsl` tiene cuatro entradas: `verificar` (TSV de frenos y avisos, antes de transformar; un freno no genera el JSON), la raíz (el JSON), `comprobar` (relee el JSON escrito con `json-doc()` y lo contrasta con el canónico) y `validar` (el perfil Thoth de la solapa de validaciones, `validar_sabor.sh thoth`: lee solo el JSON). Las funciones de regla son las mismas en las cuatro (SC-75).
+- El JSON tiene la forma de `json::thoth` (el exportador de Thoth): la obra anidada, los códigos de Thoth en mayúsculas, sin UUID (los asigna Thoth). Se escribe con `xml-to-json()`, que conserva el orden de las claves (GV-252); `python3 -m json.tool` lo indenta. Sale en `salidas/thoth/thoth-<proyecto>.json`.
+- Opción `rbThoth` en Validar (`m_Validaciones`, perfil `thoth`): un informe por registro con grupo, comprobación, estado, encontrado, esperado y detalle. Las leyendas de formato dicen qué es cada publicación («impreso, rústica (PAPERBACK)», «PDF de pantalla (PDF)», «EPUB»).
+
+FRENOS (no se genera)
+
+Libro sin título; idioma principal sin código en Thoth; DOI del libro o de una pieza sin la forma 10.NNNN/…; DOI de pieza de otro prefijo que el del libro; ISBN-13 con dígito de control falso; ISBN del impreso igual al del EPUB (SC-126); fecha que no es AAAA-MM-DD; libro publicado sin fecha completa; resumen corto de más de 350 caracteres; ORCID inválido (forma o dígito); ROR sin forma, de afiliación o de financiador; Funder ID que no es 10.13039/…; BISAC sin la forma de tres letras y seis dígitos.
+
+AVISOS (se genera y se informa)
+
+Sin materias, sin Thema o sin BISAC (SC-125); autor corporativo (va como contribución con el nombre entero en el apellido; en gbpublisher sigue igual); dirección de colección (Thoth no tiene el rol); autoría anónima; pieza sin páginas; idioma de pieza sin código (va el del libro); coedición (Thoth tiene un sello por obra: va la primera editorial); ISSN de colección como impreso; número en colección no entero; descatalogado (Thoth pide fecha de retiro, que gbpublisher no guarda); sin `url-libro`; ISBN compartido entre impreso y PDF; impreso sin encuadernación (va PAPERBACK); financiador sin ROR ni Funder ID (Thoth lo busca por el nombre).
+
+QUÉ PIEZAS VAN (DECISIÓN DEL 13/12, «POR TIPO, CON AUTORÍA»)
+
+Criterio de Thoth: va lo que tiene contenido e identidad propios.
+- Nunca: portadilla, portada, créditos, colofón, dedicatoria, listas de figuras, de tablas y de abreviaturas, índices.
+- Solo con autoría o DOI propios: agradecimientos, sobre los autores, nota del traductor, nota del editor, glosario, bibliografía, cronología, otro.
+- Siempre: capítulo, prólogo, introducción, apéndice y los demás tipos.
+- Las partes no son piezas: no van. Van como hijas (`HAS_CHILD`) en el orden del libro, al mismo nivel. La estructura de partes irá al campo `toc` (pendiente).
+- Las que no van se nombran en un aviso, menos las estructurales.
+
+CORRESPONDENCIAS
+
+- Tipo de obra: obra_colectiva, compilacion, actas → EDITED_BOOK; manual → TEXTBOOK; monografia, traduccion, referencia → MONOGRAPH. Estado: en_preparacion → FORTHCOMING; publicado, agotado → ACTIVE; descatalogado → WITHDRAWN.
+- Roles: author → AUTHOR; editor → EDITOR (collaborator → CONTRIBUTIONS_BY); translator → TRANSLATOR; ilustrador → ILLUSTRATOR; prologuista externo → FOREWORD_BY.
+- Idiomas: BCP 47 → ISO 639-2/B en mayúsculas con la tabla de `numero-a-doaj.xsl`; LocaleCode generado de la lista de Thoth v1.19.0 (es-AR → ES_AR).
+- Resúmenes: el principal es el LONG canónico; los traducidos, LONG no canónicos; la descripción, SHORT.
+- Lugar: ciudad y país de la primera editorial. Tapa: `url-libro` + `assets/media/` + el archivo (la convención de `docbook-to-html.xsl`). Página de cada pieza: `url-libro` + `h-{nombre_archivo}.html`, la misma de Crossref.
+- Serie: `issueOrdinal` es el número en la colección, no la posición.
+- Materias, publicaciones por formato, financiamiento e idioma original de la pieza: SC-125, SC-126, SC-127 y SC-128.
+
+PROBADO
+
+Por Alberto en Mint con l-THOTH (lotes 1 a 6): el JSON sale, `comprobar` y `validar` pasan, y el informe de Thoth (Toby, 13/12) dio 0 errores. Las salidas de Crossref, PDF, EPUB y HTML del mismo libro, sin errores.
+
+**Relaciones:** vinculo:SC-108,vinculo:SC-13,vinculo:SC-53,vinculo:SC-75,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128,vinculo:GV-252,vinculo:SC-57
+
+**PENDIENTE:** EL ENVÍO POR LA API (E), EN DISEÑO. Botón de ingesta en Validar (con `rbThoth`): primero la compatibilidad con el esquema de Thoth, después una ingesta de prueba con su resultado; la validación final, en la web de Thoth. Fricciones planteadas, sin decidir: la API no tiene mutación anidada ni transacción (unas 25 llamadas `create_*`, por niveles, con los IDs que devuelve cada una); crear siempre como FORTHCOMING (una obra publicada no se borra); reenvío por DOI o por un `thoth_work_id` guardado (columna nueva), y un update pisa todos los campos, sin borrar y recrear; sello, colecciones e instituciones (por ROR, con el nombre de Thoth) deben existir antes; `markupFormat` requerido (texto plano); el token fuera de la base y del proyecto (archivo propio, 600); instancia de prueba o de producción. REFERENCIAS: por pieza, `unstructuredCitation` desde la salida de biblatex y tex4ht en `tmp/bib/` (SC-57: no hay CSL), después de consultar a Thoth si en una monografía van en la obra. El campo `toc` con las partes (requiere `m_XML`). Precios y ubicaciones del impreso: al final.
+
+### SC-125 — Materias del libro: Thema con el catálogo de EDItEUR en la base, cargado aparte; BISAC solo con control de forma; libro_materia en orden, el 1 es la principal (esquema 2.10.0)
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / Gambas 3.22 / Thema v1.7 (EDItEUR) / Linux Mint, aplicado por Alberto; migración y CHECK probados en el contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 13/12/2026, «sí, ok, continúa»).
+
+POR QUÉ
+
+Thoth valida Thema contra su lista (1.6 y 1.7); BISAC no lo valida. OAPEN y DOAB usan Thema, y Thoth lo prefiere si hay uno solo. Las salidas de Thoth para JSTOR, Project MUSE y Google Books piden BISAC (o BIC o LCC).
+
+LA BASE (2.10.0, SC-22)
+
+- `thema` (5 columnas): el catálogo de EDItEUR, que la actualización deja vacío.
+- `libro_materia` (4 columnas): esquema (`thema` o `bisac`), código y orden por libro; el orden 1 es la materia principal. CHECK de forma por esquema. Sin clave foránea al catálogo: un catálogo nuevo no puede dejar a un libro sin guardar en silencio.
+- `cargar-catalogo-thema.sh thema-en.json [thema-es.json]` (sudo, aparte de la actualización, una vez por versión de Thema): el JSON de EDItEUR (`CodeList.ThemaCodes.Code[]`). El inglés da los códigos y la versión; el español, opcional, solo los encabezados. Reemplazo todo o nada; no toca los libros: lista los códigos cargados que el catálogo nuevo no tiene, y la ficha los frena al guardar. `publicar.sh` empaqueta el script.
+- BISAC no tiene catálogo: la lista completa exige la licencia de BISG. Se controla la forma: tres letras y seis dígitos.
+
+LA FICHA
+
+Cajas `txtThema` y `txtBisac` en `FMetadatosLibro`, códigos separados por coma, en orden. `FBuscarThema` busca en el catálogo por comienzo de código o por encabezado en inglés o en español (buscador, no árbol; hasta 300 resultados, LIKE con ESCAPE, SC-08); muestra el español y, si falta, el inglés. El código elegido vuelve por `m_MateriaLibro.ThemaElegido`, no por un Public del formulario (RC-GM-13). `txaThemaEncabezados`, de solo lectura, muestra el encabezado de cada código cargado, uno por renglón, en el orden de la caja. La lógica, en `m_MateriaLibro`.
+
+LAS SALIDAS
+
+- Canónico: `subjectset scheme="thema"` y `scheme="bisac"`, en orden.
+- Thoth: `subjects` THEMA y BISAC con `subjectOrdinal` (SC-124).
+
+MEDIDO
+
+La lista Thema v1.7 que bajó Alberto (inglés y español) tiene el formato esperado: 9448 códigos, todos con encabezado en español, idénticos a los de Thoth v1.19.0 (GV-252). El portugués no se publica aparte: la página lleva al inglés. EDItEUR dice que la lista es gratuita, con licencia permisiva y sin registro.
+
+**Relaciones:** vinculo:SC-124,vinculo:SC-22,vinculo:SC-23,vinculo:SC-08,vinculo:RC-GM-13,vinculo:GV-252
+
+**PENDIENTE:** Verificar los términos completos de la licencia de EDItEUR para distribuir el catálogo dentro del paquete; hoy se baja aparte.
+
+### SC-126 — Un ISBN por formato, la regla de la Cámara del Libro: el impreso y el PDF de pantalla comparten isbn_impreso, el EPUB lleva isbn_epub; encuadernación en la ficha (esquema 2.11.0)
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / Gambas 3.22 / LuaLaTeX / Saxon-HE 12.5 / Linux Mint, probado por Alberto con l-THOTH; esquema probado en el contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 13/12/2026). Criterio: lo que dice la regla, no la costumbre de las editoriales. El formulario de la Cámara Argentina del Libro pide un ISBN por tipo de salida y no distingue el libro impreso del PDF de pantalla: comparten uno. El EPUB lleva el suyo.
+
+LA BASE (2.11.0, SC-22)
+
+- `libros_md.isbn_electronico` se renombra `isbn_epub`, en su misma posición: ese número ya era el del EPUB. `isbn_impreso` es el del impreso y del PDF.
+- `encuadernacion` ENUM(`rustica`, `tapa_dura`) al final; vacío es sin cargar. `libros_md` pasa de 83 a 84 columnas.
+- `v_web_libro` se recrea desde su propia `VIEW_DEFINITION`, leyendo `isbn_epub` y entregándolo como `isbn_electronico`: el contrato con gbWeb no cambia (SC-83). Frena si otra vista usa la columna vieja (GV-169).
+- No corrige números: lista los libros con el mismo ISBN en los dos campos y los que tienen el del EPUB sin el impreso.
+
+CADA SALIDA
+
+- Canónico: `biblioid class="isbn" role="print"` (impreso y PDF) y `role="epub"`; `bibliomisc role="encuadernacion"`.
+- PDF: `pdfisbn` y `pdfidentifier` usan `\gbisbn`, el del impreso; `\gbisbnelectronico` sale del preámbulo.
+- EPUB: `urn:isbn` con `isbn_epub`; en créditos, «ISBN (EPUB)» y «ISBN (impreso y PDF)».
+- Primeras (SC-25): `{isbn_impreso}` y `{isbn_digital}`, este desde `isbn_epub`.
+- HTML: «ISBN (impreso y PDF)» y «ISBN (EPUB)».
+- Crossref (SC-108): `print` el impreso, `electronic` el del EPUB.
+- Thoth (SC-124): PAPERBACK o HARDBACK según la encuadernación (sin cargar, PAPERBACK con aviso) y PDF con el ISBN del impreso; EPUB con el suyo; HTML sin ISBN. El PDF va solo si hay `url-descarga-pdf`. Thoth acepta el compartido (GV-252): aviso.
+- El JSON de GitHub del proyecto emite `isbn_epub` e `isbn_electronico` con el mismo valor, para los flujos viejos.
+- Validaciones: el ISBN esperado en el PDF es `isbn_impreso`. Informe LIB-01, con `isbn_epub`.
+
+FRENO EN TODAS LAS SALIDAS
+
+ISBN del impreso igual al del EPUB: es un error de carga.
+
+PROBADO
+
+Por Alberto en Mint con l-THOTH (impreso 978-987-00-0081-5, EPUB 978-987-00-0082-2, rústica): canónico, PDF (`prism:isbn` del impreso, GV-101), EPUB, Thoth y Crossref con el número de cada formato. La 2.11.0 en el contenedor: aplicar, el freno por otra vista, la vuelta atrás y la segunda corrida.
+
+**Relaciones:** vinculo:SC-22,vinculo:SC-25,vinculo:SC-83,vinculo:SC-108,vinculo:SC-124,vinculo:GV-169,vinculo:GV-101,vinculo:GV-252
+
+**PENDIENTE:** Consultar a Thoth si el ISBN compartido entre impreso y PDF trae problemas en ONIX con los distribuidores. gbWeb rotula «electrónico» al ISBN del EPUB.
+
+### SC-127 — Financiamiento estructurado del libro y de la pieza: libro_financiamiento y capitulo_financiamiento con el molde del artículo, un diálogo compartido y el biblioset del canónico (esquema 2.12.0)
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / Gambas 3.22 / Saxon-HE 12.5 / jing / Crossref 5.4.0 / Linux Mint, aplicado por Alberto; gbc3 3.19 y MySQL en el contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 13/12/2026, orden de C: financiamiento primero).
+
+LA BASE (2.12.0, SC-22)
+
+- `libro_financiamiento` y `capitulo_financiamiento` (7 columnas cada una), con el molde de `articulo_financiamiento`: id, dueño, orden, financiador, identificador, tipo de identificador (`ror` o `funder_id`) y número de proyecto. UNIQUE por dueño y orden; FK en cascada; CHECK: identificador y tipo juntos, orden desde 1, nombre no vacío.
+- Los campos de texto `capitulos.financiamiento` y `numero_proyecto` pasan a la tabla y se borran (`capitulos` de 78 a 76). Pasa solo la forma que escribía la ficha: «Nombre» o «Nombre (https://ror.org/0xxxxxxxx)», y un número de proyecto sin «;». Otra forma FRENA y se lista. `funding_statement` queda: es la prosa que se imprime.
+- La vuelta atrás repone las columnas con el primer financiador.
+
+LA APLICACIÓN
+
+- `m_Financiamiento`: carga, edición, validación y guardado del libro y de la pieza. El guardado reemplaza todo en una transacción (SC-73). Reusa `CFinanciamientoArticulo` y los controles de `m_Articulo` (aviso, normalización y tipos de identificador).
+- `FFinanciamiento`: diálogo modal compartido, con la grilla de la ficha del artículo. La lista en edición vuelve por `m_Financiamiento.FinanciamientoEnEdicion`, no por un Public del formulario (RC-GM-13).
+- En las fichas, un botón y un resumen de solo lectura.
+
+LAS SALIDAS
+
+- Canónico (`m_XML.FinanciamientoXML`, en el libro y en la pieza): `biblioset role="financiamiento"` con `orgname` y `biblioid class="other"` de `otherclass` `ror`, `funder-id` o `numero-proyecto`. Valida contra el RNG.
+- Thoth (SC-124): `fundings` con el orden de claves del cliente de Thoth (GV-252). FRENA un ROR o un Funder ID mal formado; sin identificador, aviso.
+- Crossref (SC-108): `fr:program name="fundref"` en el libro y en cada pieza, antes de `ai:program` y de `doi_data`. Valida contra el XSD 5.4.0.
+
+PROBADO
+
+La 2.12.0 en el contenedor: el freno lista las filas con otra forma, pasan las dos formas válidas, la vuelta atrás repone el texto, los CHECK rechazan filas malas, la segunda corrida no hace nada. Canónico válido con jing; JSON de Thoth y XML de Crossref correctos. Aplicado y compilado por Alberto.
+
+**Relaciones:** vinculo:SC-22,vinculo:SC-73,vinculo:RC-GM-13,vinculo:SC-108,vinculo:SC-124,vinculo:GV-252
+
+### SC-128 — Pieza traducida: capitulos.idioma_original y el título original con su subtítulo; el título traducido de capítulo era herencia de la revista y se retira (esquemas 2.9.0 y 2.10.0)
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / Gambas 3.22 / DocBook 5.2 / Linux Mint, aplicado por Alberto con l-THOTH; esquemas probados en el contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 13/12/2026, «vamos con los cambios»).
+
+EL PROBLEMA
+
+`capitulos.titulo_traducido` venía del artículo de revista, donde el título en otro idioma es para los indexadores. En un libro lo que importa de una pieza traducida es su original: el idioma en que se escribió y su título. Thoth lo pide así: TRANSLATED_FROM lleva solo el idioma de origen.
+
+LA BASE (SC-22)
+
+- 2.9.0: `capitulos.idioma_original`, vacío para lo existente. Vacío es una pieza no traducida. En la ficha, combo con renglón vacío y el control «igual al de la pieza».
+- 2.10.0: `titulo_traducido` se renombra `titulo_original` en su posición; `idioma_titulo_traducido` se borra (el idioma del original es `idioma_original`); `subtitulo_original` al final de `capitulos` y de `libros_md`. FRENA si una pieza tiene un título traducido que no es el original (otro idioma, o sin idioma original).
+
+LAS SALIDAS
+
+- Canónico de la pieza: `bibliomisc role="idioma-capitulo"` e `idioma-original`; el título y el subtítulo originales en `bibliomisc role="titulo-original"` y `subtitulo-original` con el `xml:lang` del original (RC-DB-09).
+- Thoth (SC-124): el título original como título no canónico en su idioma; idioma ORIGINAL, o TRANSLATED_FROM y TRANSLATED_INTO.
+- Junto con la 2.9.0, la biografía corta del autor (`autores.biografia_corta`) va al canónico en `personblurb role="biografia"`, en el capítulo y en el libro.
+
+**Relaciones:** vinculo:RC-DB-09,vinculo:SC-22,vinculo:SC-23,vinculo:SC-28,vinculo:SC-124
+
+**PENDIENTE:** Consultar a Thoth cuál es el título canónico de un capítulo traducido. La biografía: propuesto escribirla en el idioma del libro, sin decidir.
 
 ---
 
@@ -10186,9 +10389,11 @@ CÓMO VERIFICARLO: exiftool sin `-j` une los elementos de una lista con «, », 
 
 Aplicado en la sección 2 de `preambulo-hyperref.tex` y en `ObtenerAutoresLibro` (m_GenerarPDFLibro).
 
-**Relaciones:** apoya:SC-115
+MEDIDO CON l-THOTH (13/12/2026, Alberto en Mint). Desde la 2.11.0 `pdfisbn` toma `\gbisbn`, el ISBN del impreso y del PDF (SC-126): el PDF trae `<prism:isbn>978-987-00-0081-5` y `<prism:doi>10.5555/lthoth.2027`, los de la base.
 
-**PENDIENTE:** Medir pdfisbn (prism:isbn) y pdfdoi (prism:doi) cuando un libro tenga ISBN electrónico y DOI cargados, incluido un DOI con guion bajo: \gbdoi pasa por EscaparTeX. Hecho eso, quitar este pendiente.
+**Relaciones:** apoya:SC-115,vinculo:SC-126
+
+**PENDIENTE:** Medir pdfdoi (prism:doi) con un DOI con guion bajo: \gbdoi pasa por EscaparTeX. Hecho eso, quitar este pendiente.
 
 ### GV-102 — biblatex: refsection=chapter con bibliografía consolidada deja solo el último capítulo, sin aviso
 
@@ -13169,6 +13374,29 @@ POR QUÉ. Dos volcados de días seguidos son casi iguales. gzip mira una ventana
 ELECCIÓN. xz: comprime un poco más que zstd, tarda segundos en segundo plano y es prioridad «standard» en Mint (xz-utils), mientras zstd es «optional».
 
 **Relaciones:** apoya:SC-123
+
+### GV-252 — Thoth v1.19.0: el ISBN no es único, una publicación por tipo y obra, una referencia exige DOI o cita sin estructura, el orden de claves del financiamiento y la lista Thema; xml-to-json conserva el orden de las claves
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Thoth v1.19.0 (código fuente) / Saxon-HE 12.5 / Thema v1.7 / contenedor Ubuntu 24.04; correos de Thoth · **Verificado:** 2026-12
+
+LEÍDO EN EL CÓDIGO FUENTE DE THOTH (etiqueta v1.19.0, clonado en el contenedor el 12 y 13/12/2026)
+
+- `thoth-api/migrations/20250000_v1.0.0/up.sql`: `publication_isbn_idx` es un índice común (`CREATE INDEX`), no UNIQUE, y ninguna migración posterior lo cambia. Dos publicaciones pueden llevar el mismo ISBN: el impreso y el PDF de SC-126 entran.
+- Misma migración: `publication_publication_type_work_id_uniq UNIQUE (publication_type, work_id)`. Una sola publicación de cada tipo por obra: un PAPERBACK, un PDF, un EPUB.
+- Misma migración: `reference_doi_andor_unstructured_citation CHECK ((doi IS NOT NULL) OR (unstructured_citation IS NOT NULL))`. Cada referencia necesita DOI o la cita como texto.
+- `thoth-client/assets/queries.graphql`, `fragment Funding`: `program`, `projectName`, `projectShortname`, `grantNumber` y la institución (`institutionName`, `institutionDoi`, `ror`, `countryCode`). Es el orden en que se escriben los `fundings`.
+- La lista de LocaleCode de la salida se generó desde el enum del mismo código fuente.
+
+MEDIDO EN EL CONTENEDOR (13/12/2026)
+
+- Thema v1.7 de EDItEUR, inglés y español: 9448 códigos, todos con encabezado en español; el conjunto de códigos es idéntico al que acepta Thoth v1.19.0.
+- XSLT 3.0 (Saxon-HE 12.5): un `map` no conserva el orden de las claves al serializarse; `xml-to-json()` sobre la representación XML de JSON de XPath 3.1 lo conserva. Por eso `libro-a-thoth.xsl` escribe así.
+
+DE THOTH (correos de Tobias Steiner, 13/12/2026)
+
+La API va por niveles (los hijos con HAS_CHILD, con los IDs que devuelve cada alta); el reenvío se hace por DOI o por el ID de obra guardado; un update pisa todos los campos, y los subregistros van uno por uno, sin borrar y recrear. Una obra publicada no se borra; una FORTHCOMING sí.
+
+**Relaciones:** apoya:SC-124,apoya:SC-125,apoya:SC-126,apoya:SC-127
 
 ---
 
