@@ -53,9 +53,9 @@
                      NO EXIGE ISBN ÚNICO (publication_isbn_idx NO ES UNIQUE):
                      EL COMPARTIDO VA CON AVISO
 
-  PENDIENTE (DECISIÓN 4, «AL FINAL»): FINANCIAMIENTO DEL LIBRO, REFERENCIAS,
-  PRECIOS Y UBICACIONES DEL IMPRESO. THEMA/BISAC (2.10.0) Y EL ISBN POR
-  FORMATO (2.11.0) YA ESTÁN.
+  PENDIENTE (DECISIÓN 4, «AL FINAL»): REFERENCIAS, PRECIOS Y UBICACIONES DEL
+  IMPRESO. THEMA/BISAC (2.10.0), EL ISBN POR FORMATO (2.11.0) Y EL
+  FINANCIAMIENTO DEL LIBRO Y DE LAS PIEZAS (2.12.0) YA ESTÁN.
 
   ENTRADA: EL CANÓNICO ENSAMBLADO (jats/c-libro-{base}.xml). EL MANIFIESTO
   LLEGA COMO PARÁMETRO (URI). LA SALIDA ES TEXTO: xml-to-json() SOBRE LA
@@ -642,6 +642,7 @@
           <xsl:sequence select="concat('freno&#9;el código BISAC «', normalize-space(.), '» no tiene la forma de tres letras y seis dígitos')"/>
         </xsl:for-each>
         <xsl:sequence select="gbt:verificar-personas($info, 'el libro')"/>
+        <xsl:sequence select="gbt:verificar-financiamiento($info, 'el libro')"/>
         <!-- LAS QUE NO VAN, PARA QUE SE VEA POR QUÉ FALTAN (NO LAS ESTRUCTURALES) -->
         <xsl:for-each select="$todas[not(gbt:va(.))][not(gbt:tipo-pieza(.) = ('portadilla', 'portada', 'creditos', 'colofon'))]">
           <xsl:sequence select="concat('aviso&#9;', gbt:archivo(.), ': no va a Thoth (', gbt:tipo-pieza(.),
@@ -666,6 +667,7 @@
             <xsl:sequence select="concat('aviso&#9;', $archivo, ': su idioma («', gbt:idioma-pieza(.), '») no tiene código en Thoth; va el del libro')"/>
           </xsl:if>
           <xsl:sequence select="gbt:verificar-personas(db:info, $archivo)"/>
+          <xsl:sequence select="gbt:verificar-financiamiento(db:info, $archivo)"/>
         </xsl:for-each>
       </xsl:variable>
 
@@ -912,6 +914,42 @@
         </xsl:if>
       </xsl:for-each>
     </xsl:for-each>
+
+    <!-- FINANCIAMIENTO (2.12.0): UNA FILA POR FINANCIADOR, CON SU IDENTIFICADOR -->
+    <xsl:for-each select="array:flatten($o?fundings)">
+      <xsl:variable name="nombre" select="gbt:j(?institution?institutionName)"/>
+      <xsl:variable name="ror" select="gbt:ror-id(gbt:j(?institution?ror))"/>
+      <xsl:variable name="funder" select="gbt:doi(gbt:j(?institution?institutionDoi))"/>
+      <xsl:sequence select="gbt:reg($g, concat('Financiamiento ', position()),
+          if ($ror != '' and not(gbt:ror-valido($ror))) then 'ERROR'
+          else if ($funder != '' and not(gbt:doi-valido($funder))) then 'ERROR'
+          else if ($ror = '' and $funder = '') then 'AVISO' else 'OK',
+          string-join(($nombre, gbt:j(?grantNumber))[. != ''], ' · '),
+          'ROR o Funder ID', string-join(($ror, $funder)[. != ''], ' '))"/>
+    </xsl:for-each>
+  </xsl:function>
+
+  <!-- LOS CONTROLES DEL FINANCIAMIENTO DE UN info (ESQUEMA 2.12.0): UN ROR
+       O UN FUNDER ID MAL FORMADO FRENA (THOTH LOS VALIDA AL CREAR LA
+       INSTITUCIÓN); SIN IDENTIFICADOR VA, CON AVISO: LA INSTITUCIÓN SE BUSCA
+       POR NOMBRE -->
+  <xsl:function name="gbt:verificar-financiamiento" as="xs:string*">
+    <xsl:param name="info" as="element()"/>
+    <xsl:param name="donde" as="xs:string"/>
+    <xsl:for-each select="$info/db:biblioset[@role = 'financiamiento']">
+      <xsl:variable name="nombre" select="gbt:texto(db:orgname)"/>
+      <xsl:variable name="ror" select="normalize-space(db:biblioid[@otherclass = 'ror'][1])"/>
+      <xsl:variable name="funder" select="gbt:doi(db:biblioid[@otherclass = 'funder-id'][1])"/>
+      <xsl:if test="$ror != '' and not(gbt:ror-valido(gbt:ror-id($ror)))">
+        <xsl:sequence select="concat('freno&#9;', $donde, ': el ROR del financiador ', $nombre, ' (', $ror, ') no tiene la forma de ROR')"/>
+      </xsl:if>
+      <xsl:if test="$funder != '' and not(gbt:doi-valido($funder) and starts-with($funder, '10.13039/'))">
+        <xsl:sequence select="concat('freno&#9;', $donde, ': el Funder ID del financiador ', $nombre, ' (', $funder, ') no es un DOI 10.13039/…')"/>
+      </xsl:if>
+      <xsl:if test="$ror = '' and $funder = ''">
+        <xsl:sequence select="concat('aviso&#9;', $donde, ': el financiador ', $nombre, ' no tiene ROR ni Funder ID: Thoth busca la institución por el nombre')"/>
+      </xsl:if>
+    </xsl:for-each>
   </xsl:function>
 
   <!-- LOS CONTROLES DE LAS PERSONAS DE UN info: ORCID, ROR Y LOS ROLES QUE
@@ -1066,7 +1104,10 @@
               $info/db:subjectset[@scheme = ('area-conocimiento', 'disciplina', 'subdisciplina')]//db:subjectterm)"/>
         </fn:array>
 
-        <fn:array key="fundings"/>
+        <!-- FINANCIAMIENTO DEL LIBRO (libro_financiamiento, 2.12.0) -->
+        <fn:array key="fundings">
+          <xsl:sequence select="gbt:fundings($info)"/>
+        </fn:array>
 
         <!-- LAS PIEZAS -->
         <fn:array key="relations">
@@ -1146,7 +1187,10 @@
         <!-- LAS PALABRAS CLAVE DEL IDIOMA DE LA PIEZA, SI NO LAS PRIMERAS -->
         <xsl:sequence select="gbt:materias(($i/db:keywordset[@xml:lang = $idioma], $i/db:keywordset)[1]/db:keyword, ())"/>
       </fn:array>
-      <fn:array key="fundings"/>
+      <!-- FINANCIAMIENTO DE LA PIEZA (capitulo_financiamiento, 2.12.0) -->
+      <fn:array key="fundings">
+        <xsl:sequence select="gbt:fundings($i)"/>
+      </fn:array>
       <fn:array key="references"/>
     </fn:map>
   </xsl:template>
@@ -1244,6 +1288,32 @@
         </fn:map>
       </xsl:for-each>
     </fn:array>
+  </xsl:function>
+
+  <!-- LOS FINANCIADORES DE UN LIBRO O DE UNA PIEZA (ESQUEMA 2.12.0): UN
+       biblioset role="financiamiento" POR FINANCIADOR, EN SU ORDEN. LAS CLAVES
+       EN EL ORDEN DEL FRAGMENTO Funding DE thoth-client (queries.graphql,
+       v1.19.0). EL ROR VA COMO URL Y EL FUNDER ID COMO DOI CON RESOLVEDOR,
+       COMO EL DOI DE LA OBRA. program, projectName Y projectShortname: SIN
+       DATO EN gbpublisher -->
+  <xsl:function name="gbt:fundings" as="element(fn:map)*">
+    <xsl:param name="i" as="element()?"/>
+    <xsl:for-each select="$i/db:biblioset[@role = 'financiamiento'][gbt:texto(db:orgname) != '']">
+      <xsl:variable name="ror" select="gbt:ror-id(db:biblioid[@otherclass = 'ror'][1])"/>
+      <xsl:variable name="funder" select="gbt:doi(db:biblioid[@otherclass = 'funder-id'][1])"/>
+      <fn:map>
+        <fn:null key="program"/>
+        <fn:null key="projectName"/>
+        <fn:null key="projectShortname"/>
+        <xsl:sequence select="gbt:s('grantNumber', normalize-space(db:biblioid[@otherclass = 'numero-proyecto'][1]))"/>
+        <fn:map key="institution">
+          <xsl:sequence select="gbt:s('institutionName', gbt:texto(db:orgname))"/>
+          <xsl:sequence select="gbt:s('institutionDoi', if ($funder = '') then '' else concat('https://doi.org/', $funder))"/>
+          <xsl:sequence select="gbt:s('ror', if ($ror = '') then '' else concat('https://ror.org/', $ror))"/>
+          <fn:null key="countryCode"/>
+        </fn:map>
+      </fn:map>
+    </xsl:for-each>
   </xsl:function>
 
   <xsl:function name="gbt:publicacion" as="element(fn:map)">

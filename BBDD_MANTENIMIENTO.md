@@ -352,6 +352,20 @@ suyo) y los que tienen electrónico sin impreso (el PDF queda sin ISBN). Escribe
 junto al respaldo un `gbpublisher-volver-2.11.0-*.sql`. Van juntas en todos
 los puestos: `libros_md` pasa de 83 a 84 columnas.
 
+**2.12.0.** Financiamiento estructurado del libro y de cada pieza, con el
+molde de `articulo_financiamiento` de la revista: `libro_financiamiento` y
+`capitulo_financiamiento` (financiador, ROR o Funder ID, número de proyecto,
+en orden desde 1). Los campos de texto `capitulos.financiamiento` y
+`numero_proyecto` pasan a la tabla y se borran; `funding_statement` queda,
+porque es la prosa que se imprime. Pasa solo el texto con la forma que
+escribía la ficha: un financiador, «Nombre» o «Nombre
+(https://ror.org/0xxxxxxxx)», y un número de proyecto sin «;». **Frena** si
+una pieza tiene otra forma, y la lista: se lleva a esa forma o se vacía con la
+aplicación actual, y se vuelve a correr. Escribe junto al respaldo un
+`gbpublisher-volver-2.12.0-*.sql`, que repone las columnas con el primer
+financiador. Van juntas en todos los puestos: `capitulos` pasa de 78 a 76
+columnas.
+
 ---
 
 ## 4. Cuándo conviene rebasear

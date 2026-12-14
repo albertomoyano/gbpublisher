@@ -1,0 +1,348 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_Financiamiento
+' Propósito : El financiamiento estructurado del libro y de cada pieza
+'             (esquema 2.12.0; tablas libro_financiamiento y
+'             capitulo_financiamiento). Usa el molde de la revista: la misma
+'             clase en memoria (CFinanciamientoArticulo, sin declaraciones) y
+'             los mismos controles de m_Articulo (tipos de identificador,
+'             normalización, AvisoFinanciamiento). Lo de cada ficha queda en
+'             memoria hasta que la ficha se guarda (SC-06), y se graba como
+'             reemplazo entero en una transacción (SC-73).
+' Diálogo   : FFinanciamiento edita FinanciamientoEnEdicion, una copia; al
+'             aceptar la copia pasa a la ficha. El valor vuelve por esta
+'             variable de módulo, no por una pública del formulario (RC-GM-13).
+' ============================================
+
+' LO QUE EDITA EL DIÁLOGO: UNA COPIA, PARA QUE «CANCELAR» NO TOQUE NADA
+Public FinanciamientoEnEdicion As CFinanciamientoArticulo
+
+' LO QUE TIENE CADA FICHA, SIN GUARDAR TODAVÍA
+Private $oLibro As New CFinanciamientoArticulo
+Private $oCapitulo As New CFinanciamientoArticulo
+
+' ============================================
+' Función   : Leer
+' Propósito : Los financiadores de un dueño, en su orden
+' Parámetros: sTabla As String — libro_financiamiento | capitulo_financiamiento
+'             sDueno As String — id_libro | id_capitulo
+'             iId As Integer — el id del dueño
+' Retorna   : CFinanciamientoArticulo — lo leído; Null si falló (con mensaje)
+' ============================================
+Private Function Leer(sTabla As String, sDueno As String, iId As Integer) As CFinanciamientoArticulo
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim oFin As New CFinanciamientoArticulo
+  Dim rDatos As Result
+
+  ' --- 2. CONSULTA ---
+  ' EL NOMBRE DE LA TABLA Y DE LA COLUMNA VIENEN DE ESTE MÓDULO, NUNCA DEL USUARIO
+  Try rDatos = m_ConexionBD.mConn.Exec("SELECT financiador, tipo_id, id_financiador, numero_proyecto FROM " &
+    sTabla & " WHERE " & sDueno & " = &1 ORDER BY orden", iId)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer el financiamiento:" & gb.NewLine & Error.Text)
+    Return Null
+  Endif
+
+  ' --- 3. CADA FILA A LA MEMORIA ---
+  ' UN NULL LLEGA COMO CADENA VACÍA (GV-68): ES LO QUE ESPERA LA CLASE
+  For Each rDatos
+    oFin.AgregarFinanciador(rDatos!financiador, rDatos!tipo_id, rDatos!id_financiador, rDatos!numero_proyecto)
+  Next
+
+  Return oFin
+
+End
+
+' ============================================
+' Función   : Copia
+' Propósito : Una copia independiente de los financiadores (sin declaraciones)
+' Parámetros: oFin As CFinanciamientoArticulo — el original
+' Retorna   : CFinanciamientoArticulo — la copia
+' ============================================
+Private Function Copia(oFin As CFinanciamientoArticulo) As CFinanciamientoArticulo
+
+  Dim oNueva As New CFinanciamientoArticulo
+  Dim i As Integer
+
+  For i = 0 To oFin.aFinanciadores.Count - 1
+    oNueva.AgregarFinanciador(oFin.aFinanciadores[i], oFin.aTiposId[i], oFin.aIdsFinanciador[i], oFin.aProyectos[i])
+  Next
+
+  Return oNueva
+
+End
+
+' ============================================
+' Función   : Resumen
+' Propósito : Una línea con los financiadores, para la caja de la ficha
+' Parámetros: oFin As CFinanciamientoArticulo — los financiadores
+' Retorna   : String — «Nombre (proyecto); Nombre»; vacío si no hay
+' ============================================
+Public Function Resumen(oFin As CFinanciamientoArticulo) As String
+
+  Dim aPartes As New String[]
+  Dim sParte As String
+  Dim i As Integer
+
+  For i = 0 To oFin.aFinanciadores.Count - 1
+    sParte = oFin.aFinanciadores[i]
+    If oFin.aProyectos[i] <> "" Then sParte &= " (" & oFin.aProyectos[i] & ")"
+    aPartes.Add(sParte)
+  Next
+
+  Return aPartes.Join("; ")
+
+End
+
+' ============================================
+' Función   : Editar
+' Propósito : Abre el diálogo con una copia; si se acepta, la copia pasa a
+'             ser lo de la ficha
+' Parámetros: oFin As CFinanciamientoArticulo — lo de la ficha
+'             sTitulo As String — el título de la ventana
+' Retorna   : CFinanciamientoArticulo — lo aceptado; Null si se canceló
+' ============================================
+Private Function Editar(oFin As CFinanciamientoArticulo, sTitulo As String) As CFinanciamientoArticulo
+
+  Dim iRespuesta As Integer
+  Dim oAceptado As CFinanciamientoArticulo
+
+  ' --- 1. LA COPIA QUE EDITA EL DIÁLOGO ---
+  FinanciamientoEnEdicion = Copia(oFin)
+  FFinanciamiento.Title = sTitulo
+
+  ' --- 2. EL DIÁLOGO DEVUELVE 1 AL ACEPTAR (Me.Close(1)) ---
+  iRespuesta = FFinanciamiento.ShowModal()
+  If iRespuesta <> 1 Then
+    FinanciamientoEnEdicion = Null
+    Return Null
+  Endif
+
+  ' --- 3. LO ACEPTADO, SOLTANDO LA REFERENCIA DEL MÓDULO ---
+  oAceptado = FinanciamientoEnEdicion
+  FinanciamientoEnEdicion = Null
+  Return oAceptado
+
+End
+
+' ============================================
+' Función   : CargarLibro
+' Propósito : Lee los financiadores del libro y los muestra en su ficha
+' Parámetros: iIdLibro As Integer — el libro
+' Retorna   : Boolean — False si no se pudo leer (con mensaje)
+' ============================================
+Public Function CargarLibro(iIdLibro As Integer) As Boolean
+
+  Dim oFin As CFinanciamientoArticulo
+
+  ' LA CAJA SE VACÍA SIEMPRE: AL CAMBIAR DE PROYECTO NO QUEDA LO DEL ANTERIOR
+  $oLibro = New CFinanciamientoArticulo
+  FMetadatosLibro.txtResumenFinanciamiento.Text = ""
+
+  oFin = Leer("libro_financiamiento", "id_libro", iIdLibro)
+  If Not oFin Then Return False
+  $oLibro = oFin
+  FMetadatosLibro.txtResumenFinanciamiento.Text = Resumen($oLibro)
+  Return True
+
+End
+
+' ============================================
+' Función   : EditarLibro
+' Propósito : El diálogo para los financiadores del libro
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub EditarLibro()
+
+  Dim oFin As CFinanciamientoArticulo
+
+  oFin = Editar($oLibro, "Financiamiento del libro")
+  If Not oFin Then Return
+  $oLibro = oFin
+  FMetadatosLibro.txtResumenFinanciamiento.Text = Resumen($oLibro)
+
+End
+
+' ============================================
+' Función   : ValidarLibro
+' Propósito : El control de m_Articulo sobre los financiadores del libro,
+'             antes de guardar la ficha
+' Parámetros: ninguno
+' Retorna   : Boolean — True si se puede guardar
+' ============================================
+Public Function ValidarLibro() As Boolean
+
+  Return Validar($oLibro, "del libro")
+
+End
+
+' ============================================
+' Función   : GuardarLibro
+' Propósito : Graba los financiadores del libro (reemplazo entero)
+' Parámetros: iIdLibro As Integer — el libro
+' Retorna   : Boolean — False si falló (con mensaje)
+' ============================================
+Public Function GuardarLibro(iIdLibro As Integer) As Boolean
+
+  Return Guardar("libro_financiamiento", "id_libro", iIdLibro, $oLibro)
+
+End
+
+' ============================================
+' Función   : CargarCapitulo
+' Propósito : Lee los financiadores de la pieza y los muestra en su ficha
+' Parámetros: iIdCapitulo As Integer — la pieza
+' Retorna   : Boolean — False si no se pudo leer (con mensaje)
+' ============================================
+Public Function CargarCapitulo(iIdCapitulo As Integer) As Boolean
+
+  Dim oFin As CFinanciamientoArticulo
+
+  VaciarCapitulo()
+  oFin = Leer("capitulo_financiamiento", "id_capitulo", iIdCapitulo)
+  If Not oFin Then Return False
+  $oCapitulo = oFin
+  FMetadatosCapitulos.txtResumenFinanciamiento.Text = Resumen($oCapitulo)
+  Return True
+
+End
+
+' ============================================
+' Función   : VaciarCapitulo
+' Propósito : Olvida los financiadores de la pieza (al limpiar la ficha)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub VaciarCapitulo()
+
+  $oCapitulo = New CFinanciamientoArticulo
+  FMetadatosCapitulos.txtResumenFinanciamiento.Text = ""
+
+End
+
+' ============================================
+' Función   : EditarCapitulo
+' Propósito : El diálogo para los financiadores de la pieza
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub EditarCapitulo()
+
+  Dim oFin As CFinanciamientoArticulo
+
+  oFin = Editar($oCapitulo, "Financiamiento de la pieza")
+  If Not oFin Then Return
+  $oCapitulo = oFin
+  FMetadatosCapitulos.txtResumenFinanciamiento.Text = Resumen($oCapitulo)
+
+End
+
+' ============================================
+' Función   : ValidarCapitulo
+' Propósito : El control de m_Articulo sobre los financiadores de la pieza,
+'             antes de guardar la ficha
+' Parámetros: ninguno
+' Retorna   : Boolean — True si se puede guardar
+' ============================================
+Public Function ValidarCapitulo() As Boolean
+
+  Return Validar($oCapitulo, "de la pieza")
+
+End
+
+' ============================================
+' Función   : GuardarCapitulo
+' Propósito : Graba los financiadores de la pieza (reemplazo entero)
+' Parámetros: iIdCapitulo As Integer — la pieza
+' Retorna   : Boolean — False si falló (con mensaje)
+' ============================================
+Public Function GuardarCapitulo(iIdCapitulo As Integer) As Boolean
+
+  Return Guardar("capitulo_financiamiento", "id_capitulo", iIdCapitulo, $oCapitulo)
+
+End
+
+' ============================================
+' Función   : Validar
+' Propósito : El mismo control que el artículo de la revista (nombre,
+'             identificador con su tipo, ROR con dígito de control, Funder ID
+'             con el prefijo 10.13039/, largos de las columnas)
+' Parámetros: oFin As CFinanciamientoArticulo — los financiadores
+'             sDe As String — «del libro» | «de la pieza», para el mensaje
+' Retorna   : Boolean — True si se puede guardar
+' ============================================
+Private Function Validar(oFin As CFinanciamientoArticulo, sDe As String) As Boolean
+
+  Dim sAviso As String
+
+  sAviso = m_Articulo.AvisoFinanciamiento(oFin)
+  If sAviso = "" Then Return True
+  m_Sonido.sonar("Warning")
+  Message.Warning("Financiamiento " & sDe & ". " & sAviso)
+  Return False
+
+End
+
+' ============================================
+' Función   : Guardar
+' Propósito : Reemplazo entero de los financiadores de un dueño en una
+'             transacción: DELETE y los INSERT van juntos (SC-73)
+' Parámetros: sTabla As String — libro_financiamiento | capitulo_financiamiento
+'             sDueno As String — id_libro | id_capitulo
+'             iId As Integer — el id del dueño
+'             oFin As CFinanciamientoArticulo — los financiadores
+' Retorna   : Boolean — False si falló (con mensaje; nada queda a medias)
+' ============================================
+Private Function Guardar(sTabla As String, sDueno As String, iId As Integer, oFin As CFinanciamientoArticulo) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sError As String
+  Dim i As Integer
+
+  ' --- 2. TRANSACCIÓN ---
+  ' Begin Y Commit EN PAR (COMO m_MateriaLibro). LA CADENA VACÍA ESCRIBE NULL
+  ' (GV-74): tipo_id E id_financiador VAN JUNTOS POR EL CHECK
+  m_ConexionBD.mConn.Begin()
+
+  Try m_ConexionBD.mConn.Exec("DELETE FROM " & sTabla & " WHERE " & sDueno & " = &1", iId)
+  If Error Then sError = Error.Text
+
+  For i = 0 To oFin.aFinanciadores.Count - 1
+    If sError <> "" Then Break
+    ' orden EMPIEZA EN 1: EL CHECK chk_*_orden
+    Try m_ConexionBD.mConn.Exec("INSERT INTO " & sTabla & " (" & sDueno & ", orden, financiador, id_financiador, tipo_id, numero_proyecto) " &
+      "VALUES (&1, &2, &3, &4, &5, &6)",
+      iId, i + 1, Trim(oFin.aFinanciadores[i]), NuloSiVacio(oFin.aIdsFinanciador[i]), NuloSiVacio(oFin.aTiposId[i]), NuloSiVacio(oFin.aProyectos[i]))
+    If Error Then sError = Error.Text
+  Next
+
+  ' --- 3. CONFIRMACIÓN, O NADA A MEDIAS ---
+  ' EL TEXTO DEL ERROR SE GUARDA ANTES: Rollback PUEDE PISAR Error
+  If sError <> "" Then
+    m_ConexionBD.mConn.Rollback()
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo guardar el financiamiento:" & gb.NewLine & sError)
+    Return False
+  Endif
+
+  m_ConexionBD.mConn.Commit()
+  Return True
+
+End
+
+' ============================================
+' Función   : NuloSiVacio
+' Propósito : Null para un texto vacío, que la consulta escribe como NULL
+' Parámetros: sTexto As String — el texto
+' Retorna   : Variant — Null o el texto sin espacios en los bordes
+' ============================================
+Private Function NuloSiVacio(sTexto As String) As Variant
+
+  If Trim(sTexto) = "" Then Return Null
+  Return Trim(sTexto)
+
+End

@@ -1,0 +1,278 @@
+' Gambas class file
+
+' ============================================
+' Formulario : FFinanciamiento
+' Propósito  : Los financiadores del libro o de una pieza (esquema 2.12.0),
+'              con la misma grilla y los mismos campos que la pestaña
+'              «Financiamiento y declaraciones» del artículo de la revista.
+'              Edita m_Financiamiento.FinanciamientoEnEdicion, una copia que
+'              prepara m_Financiamiento.Editar
+' Uso        : 1 ES «ACEPTAR»; 0, «CANCELAR». LO EDITADO VUELVE POR EL
+'              MÓDULO, NO POR UNA Public DEL FORM (RC-GM-13)
+' ============================================
+
+' COLUMNAS DE LA GRILLA (GV-58: CONTEO FIJO)
+Private Const COLUMNAS_FINANCIADORES As Integer = 3
+
+' EL FINANCIADOR ELEGIDO; -1 NINGUNO
+Private $iFinanciador As Integer = -1
+' MIENTRAS SE LLENAN LOS CAMPOS DESDE LA MEMORIA
+Private $bCargando As Boolean
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Aplicar la configuración de botones del marco (SC-20)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Prepara la grilla y el combo, y muestra lo que llegó
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. GRILLA ---
+  With gvFinanciadores
+    .Header = GridView.Horizontal
+    .Columns.Count = COLUMNAS_FINANCIADORES
+    .Columns[0].Title = "Financiador"
+    .Columns[0].Width = 380
+    .Columns[1].Title = "Identificador"
+    .Columns[1].Width = 300
+    .Columns[2].Title = "Proyecto"
+    .Columns[2].Width = 140
+  End With
+
+  ' --- 2. TIPOS DE IDENTIFICADOR: LOS DE LA REVISTA ---
+  cmbTipoIdFinanciador.List = m_Articulo.TiposIdFinanciadorLeyendas()
+
+  ' --- 3. LO QUE LLEGÓ, CON EL PRIMERO ELEGIDO ---
+  $iFinanciador = -1
+  If m_Financiamiento.FinanciamientoEnEdicion.aFinanciadores.Count > 0 Then
+    RedibujarFinanciadores(0)
+  Else
+    RedibujarFinanciadores(-1)
+  Endif
+
+End
+
+' ============================================
+' Función   : RedibujarFinanciadores
+' Propósito : Llena la grilla desde la memoria, que es la fuente, y pone en
+'             los campos el elegido
+' Parámetros: iElegido As Integer — fila a dejar elegida; -1 ninguna
+' Retorna   : nada
+' ============================================
+Private Sub RedibujarFinanciadores(iElegido As Integer)
+
+  Dim oFin As CFinanciamientoArticulo
+  Dim iIndice As Integer
+  Dim i As Integer
+
+  oFin = m_Financiamiento.FinanciamientoEnEdicion
+
+  ' --- 1. GRILLA ---
+  gvFinanciadores.Rows.Count = oFin.aFinanciadores.Count
+  For i = 0 To oFin.aFinanciadores.Count - 1
+    gvFinanciadores[i, 0].Text = oFin.aFinanciadores[i]
+    If oFin.aTiposId[i] = "" Then
+      gvFinanciadores[i, 1].Text = ""
+    Else
+      iIndice = m_Articulo.TiposIdFinanciadorCodigos().Find(oFin.aTiposId[i])
+      gvFinanciadores[i, 1].Text = m_Articulo.TiposIdFinanciadorLeyendas()[Max(iIndice, 0)] & ": " & oFin.aIdsFinanciador[i]
+    Endif
+    gvFinanciadores[i, 2].Text = oFin.aProyectos[i]
+  Next
+
+  ' --- 2. ELEGIDO Y CAMPOS ---
+  If iElegido >= oFin.aFinanciadores.Count Then iElegido = oFin.aFinanciadores.Count - 1
+  $iFinanciador = iElegido
+  If iElegido >= 0 Then gvFinanciadores.Row = iElegido
+  MostrarFinanciador()
+
+End
+
+' ============================================
+' Función   : MostrarFinanciador
+' Propósito : Pone en los campos el financiador elegido; sin financiador, los
+'             vacía y los apaga
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarFinanciador()
+
+  Dim oFin As CFinanciamientoArticulo
+  Dim iIndice As Integer
+  Dim bHabilitados As Boolean
+
+  oFin = m_Financiamiento.FinanciamientoEnEdicion
+  $bCargando = True
+
+  ' --- 1. LOS CAMPOS ---
+  If $iFinanciador < 0 Then
+    txtFinanciador.Text = ""
+    cmbTipoIdFinanciador.Index = 0
+    txtIdFinanciador.Text = ""
+    txtProyectoFinanciador.Text = ""
+  Else
+    txtFinanciador.Text = oFin.aFinanciadores[$iFinanciador]
+    iIndice = m_Articulo.TiposIdFinanciadorCodigos().Find(oFin.aTiposId[$iFinanciador])
+    cmbTipoIdFinanciador.Index = Max(iIndice, 0)
+    txtIdFinanciador.Text = oFin.aIdsFinanciador[$iFinanciador]
+    txtProyectoFinanciador.Text = oFin.aProyectos[$iFinanciador]
+  Endif
+
+  ' --- 2. SE EDITAN SOLO CON UNO ELEGIDO ---
+  bHabilitados = ($iFinanciador >= 0)
+  hbxFinanciador.Enabled = bHabilitados
+  hbxIdFinanciador.Enabled = bHabilitados
+  hbxProyectoFinanciador.Enabled = bHabilitados
+
+  $bCargando = False
+
+End
+
+' ============================================
+' Función   : GuardarFinanciadorEnMemoria
+' Propósito : Pasa los campos al financiador elegido y refresca su fila. El
+'             identificador se normaliza según su tipo (m_Articulo)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub GuardarFinanciadorEnMemoria()
+
+  Dim oFin As CFinanciamientoArticulo
+  Dim sTipo As String
+
+  If $iFinanciador < 0 Or $bCargando Then Return
+  oFin = m_Financiamiento.FinanciamientoEnEdicion
+  sTipo = m_Articulo.TiposIdFinanciadorCodigos()[Max(cmbTipoIdFinanciador.Index, 0)]
+  oFin.aFinanciadores[$iFinanciador] = Trim(txtFinanciador.Text)
+  oFin.aTiposId[$iFinanciador] = sTipo
+  oFin.aIdsFinanciador[$iFinanciador] = m_Articulo.NormalizarIdFinanciador(sTipo, txtIdFinanciador.Text)
+  oFin.aProyectos[$iFinanciador] = Trim(txtProyectoFinanciador.Text)
+  RedibujarFinanciadores($iFinanciador)
+
+End
+
+' ============================================
+' Función   : gvFinanciadores_Click
+' Propósito : Cambia el financiador elegido, guardando antes el anterior
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvFinanciadores_Click()
+
+  Dim iFila As Integer
+
+  iFila = gvFinanciadores.Row
+  If iFila < 0 Or iFila = $iFinanciador Then Return
+  GuardarFinanciadorEnMemoria()
+  $iFinanciador = iFila
+  MostrarFinanciador()
+
+End
+
+' ============================================
+' Función   : btnNuevoFinanciador_Click
+' Propósito : Agrega un financiador vacío al final y lo deja elegido
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnNuevoFinanciador_Click()
+
+  GuardarFinanciadorEnMemoria()
+  m_Financiamiento.FinanciamientoEnEdicion.AgregarFinanciador("", "", "", "")
+  RedibujarFinanciadores(m_Financiamiento.FinanciamientoEnEdicion.aFinanciadores.Count - 1)
+  txtFinanciador.SetFocus()
+
+End
+
+' ============================================
+' Función   : btnQuitarFinanciador_Click
+' Propósito : Quita el financiador elegido (se borra de la base al guardar
+'             la ficha)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnQuitarFinanciador_Click()
+
+  If $iFinanciador < 0 Then Return
+  m_Financiamiento.FinanciamientoEnEdicion.QuitarFinanciador($iFinanciador)
+  RedibujarFinanciadores($iFinanciador)
+
+End
+
+' ============================================
+' Función   : btnSubirFinanciador_Click
+' Propósito : Sube el financiador elegido un lugar
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnSubirFinanciador_Click()
+
+  If $iFinanciador < 0 Then Return
+  GuardarFinanciadorEnMemoria()
+  RedibujarFinanciadores(m_Financiamiento.FinanciamientoEnEdicion.MoverFinanciador($iFinanciador, -1))
+
+End
+
+' ============================================
+' Función   : btnBajarFinanciador_Click
+' Propósito : Baja el financiador elegido un lugar
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnBajarFinanciador_Click()
+
+  If $iFinanciador < 0 Then Return
+  GuardarFinanciadorEnMemoria()
+  RedibujarFinanciadores(m_Financiamiento.FinanciamientoEnEdicion.MoverFinanciador($iFinanciador, 1))
+
+End
+
+' ============================================
+' Función   : btnAceptarFinanciamiento_Click
+' Propósito : Guarda lo último escrito, controla con la regla de la revista y
+'             cierra con 1. Un error deja el diálogo abierto para corregirlo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAceptarFinanciamiento_Click()
+
+  Dim sAviso As String
+
+  ' --- 1. LO ÚLTIMO ESCRITO ---
+  GuardarFinanciadorEnMemoria()
+
+  ' --- 2. EL MISMO CONTROL QUE AL GUARDAR LA FICHA ---
+  sAviso = m_Articulo.AvisoFinanciamiento(m_Financiamiento.FinanciamientoEnEdicion)
+  If sAviso <> "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning(sAviso)
+    Return
+  Endif
+
+  Me.Close(1)
+
+End
+
+' ============================================
+' Función   : btnCancelarFinanciamiento_Click
+' Propósito : Cierra sin tocar lo de la ficha
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCancelarFinanciamiento_Click()
+
+  Me.Close(0)
+
+End

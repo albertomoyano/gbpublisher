@@ -47,6 +47,7 @@
     xmlns="http://www.crossref.org/schema/5.4.0"
     xmlns:jats="http://www.ncbi.nlm.nih.gov/JATS1"
     xmlns:ai="http://www.crossref.org/AccessIndicators.xsd"
+    xmlns:fr="http://www.crossref.org/fundref.xsd"
     exclude-result-prefixes="xs xlink db gbx">
 
   <xsl:output method="xml" encoding="UTF-8" indent="yes"/>
@@ -274,6 +275,12 @@
       </publisher>
     </xsl:for-each>
 
+    <!-- EL FINANCIAMIENTO DEL LIBRO (2.12.0), ANTES DE ai:program (EL ORDEN
+         DE book_metadata EN crossref5.4.0.xsd) -->
+    <xsl:call-template name="fundref">
+      <xsl:with-param name="i" select="$info"/>
+    </xsl:call-template>
+
     <!-- LA LICENCIA DEL LIBRO -->
     <xsl:variable name="licencia" select="normalize-space(($info/db:legalnotice[@role = 'licencia']//db:link/@xlink:href)[1])"/>
     <xsl:if test="$licencia != ''">
@@ -333,6 +340,39 @@
   </xsl:template>
 
   <!-- ==================================================================
+       EL FINANCIAMIENTO (ESQUEMA 2.12.0): fr:program name="fundref", UN
+       fundgroup POR biblioset role="financiamiento", CON EL ror O EL
+       funder_identifier DENTRO DE funder_name, COMO numero-a-crossref.xsl
+       (EL EJEMPLO DE LA GUÍA DE CROSSREF)
+       ================================================================== -->
+  <xsl:template name="fundref">
+    <xsl:param name="i" as="element()?"/>
+    <xsl:variable name="financiadores" select="$i/db:biblioset[@role = 'financiamiento'][gbx:texto(db:orgname) != '']"/>
+    <xsl:if test="$financiadores">
+      <fr:program name="fundref">
+        <xsl:for-each select="$financiadores">
+          <xsl:variable name="ror" select="normalize-space(db:biblioid[@otherclass = 'ror'][1])"/>
+          <xsl:variable name="funder" select="gbx:doi(db:biblioid[@otherclass = 'funder-id'][1])"/>
+          <fr:assertion name="fundgroup">
+            <fr:assertion name="funder_name">
+              <xsl:value-of select="gbx:texto(db:orgname)"/>
+              <xsl:if test="$ror != ''">
+                <fr:assertion name="ror"><xsl:value-of select="$ror"/></fr:assertion>
+              </xsl:if>
+              <xsl:if test="$funder != ''">
+                <fr:assertion name="funder_identifier"><xsl:value-of select="concat('https://doi.org/', $funder)"/></fr:assertion>
+              </xsl:if>
+            </fr:assertion>
+            <xsl:for-each select="db:biblioid[@otherclass = 'numero-proyecto'][normalize-space()]">
+              <fr:assertion name="award_number"><xsl:value-of select="normalize-space(.)"/></fr:assertion>
+            </xsl:for-each>
+          </fr:assertion>
+        </xsl:for-each>
+      </fr:program>
+    </xsl:if>
+  </xsl:template>
+
+  <!-- ==================================================================
        UNA PIEZA CON DOI, EN EL ORDEN DE content_item
        ================================================================== -->
   <xsl:template match="*" mode="pieza">
@@ -360,6 +400,11 @@
           </xsl:if>
         </pages>
       </xsl:if>
+      <!-- EL FINANCIAMIENTO DE LA PIEZA (2.12.0): DESPUÉS DE pages, ANTES DE
+           doi_data (EL ORDEN DE content_item EN crossref5.4.0.xsd) -->
+      <xsl:call-template name="fundref">
+        <xsl:with-param name="i" select="$pi"/>
+      </xsl:call-template>
       <doi_data>
         <doi><xsl:value-of select="gbx:doi($pi/db:biblioid[@class = 'doi'][1])"/></doi>
         <resource><xsl:value-of select="concat($url-libro, 'h-', gbx:archivo(.), '.html')"/></resource>

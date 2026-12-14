@@ -300,6 +300,9 @@ Public Function CargarMetadatosDeLibro() As Boolean
   ' --- 6. MATERIAS THEMA Y BISAC (TABLA libro_materia, 2.10.0) ---
   If Not m_MateriaLibro.Cargar(resultado["id_libro"]) Then Return False
 
+  ' --- 7. FINANCIADORES (TABLA libro_financiamiento, 2.12.0) ---
+  If Not m_Financiamiento.CargarLibro(resultado["id_libro"]) Then Return False
+
   Return True
 
 Catch
@@ -457,6 +460,9 @@ Public Function GuardarMetadatosDeLibro() As Boolean
   ' MATERIAS: LA FORMA DE CADA CÓDIGO (EL CHECK DE libro_materia), SIN
   ' REPETIDOS, Y LOS THEMA EN EL CATÁLOGO (2.10.0)
   If Not m_MateriaLibro.Validar() Then Return False
+
+  ' FINANCIADORES: LA REGLA DE LA REVISTA (m_Articulo.AvisoFinanciamiento, 2.12.0)
+  If Not m_Financiamiento.ValidarLibro() Then Return False
 
   ' CAMPOS NUMÉRICOS: SOLO DÍGITOS (GV-96). ANTES IBAN COMO TEXTO Y UNO CON
   ' PUNTO O COMA LO RECHAZABA MySQL CON UN ERROR DE TIPO
@@ -705,6 +711,10 @@ Public Function GuardarMetadatosDeLibro() As Boolean
     ' TAMBIÉN DESPUÉS DEL LIBRO. REEMPLAZO ENTERO, COMO LOS PUNTOS DE VENTA
     If Not m_MateriaLibro.Guardar(verificacion!id_libro) Then Return False
 
+    ' --- 5.e FINANCIADORES (TABLA libro_financiamiento, 2.12.0) ---
+    ' TAMBIÉN DESPUÉS DEL LIBRO. REEMPLAZO ENTERO (SC-73)
+    If Not m_Financiamiento.GuardarLibro(verificacion!id_libro) Then Return False
+
     m_Sonido.sonar("Info")
     Message.Info("Metadatos de libro guardados correctamente.")
 
@@ -874,9 +884,8 @@ Public Sub CargarMetadatosDeCapitulo(iIdCapitulo As Integer)
     .material_suplementario.Text = CStr(hRes["material_suplementario"])
     .dataset_asociado.Text = CStr(hRes["dataset_asociado"])
 
-    ' FINANCIAMIENTO
-    .financiamiento.Text = CStr(hRes["financiamiento"])
-    .numero_proyecto.Text = CStr(hRes["numero_proyecto"])
+    ' FINANCIAMIENTO: LOS FINANCIADORES LOS CARGA m_Financiamiento AL FINAL
+    ' (capitulo_financiamiento, 2.12.0); LA DECLARACIÓN ES DE LA PIEZA
     .funding_statement.Text = CStr(hRes["funding_statement"])
 
     ' ÉTICA
@@ -921,6 +930,10 @@ Public Sub CargarMetadatosDeCapitulo(iIdCapitulo As Integer)
     .notas_internas.Text = CStr(hRes["notas_internas"])
 
   End With
+
+  ' --- 4. FINANCIADORES (capitulo_financiamiento, 2.12.0) ---
+  ' UN FALLO DE LECTURA YA AVISA: LA FICHA QUEDA CON LA CAJA VACÍA
+  m_Financiamiento.CargarCapitulo(iIdCapitulo)
 
 End
 
@@ -996,6 +1009,9 @@ Public Sub GuardarMetadatosDeCapitulo()
   ' ORIGINAL (esquema 2.10.0)
   If Not m_Idiomas.IdiomaAsignado(FMetadatosCapitulos.titulo_original.Text, FMetadatosCapitulos.idioma_original, "el título original") Then Return
   If Not SubtituloConTitulo(FMetadatosCapitulos.titulo_original, FMetadatosCapitulos.subtitulo_original) Then Return
+
+  ' --- 2f. LOS FINANCIADORES, CON LA REGLA DE LA REVISTA (2.12.0) ---
+  If Not m_Financiamiento.ValidarCapitulo() Then Return
 
     ' --- 3. ABRIR EL REGISTRO EN MODO EDICIÓN ---
     Try $result = m_ConexionBD.mConn.Edit("capitulos", "id_capitulo = " & Str(iIdCap))
@@ -1141,8 +1157,6 @@ Public Sub GuardarMetadatosDeCapitulo()
       $result!dataset_asociado = If(.dataset_asociado.Text <> "", .dataset_asociado.Text, Null)
 
       ' FINANCIAMIENTO
-      $result!financiamiento = If(.financiamiento.Text <> "", .financiamiento.Text, Null)
-      $result!numero_proyecto = If(.numero_proyecto.Text <> "", .numero_proyecto.Text, Null)
       $result!funding_statement = If(.funding_statement.Text <> "", .funding_statement.Text, Null)
 
       ' ÉTICA
@@ -1186,6 +1200,10 @@ Public Sub GuardarMetadatosDeCapitulo()
       Message.Error("Error al guardar capítulo:" & Chr(10) & Error.Text)
       Return
     Endif
+
+    ' --- 6b. FINANCIADORES (capitulo_financiamiento, 2.12.0) ---
+    ' REEMPLAZO ENTERO EN SU TRANSACCIÓN (SC-73), COMO LAS MATERIAS DEL LIBRO
+    If Not m_Financiamiento.GuardarCapitulo(iIdCap) Then Return
 
     ' --- 7. ORDEN DE LOS FINALES: AVISO, NO FRENO ---
     ' SE CONTROLA DESPUÉS DE GUARDAR Y SOBRE TODAS LAS PIEZAS DEL LIBRO: AL

@@ -2605,6 +2605,59 @@ Catch
 
 End Function
 
+' ============================================
+' Función   : FinanciamientoXML
+' Propósito : Los financiadores de un libro o de una pieza (esquema 2.12.0)
+'             como un <biblioset role="financiamiento"> cada uno, en su
+'             orden: <orgname> con el nombre, <biblioid class="other"
+'             otherclass="ror|funder-id"> con el identificador y
+'             otherclass="numero-proyecto" con el número. VALIDADO CONTRA EL
+'             RNG DE DocBook 5.2 (jing). LO LEEN LAS SALIDAS THOTH Y CROSSREF
+' Parámetros: sTabla As String — libro_financiamiento | capitulo_financiamiento
+'             sDueno As String — id_libro | id_capitulo
+'             iId As Integer — el id del dueño
+' Retorna   : String — el fragmento; vacío si no hay financiadores
+' Nota      : SIN Try: UN ERROR DE LA BASE SUBE AL Catch DE QUIEN LLAMA
+'             (GenerarInfoLibroXML, GenerarInfoCapituloXML) Y EL CANÓNICO NO
+'             SE ESCRIBE SIN SU FINANCIAMIENTO
+' ============================================
+Private Function FinanciamientoXML(sTabla As String, sDueno As String, iId As Integer) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim cQ As String = Chr(34)
+  Dim rFin As Result
+  Dim sXML As String
+  Dim sClase As String
+
+  ' --- 2. CONSULTA (LA TABLA Y LA COLUMNA LAS PONE ESTE MÓDULO) ---
+  rFin = m_ConexionBD.mConn.Exec("SELECT financiador, id_financiador, tipo_id, numero_proyecto FROM " &
+    sTabla & " WHERE " & sDueno & " = &1 ORDER BY orden", iId)
+
+  ' --- 3. UN biblioset POR FINANCIADOR ---
+  For Each rFin
+    sXML &= "  <biblioset role=" & cQ & "financiamiento" & cQ & ">" & Chr(10)
+    sXML &= "    <orgname>" & EscaparXML(TrimUTF8(rFin!financiador)) & "</orgname>" & Chr(10)
+    ' EL TIPO NOMBRA EL IDENTIFICADOR: ror (URL COMPLETA) O funder-id (DOI)
+    If Not IsNull(rFin!id_financiador) Then
+      If rFin!tipo_id = "ror" Then
+        sClase = "ror"
+      Else
+        sClase = "funder-id"
+      Endif
+      sXML &= "    <biblioid class=" & cQ & "other" & cQ & " otherclass=" & cQ & sClase & cQ & ">" &
+        EscaparXML(TrimUTF8(rFin!id_financiador)) & "</biblioid>" & Chr(10)
+    Endif
+    If Not IsNull(rFin!numero_proyecto) Then
+      sXML &= "    <biblioid class=" & cQ & "other" & cQ & " otherclass=" & cQ & "numero-proyecto" & cQ & ">" &
+        EscaparXML(TrimUTF8(rFin!numero_proyecto)) & "</biblioid>" & Chr(10)
+    Endif
+    sXML &= "  </biblioset>" & Chr(10)
+  Next
+
+  Return sXML
+
+End
+
 ' ==========================================================
 ' FUNCIÓN PÚBLICA: GenerarInfoCapituloXML
 ' ==========================================================
@@ -2635,7 +2688,7 @@ End Function
 '   7.  Clasificaciones (MeSH, DeCS, temática)
 '   8.  Fechas (publicación online, recepción, aceptación, revisión)
 '   9.  Paginación
-'   10. Financiamiento
+'   10. Financiamiento (un biblioset por financiador, 2.12.0)
 '   11. Conflictos de interés
 '   12. Ética
 '   13. Datos asociados
@@ -3339,19 +3392,9 @@ Public Function GenerarInfoCapituloXML(iIdCapitulo As Integer) As Boolean
   ' ==========================================================
   ' BLOQUE 10. FINANCIAMIENTO
   ' ==========================================================
-  If Not IsNull(hCapitulo["financiamiento"]) And
-      Len(TrimUTF8(hCapitulo["financiamiento"])) > 0 Then
-    sXML &= "  <bibliomisc role=" & cQ & "financiamiento" & cQ & ">" &
-      EscaparXML(TrimUTF8(hCapitulo["financiamiento"])) &
-      "</bibliomisc>" & Chr(10)
-  Endif
-
-  If Not IsNull(hCapitulo["numero_proyecto"]) And
-      Len(TrimUTF8(hCapitulo["numero_proyecto"])) > 0 Then
-    sXML &= "  <bibliomisc role=" & cQ & "numero-proyecto" & cQ & ">" &
-      EscaparXML(TrimUTF8(hCapitulo["numero_proyecto"])) &
-      "</bibliomisc>" & Chr(10)
-  Endif
+  ' LOS FINANCIADORES ESTRUCTURADOS (capitulo_financiamiento, 2.12.0); LA
+  ' DECLARACIÓN SIGUE SIENDO UN TEXTO DE LA PIEZA
+  sXML &= FinanciamientoXML("capitulo_financiamiento", "id_capitulo", iIdCapitulo)
 
   If Not IsNull(hCapitulo["funding_statement"]) And
       Len(TrimUTF8(hCapitulo["funding_statement"])) > 0 Then
@@ -3579,6 +3622,7 @@ End Function
 '   10. Área temática, palabras clave, clasificaciones
 '   11. Resumen, descripción, objetivos
 '   12. Acceso, licencia, embargo
+'   12b. Financiamiento (un biblioset por financiador, 2.12.0)
 '   13. URLs (url_libro, oai-pmh, logo)
 '   14. Repositorios de producción y preservación
 '   15. Estilo de cita (CSL)
@@ -4562,6 +4606,11 @@ Public Function GenerarInfoLibroXML(iIdLibro As Integer) As Boolean
         CStr(hLibro["periodo_embargo"]) & "</bibliomisc>" & Chr(10)
     Endif
   Endif
+
+  ' ==========================================================
+  ' BLOQUE 12b. FINANCIAMIENTO (libro_financiamiento, 2.12.0)
+  ' ==========================================================
+  sXML &= FinanciamientoXML("libro_financiamiento", "id_libro", iIdLibro)
 
   ' ==========================================================
   ' BLOQUE 13. URLs
