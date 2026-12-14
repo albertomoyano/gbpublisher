@@ -841,7 +841,7 @@
       </xsl:when>
       <xsl:otherwise>
         <xsl:for-each select="$publicaciones[gbt:j(?isbn) != '']">
-          <xsl:sequence select="gbt:reg($g, concat('ISBN ', gbt:j(?publicationType)),
+          <xsl:sequence select="gbt:reg($g, concat('ISBN ', gbt:formato(gbt:j(?publicationType))),
               if (gbt:isbn-valido(gbt:j(?isbn))) then 'OK' else 'ERROR', gbt:j(?isbn), 'un ISBN-13 válido', '')"/>
         </xsl:for-each>
         <!-- UN ISBN POR FORMATO: EL IMPRESO Y EL PDF COMPARTEN EL SUYO (2.11.0);
@@ -863,7 +863,7 @@
     </xsl:choose>
     <xsl:if test="$es-libro">
       <xsl:sequence select="gbt:reg($g, 'Publicaciones', if (exists($publicaciones)) then 'OK' else 'AVISO',
-          string-join($publicaciones ! gbt:j(?publicationType), ', '), '', '')"/>
+          string-join($publicaciones ! gbt:formato(gbt:j(?publicationType)), ', '), '', '')"/>
     </xsl:if>
 
     <!-- DIRECCIONES Y DATOS DE LA OBRA -->
@@ -1314,6 +1314,21 @@
         </fn:map>
       </fn:map>
     </xsl:for-each>
+  </xsl:function>
+
+  <!-- EL NOMBRE DE UN FORMATO EN EL INFORME DE COMPROBACIÓN: LA LEYENDA ES
+       NUESTRA; ENTRE PARÉNTESIS VA EL VALOR DE THOTH (PublicationType), QUE
+       ES EL QUE LLEVA EL JSON Y NO SE TRADUCE -->
+  <xsl:function name="gbt:formato" as="xs:string">
+    <xsl:param name="tipo" as="xs:string"/>
+    <xsl:variable name="nombre" select="
+        if ($tipo = 'PAPERBACK') then 'impreso, rústica'
+        else if ($tipo = 'HARDBACK') then 'impreso, tapa dura'
+        else if ($tipo = 'PDF') then 'PDF de pantalla'
+        else if ($tipo = 'EPUB') then 'EPUB'
+        else if ($tipo = 'HTML') then 'HTML'
+        else ''"/>
+    <xsl:sequence select="if ($nombre = ('', $tipo)) then $tipo else concat($nombre, ' (', $tipo, ')')"/>
   </xsl:function>
 
   <xsl:function name="gbt:publicacion" as="element(fn:map)">
