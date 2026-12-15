@@ -5,14 +5,15 @@
 # infraestructura: no se personaliza y no se copia a ~/.gbpublisher (SC-11).
 #
 # Decisiones de Alberto del 12/12/2026 (las siete de la salida Thoth):
-#   - gbpublisher NO llama a la API de Thoth: escribe un JSON con la forma de
-#     json::thoth (la obra serializada del exportador de Thoth) y el
-#     importador lo arma Thoth;
+#   - este script escribe un JSON con la forma de json::thoth (la obra
+#     serializada del exportador de Thoth) y no llama a la API. Thoth no
+#     hará importador (Toby, 13/12/2026): el JSON validado lo envía
+#     engine/enviar_thoth.py desde Validar, siempre en FORTHCOMING (SC-124);
 #   - el molde de Crossref (SC-108): EL CONTENIDO SALE DEL CANÓNICO
 #     ENSAMBLADO, que este script ensambla (ensamblar_libro.sh, anidado), y
 #     la misma hoja tiene la plantilla «verificar», que frena o avisa antes
-#     de escribir. Hoy no hay volcado: ningún dato propio de Thoth se guarda
-#     en la base;
+#     de escribir. No hay volcado: este script no guarda nada en la base
+#     (los ID de Thoth los anota el envío en thoth_registro, esquema 2.13.0);
 #   - frenan: un ISBN-13 sin dígito de control válido, un DOI, ORCID o ROR
 #     sin la forma que acepta Thoth, el dígito de control del ORCID, el
 #     resumen corto de más de 350 caracteres, un libro publicado sin fecha y
