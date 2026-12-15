@@ -8,8 +8,9 @@
   src/json/json_thoth.rs, v1.19.0). THOTH NO HACE IMPORTADOR (13/12/2026):
   EL JSON SE VALIDA Y engine/enviar_thoth.py LO RECORRE Y LO ENVÍA POR LA
   API GRAPHQL, SIEMPRE COMO FORTHCOMING (SC-124). LO VALIDADO ES LO ENVIADO.
-  ÚNICO AGREGADO QUE NO ES DE THOTH: gbpPieza EN CADA RELACIÓN, LA CLAVE
-  LOCAL DE LA PIEZA, QUE EL ENVÍO NO MANDA.
+  AGREGADOS QUE NO SON DE THOTH Y EL ENVÍO NO MANDA: gbpPieza EN CADA
+  RELACIÓN, LA CLAVE LOCAL DE LA PIEZA, Y gbpTapa EN EL LIBRO, EL ARCHIVO DE
+  LA TAPA QUE SE SUBE AL CDN SI LA CUENTA TIENE cdnWrite.
 
   DECISIONES DE ALBERTO (12/12/2026):
     - MOLDE SC-108: EL CONTENIDO SALE DEL CANÓNICO ENSAMBLADO; ESTA MISMA HOJA
@@ -56,9 +57,18 @@
                      NO EXIGE ISBN ÚNICO (publication_isbn_idx NO ES UNIQUE):
                      EL COMPARTIDO VA CON AVISO
 
-  PENDIENTE (DECISIÓN 4, «AL FINAL»): REFERENCIAS, PRECIOS Y UBICACIONES DEL
-  IMPRESO. THEMA/BISAC (2.10.0), EL ISBN POR FORMATO (2.11.0) Y EL
-  FINANCIAMIENTO DEL LIBRO Y DE LAS PIEZAS (2.12.0) YA ESTÁN.
+    referencias     (ALBERTO Y TOBY, 15/12/2026) EL TEXTO COMPLETO EN EL
+                     ESTILO DEL LIBRO, TAL COMO LO IMPRIMIÓ biblatex EN LA
+                     PASADA DE PANTALLA (citas.html, SC-57; SIN CSL), EN
+                     unstructuredCitation, Y EL DOI DE LA ENTRADA CUANDO LO
+                     TIENE. BIBLIOGRAFÍA POR CAPÍTULO: CADA PIEZA LAS SUYAS;
+                     CONSOLIDADA: TODAS EN EL LIBRO. EL PARÁMETRO bib_dir ES LA
+                     CARPETA DE ESA PASADA (LA ELIGE generar_thoth_libro.sh);
+                     «verificar» FRENA SI LAS CITAS DEL CANÓNICO Y LAS
+                     ENTRADAS DE citas.html NO SON LAS MISMAS
+
+  PENDIENTE: PRECIOS Y UBICACIONES DEL IMPRESO. THEMA/BISAC (2.10.0), EL ISBN
+  POR FORMATO (2.11.0), EL FINANCIAMIENTO (2.12.0) Y LAS REFERENCIAS YA ESTÁN.
 
   ENTRADA: EL CANÓNICO ENSAMBLADO (jats/c-libro-{base}.xml). EL MANIFIESTO
   LLEGA COMO PARÁMETRO (URI). LA SALIDA ES TEXTO: xml-to-json() SOBRE LA
@@ -74,16 +84,36 @@
     xmlns:fn="http://www.w3.org/2005/xpath-functions"
     xmlns:array="http://www.w3.org/2005/xpath-functions/array"
     xmlns:gbt="urn:gbpublisher:thoth"
-    exclude-result-prefixes="xs xlink db fn array gbt">
+    xmlns:gbc="urn:gbpublisher:codigo"
+    xmlns:gbct="urn:gbpublisher:citas"
+    exclude-result-prefixes="xs xlink db fn array gbt gbc gbct">
 
   <xsl:output method="text" encoding="UTF-8"/>
   <xsl:output name="texto" method="text" encoding="UTF-8"/>
+
+  <!-- LA LECTURA DE citas.html ES LA MISMA DE LAS HOJAS DE HTML Y EPUB
+       (SC-57): LAS MISMAS ENTRADAS, EN EL MISMO ORDEN, UNIDAS POR LA MISMA
+       CLAVE. cita-fragmentos.xsl DECLARA bib_dir -->
+  <xsl:include href="codigo-comun.xsl"/>
+  <xsl:include href="cita-comun.xsl"/>
+  <xsl:include href="cita-fragmentos.xsl"/>
 
   <!-- EL MANIFIESTO DEL LIBRO, COMO URI file://. LO PIDEN «verificar», LA
        RAÍZ Y «comprobar»; «validar» SOLO LEE EL JSON -->
   <xsl:param name="manifiesto" as="xs:string" select="''"/>
   <!-- LA HORA DE LA CORRIDA EN UTC, AAAA-MM-DDThh:mm:ssZ (jsonGeneratedAt) -->
   <xsl:param name="generado" as="xs:string" select="''"/>
+  <!-- EL ESTILO DE CITA DE LA PASADA DE citas.html (\estandar): DICE SI LAS
+       ENTRADAS LLEVAN ETIQUETA [n] (gbct:estilo-numerico) -->
+  <xsl:param name="estilo_cita" as="xs:string" select="''"/>
+
+  <!-- cita-fragmentos.xsl LA EXIGE PARA COMPILAR. EN UNA REFERENCIA NO HAY
+       CITAS: SI APARECE UN ENLACE DE CITA, citas.html NO ES EL ESPERADO -->
+  <xsl:template name="gbct:enlace-cita">
+    <xsl:param name="rid" as="xs:string"/>
+    <xsl:param name="contenido"/>
+    <xsl:message terminate="yes">[libro-a-thoth] una entrada de citas.html trae un enlace de cita (<xsl:value-of select="$rid"/>)</xsl:message>
+  </xsl:template>
 
   <xsl:variable name="book" select="/db:book"/>
   <xsl:variable name="info" select="$book/db:info"/>
@@ -557,6 +587,94 @@
     <xsl:sequence select="gbt:n('tableCount', count($obra//(db:table | db:informaltable)))"/>
   </xsl:function>
 
+  <!-- ==================================================================
+       REFERENCIAS (15/12/2026)
+       ================================================================== -->
+  <!-- LA MARCA DE LA BIBLIOGRAFÍA DE UNA PIEZA EN citas.html: LA SUYA SI
+       TRAE <bibliography> (gbct:marca-bib, COMO EL EPUB); '' SI NO, PORQUE
+       SUS CITAS VAN A LA CONSOLIDADA, QUE ES DEL LIBRO -->
+  <xsl:function name="gbt:marca-pieza" as="xs:string">
+    <xsl:param name="pieza" as="element()"/>
+    <xsl:sequence select="if (exists($pieza//db:bibliography)) then gbct:marca-bib($pieza) else ''"/>
+  </xsl:function>
+
+  <!-- LAS ENTRADAS DE citas.html DE UNA MARCA; VACÍO SIN PASADA O SIN MARCA
+       ('' ES NINGUNA) -->
+  <xsl:function name="gbt:entradas" as="element()*">
+    <xsl:param name="marca" as="xs:string"/>
+    <xsl:sequence select="if (not($gbct:tex4ht) or $marca = '') then ()
+        else gbct:entradas-bib($marca, false(), gbct:estilo-numerico($estilo_cita))"/>
+  </xsl:function>
+
+  <!-- LAS CLAVES CITADAS EN UN ÁMBITO (LA PIEZA, O EL LIBRO ENTERO CON LA
+       CONSOLIDADA), SIN EL PREFIJO cap-N-bib- (gbct:clave) -->
+  <xsl:function name="gbt:claves-citadas" as="xs:string*">
+    <xsl:param name="ambito" as="element()"/>
+    <xsl:sequence select="distinct-values($ambito//db:biblioref ! gbct:clave(@linkend))"/>
+  </xsl:function>
+
+  <!-- EL DOI DE UNA ENTRADA DE BIBLIOGRAFÍA DEL CANÓNICO, SIN https://doi.org/;
+       '' SI NO TIENE -->
+  <xsl:function name="gbt:doi-entrada" as="xs:string">
+    <xsl:param name="entrada" as="element()?"/>
+    <xsl:sequence select="gbt:doi($entrada/db:biblioid[@class = 'doi'][1])"/>
+  </xsl:function>
+
+  <!-- LAS REFERENCIAS DE UNA OBRA: UNA POR ENTRADA DE citas.html, EN EL
+       ORDEN DE biblatex. unstructuredCitation ES EL TEXTO DE LA ENTRADA SIN
+       SU ETIQUETA [n]; EL DOI, EL DE SU biblioentry SI THOTH LO ACEPTA (UNO
+       MAL FORMADO HARÍA FALLAR EL ALTA: VA SIN DOI, CON AVISO EN
+       «verificar»). LAS DEMÁS CLAVES DE json::thoth VAN null -->
+  <xsl:function name="gbt:referencias" as="element(fn:map)*">
+    <xsl:param name="marca" as="xs:string"/>
+    <xsl:param name="fuente" as="element()"/>
+    <xsl:for-each select="gbt:entradas($marca)">
+      <xsl:variable name="clave" select="gbct:clave-entrada(.)"/>
+      <xsl:variable name="doi" select="gbt:doi-entrada(($fuente//db:biblioentry)[gbct:clave(@xml:id) = $clave][1])"/>
+      <fn:map>
+        <fn:number key="referenceOrdinal"><xsl:value-of select="position()"/></fn:number>
+        <xsl:sequence select="gbt:s('doi', if ($doi != '' and gbt:doi-valido($doi)) then concat('https://doi.org/', $doi) else '')"/>
+        <xsl:sequence select="gbt:s('unstructuredCitation', normalize-space(string(.)))"/>
+        <xsl:for-each select="('issn', 'isbn', 'journalTitle', 'articleTitle', 'seriesTitle', 'volumeTitle', 'edition',
+            'author', 'volume', 'issue', 'firstPage', 'componentNumber', 'standardDesignator', 'standardsBodyName',
+            'standardsBodyAcronym', 'publicationDate', 'retrievalDate')">
+          <fn:null key="{.}"/>
+        </xsl:for-each>
+      </fn:map>
+    </xsl:for-each>
+  </xsl:function>
+
+  <!-- LOS CONTROLES DE LAS REFERENCIAS DE UN ÁMBITO: QUE HAYA PASADA DE
+       PANTALLA SI HAY CITAS, QUE LAS ENTRADAS IMPRESAS SEAN LAS CITADAS
+       (SI NO, citas.html ES ANTERIOR A UN CAMBIO DEL TEXTO) Y LOS DOI -->
+  <xsl:function name="gbt:verificar-referencias" as="xs:string*">
+    <xsl:param name="marca" as="xs:string"/>
+    <xsl:param name="ambito" as="element()"/>
+    <xsl:param name="donde" as="xs:string"/>
+    <xsl:variable name="citadas" select="gbt:claves-citadas($ambito)"/>
+    <xsl:variable name="impresas" select="gbt:entradas($marca) ! gbct:clave-entrada(.)"/>
+    <xsl:variable name="faltan" select="$citadas[not(. = $impresas)]"/>
+    <xsl:variable name="sobran" select="$impresas[not(. = $citadas)]"/>
+    <xsl:choose>
+      <xsl:when test="empty($citadas)"/>
+      <xsl:when test="not($gbct:tex4ht)">
+        <xsl:sequence select="concat('freno&#9;', $donde, ': tiene referencias y no hay bibliografía de pantalla: genere antes el EPUB o el HTML del libro')"/>
+      </xsl:when>
+      <xsl:when test="exists($faltan) or exists($sobran)">
+        <xsl:sequence select="concat('freno&#9;', $donde, ': la bibliografía de pantalla no coincide con las citas',
+            if (exists($faltan)) then concat('; faltan ', string-join($faltan, ', ')) else '',
+            if (exists($sobran)) then concat('; sobran ', string-join($sobran, ', ')) else '',
+            ': genere de nuevo el EPUB o el HTML del libro')"/>
+      </xsl:when>
+    </xsl:choose>
+    <xsl:for-each select="$ambito//db:biblioentry[gbct:clave(@xml:id) = $citadas]">
+      <xsl:variable name="doi" select="gbt:doi-entrada(.)"/>
+      <xsl:if test="$doi != '' and not(gbt:doi-valido($doi))">
+        <xsl:sequence select="concat('aviso&#9;', $donde, ': el DOI de la referencia ', gbct:clave(@xml:id), ' (', $doi, ') no tiene la forma 10.NNNN/…: va solo con el texto')"/>
+      </xsl:if>
+    </xsl:for-each>
+  </xsl:function>
+
   <xsl:function name="gbt:n" as="element()">
     <xsl:param name="clave" as="xs:string"/>
     <xsl:param name="valor" as="xs:anyAtomicType?"/>
@@ -662,6 +780,15 @@
         </xsl:for-each>
         <xsl:sequence select="gbt:verificar-personas($info, 'el libro')"/>
         <xsl:sequence select="gbt:verificar-financiamiento($info, 'el libro')"/>
+        <!-- REFERENCIAS DE LA CONSOLIDADA: LAS CITAS DE TODAS LAS PIEZAS QUE NO
+             TIENEN BIBLIOGRAFÍA PROPIA -->
+        <xsl:if test="exists($book//db:bibliography[empty(ancestor::*[matches(@xml:id, '^cap-[0-9]+$')])])">
+          <xsl:sequence select="gbt:verificar-referencias('libro', $book, 'el libro')"/>
+        </xsl:if>
+        <!-- UNA PIEZA QUE NO VA, CON BIBLIOGRAFÍA PROPIA: SUS REFERENCIAS NO LLEGAN -->
+        <xsl:for-each select="$todas[not(gbt:va(.))][gbt:marca-pieza(.) != ''][exists(.//db:biblioref)]">
+          <xsl:sequence select="concat('aviso&#9;', gbt:archivo(.), ': no va a Thoth y sus referencias tampoco')"/>
+        </xsl:for-each>
         <!-- LAS QUE NO VAN, PARA QUE SE VEA POR QUÉ FALTAN (NO LAS ESTRUCTURALES) -->
         <xsl:for-each select="$todas[not(gbt:va(.))][not(gbt:tipo-pieza(.) = ('portadilla', 'portada', 'creditos', 'colofon'))]">
           <xsl:sequence select="concat('aviso&#9;', gbt:archivo(.), ': no va a Thoth (', gbt:tipo-pieza(.),
@@ -687,6 +814,9 @@
           </xsl:if>
           <xsl:sequence select="gbt:verificar-personas(db:info, $archivo)"/>
           <xsl:sequence select="gbt:verificar-financiamiento(db:info, $archivo)"/>
+          <xsl:if test="gbt:marca-pieza(.) != ''">
+            <xsl:sequence select="gbt:verificar-referencias(gbt:marca-pieza(.), ., $archivo)"/>
+          </xsl:if>
         </xsl:for-each>
       </xsl:variable>
 
@@ -934,6 +1064,14 @@
       </xsl:for-each>
     </xsl:for-each>
 
+    <!-- REFERENCIAS: THOTH EXIGE DOI O TEXTO EN CADA UNA -->
+    <xsl:variable name="referencias" select="array:flatten($o?references)"/>
+    <xsl:if test="exists($referencias)">
+      <xsl:variable name="vacias" select="$referencias[gbt:j(?doi) = '' and gbt:j(?unstructuredCitation) = '']"/>
+      <xsl:sequence select="gbt:reg($g, 'Referencias', if (exists($vacias)) then 'ERROR' else 'OK', string(count($referencias)),
+          'DOI o texto en cada una', concat('Con DOI: ', count($referencias[gbt:j(?doi) != ''])))"/>
+    </xsl:if>
+
     <!-- FINANCIAMIENTO (2.12.0): UNA FILA POR FINANCIADOR, CON SU IDENTIFICADOR -->
     <xsl:for-each select="array:flatten($o?fundings)">
       <xsl:variable name="nombre" select="gbt:j(?institution?institutionName)"/>
@@ -1023,6 +1161,12 @@
         <xsl:variable name="tapa" select="tokenize(normalize-space($info/db:mediaobject[@role = 'tapa'][1]//db:imagedata/@fileref), '/')[last()]"/>
         <xsl:sequence select="gbt:s('coverUrl', if ($url-libro != '' and $tapa != '') then concat($url-libro, 'assets/media/', $tapa) else '')"/>
         <xsl:sequence select="gbt:s('coverCaption', gbt:texto($info/db:mediaobject[@role = 'tapa'][1]/db:textobject))"/>
+        <!-- gbpTapa NO ES DE THOTH (COMO gbpPieza): EL ARCHIVO DE LA TAPA,
+             RELATIVO A LA CARPETA DEL PROYECTO, PARA QUE enviar_thoth.py LO
+             SUBA AL CDN SI LA CUENTA TIENE cdnWrite. EL fileref DEL CANÓNICO
+             ES RELATIVO A jats/ -->
+        <xsl:variable name="ref-tapa" select="normalize-space($info/db:mediaobject[@role = 'tapa'][1]//db:imagedata/@fileref)"/>
+        <xsl:sequence select="gbt:s('gbpTapa', if ($ref-tapa = '') then '' else if (starts-with($ref-tapa, '../')) then substring($ref-tapa, 4) else concat('jats/', $ref-tapa))"/>
 
         <!-- TÍTULOS: EL DEL LIBRO, CANÓNICO; EL ORIGINAL DE UNA TRADUCCIÓN, EN SU IDIOMA -->
         <fn:array key="titles">
@@ -1144,7 +1288,12 @@
           </xsl:for-each>
         </fn:array>
 
-        <fn:array key="references"/>
+        <!-- LA BIBLIOGRAFÍA CONSOLIDADA, SI LA HAY: TODA EN EL LIBRO (TOBY, 15/12) -->
+        <fn:array key="references">
+          <xsl:if test="exists($book//db:bibliography[empty(ancestor::*[matches(@xml:id, '^cap-[0-9]+$')])])">
+            <xsl:sequence select="gbt:referencias('libro', $book)"/>
+          </xsl:if>
+        </fn:array>
       </fn:map>
     </xsl:variable>
     <xsl:value-of select="xml-to-json($json, map {'indent': true()})"/>
@@ -1216,7 +1365,12 @@
       <fn:array key="fundings">
         <xsl:sequence select="gbt:fundings($i)"/>
       </fn:array>
-      <fn:array key="references"/>
+      <!-- LA BIBLIOGRAFÍA PROPIA DE LA PIEZA (POR CAPÍTULO) -->
+      <fn:array key="references">
+        <xsl:if test="gbt:marca-pieza(.) != ''">
+          <xsl:sequence select="gbt:referencias(gbt:marca-pieza(.), .)"/>
+        </xsl:if>
+      </fn:array>
     </fn:map>
   </xsl:template>
 

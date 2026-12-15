@@ -15,6 +15,12 @@
 #             - FASE 1: ALTA Y BORRADO. EL REENVÍO CON CAMBIOS (UPDATE CAMPO
 #               POR CAMPO, SIN BORRAR Y RECREAR) ES LA FASE 2: UN LIBRO YA
 #               ENVIADO SE BORRA Y SE VUELVE A ENVIAR.
+#             - ARCHIVOS AL CDN DE THOTH SOLO SI LA CUENTA TIENE cdnWrite
+#               (PLANES PAGOS; EN THOTH OASIS LA TAPA Y LOS ARCHIVOS QUEDAN
+#               POR URL DE LA EDITORIAL, TOBY 15/12/2026). LA TAPA SUBE CON
+#               enviar; EL PDF DE PANTALLA Y EL EPUB, CON subir, QUE ES UN
+#               BOTÓN APARTE: SUBIDOS, EL TEXTO COMPLETO QUEDA PÚBLICO EN EL
+#               CDN AUNQUE LA OBRA SIGA FORTHCOMING (ALBERTO, 15/12/2026).
 # MODOS     : sellos     LA INSTANCIA Y LOS SELLOS QUE EL TOKEN ALCANZA (me)
 #             comprobar  EL ESQUEMA VIVO CONTRA LO QUE ESTE SCRIPT MANDA:
 #                        MUTACIONES, CAMPOS, OBLIGATORIOS Y CADA VALOR DE
@@ -23,8 +29,12 @@
 #                        DOI); DESPUÉS CREA
 #             borrar     BORRA LAS OBRAS DEL LIBRO QUE ANOTÓ EL REGISTRO,
 #                        LOS CAPÍTULOS PRIMERO (BORRAR EL LIBRO NO BORRA SUS
-#                        CAPÍTULOS, TOBY 13/12), SOLO SI SIGUEN FORTHCOMING
+#                        CAPÍTULOS, TOBY 13/12), SOLO SI SIGUEN FORTHCOMING.
+#                        deleteWork BORRA TAMBIÉN SUS ARCHIVOS DEL CDN
+#             subir      SUBE AL CDN DE THOTH LA TAPA, EL PDF DE PANTALLA Y EL
+#                        EPUB DEL LIBRO YA ENVIADO (EXIGE cdnWrite Y DOI)
 # USO       : python3 -I enviar_thoth.py MODO JSON REGISTRO DIARIO ID_LIBRO [SELLO]
+#             python3 -I enviar_thoth.py subir JSON REGISTRO DIARIO ID_LIBRO PDF EPUB
 #             JSON      salidas/thoth/thoth-l-<base>.json
 #             REGISTRO  TSV QUE ESCRIBE GAMBAS DESDE thoth_registro (2.13.0):
 #                       instancia TAB tipo TAB clave TAB thoth_id
@@ -34,6 +44,9 @@
 #                       instancia TAB tipo TAB clave TAB thoth_id TAB alta|baja
 #             ID_LIBRO  libros_md.id_libro
 #             SELLO     EL imprintId (SOLO enviar)
+#             PDF EPUB  RUTAS DE LOS ARCHIVOS (SOLO subir); «-» SI NO HAY
+#             LA TAPA ES EL ARCHIVO QUE NOMBRA gbpTapa EN EL JSON, RELATIVO A
+#             LA CARPETA DEL PROYECTO, QUE ES LA QUE CONTIENE salidas/thoth/
 #             EL SCRIPT NO TOCA LA BASE (SC-13): LEE Y ESCRIBE ARCHIVOS.
 # CONFIG    : ~/.gbpublisher/thoth.conf, MODO 600 (VER probar_thoth.py). EL
 #             TOKEN LO LEE ESTE SCRIPT Y NADIE MÁS: NO PASA POR GAMBAS, NI POR
@@ -44,6 +57,7 @@
 # RETORNA   : 0 TERMINÓ SIN ERRORES; 1 TERMINÓ CON ERRORES (EN LOS
 #             REGISTROS); 2 NO PUDO EMPEZAR (MENSAJE EN stderr)
 # ==============================================================================
+import hashlib
 import json
 import os
 import stat
@@ -83,6 +97,9 @@ CAMPOS = {
     "NewSeries": ["seriesType", "seriesName", "issnPrint", "issnDigital", "seriesUrl"],
     "NewIssue": ["issueOrdinal", "issueNumber"],
     "NewWorkRelation": ["relationType", "relationOrdinal"],
+    # LAS REFERENCIAS: EL TEXTO EN EL ESTILO DEL LIBRO Y EL DOI SI LO HAY
+    # (THOTH EXIGE UNO DE LOS DOS: reference_doi_andor_unstructured_citation)
+    "NewReference": ["referenceOrdinal", "doi", "unstructuredCitation"],
 }
 IDS = {
     "NewWork": ["imprintId"], "NewTitle": ["workId"], "NewAbstract": ["workId"],
@@ -94,6 +111,7 @@ IDS = {
     "NewLocation": ["publicationId"], "NewSeries": ["imprintId"],
     "NewIssue": ["seriesId", "workId"],
     "NewWorkRelation": ["relatorWorkId", "relatedWorkId"],
+    "NewReference": ["workId"],
 }
 # LA MUTACIÓN DE CADA TIPO, EL ID QUE DEVUELVE Y SI LLEVA markupFormat
 MUTACION = {
@@ -113,14 +131,31 @@ MUTACION = {
     "NewSeries": ("createSeries", "seriesId", True),
     "NewIssue": ("createIssue", "issueId", False),
     "NewWorkRelation": ("createWorkRelation", "workRelationId", False),
+    "NewReference": ("createReference", "referenceId", False),
 }
 CONSULTAS = ["me", "work", "workByDoi", "contributor", "contributorsByOrcids",
              "institution", "institutions", "series", "serieses"]
 BAJAS = ["deleteWork"]
+SUBIDAS = ["initFrontcoverFileUpload", "initPublicationFileUpload", "completeFileUpload"]
+# LOS LÍMITES DE THOTH v1.19.0 (thoth-api/src/model/file/policy.rs), EN BYTES:
+# SE CONTROLAN ANTES DE PEDIR LA SESIÓN DE SUBIDA
+KIB, MIB, GIB = 1024, 1024 ** 2, 1024 ** 3
+LIMITES = {"tapa": (50 * KIB, 50 * MIB), "publicacion": (50 * KIB, 5 * GIB)}
+# LO QUE THOTH ACEPTA POR FORMATO: TIPO MIME Y EXTENSIÓN DECLARADOS
+FORMATOS = {"PDF": ("application/pdf", "pdf"), "EPUB": ("application/epub+zip", "epub")}
 
 
 class ErrorThoth(Exception):
     """UN ERROR QUE DEVOLVIÓ THOTH O LA RED, CON SU MENSAJE."""
+
+
+# EL MENSAJE DE THOTH v1.19.0 CUANDO EL SELLO NO TIENE ALMACENAMIENTO
+# (thoth-api/src/storage/mod.rs, StorageConfig::from_imprint): FALTAN EL
+# BUCKET, EL DOMINIO DEL CDN O LA DISTRIBUCIÓN, QUE SOLO CARGA UN
+# SUPERUSUARIO DE THOTH. LLEGA ANTES DE ESCRIBIR NADA EN THOTH
+SIN_ALOJAMIENTO = "not configured for file hosting"
+AVISO_ALOJAMIENTO = ("el sello no tiene almacenamiento de archivos en Thoth "
+                     "(cdnWrite no alcanza; lo configura Thoth)")
 
 
 # ==============================================================================
@@ -392,7 +427,7 @@ def comprobar(thoth, obra, inf):
     for nombre in CONSULTAS:
         inf.reg("Operaciones", "consulta " + nombre, "OK" if nombre in consultas else "ERROR",
                 "está" if nombre in consultas else "no está")
-    for nombre in [m[0] for m in MUTACION.values()] + BAJAS:
+    for nombre in [m[0] for m in MUTACION.values()] + BAJAS + SUBIDAS:
         inf.reg("Operaciones", "mutación " + nombre, "OK" if nombre in mutaciones else "ERROR",
                 "está" if nombre in mutaciones else "no está")
 
@@ -458,6 +493,8 @@ class Envio:
         self.clave_libro = "libro:" + id_libro
         self.sello = sello
         self.editorial = ""
+        self.cdn = False
+        self.raiz = ""
         # LO RESUELTO EN ESTE ENVÍO: UNA PERSONA EN VARIOS CAPÍTULOS SE
         # BUSCA UNA VEZ
         self.personas = {}
@@ -475,13 +512,16 @@ class Envio:
         inf = self.inf
 
         # --- 1. EL SELLO ESTÁ AL ALCANCE DEL TOKEN ---
+        # cdnWrite ES POR EDITORIAL: DICE SI LA TAPA SE SUBE O QUEDA POR URL
         datos = self.t.pedir("query { me { publisherContexts { publisher { publisherId "
-                             "imprints { imprintId imprintName } } } } }")
+                             "imprints { imprintId imprintName } } permissions { cdnWrite } } } }")
         for pc in datos["me"]["publisherContexts"]:
             for i in pc["publisher"]["imprints"]:
                 if i["imprintId"] == self.sello:
                     self.editorial = pc["publisher"]["publisherId"]
-                    inf.reg("Previo", "Sello", "OK", i["imprintName"], self.sello)
+                    self.cdn = bool((pc.get("permissions") or {}).get("cdnWrite"))
+                    inf.reg("Previo", "Sello", "OK", i["imprintName"], self.sello,
+                            "con cdnWrite: la tapa se sube a Thoth" if self.cdn else "sin cdnWrite: la tapa queda por URL")
         if self.editorial == "":
             inf.reg("Previo", "Sello", "ERROR", self.sello, "", "el token no alcanza ese sello")
             return False
@@ -560,6 +600,15 @@ class Envio:
         inf.reg("Envío", "Resultado", "OK", libro, "FORTHCOMING",
                 "completo; el paso a ACTIVE se hace en la web de Thoth")
 
+        # --- 5. LA TAPA, AL FINAL ---
+        # EL LIBRO YA ESTÁ COMPLETO: SI LA TAPA FALLA, SE REINTENTA CON
+        # «Subir archivos», SIN BORRAR NI REENVIAR
+        if self.cdn:
+            tapa(self.t, self.obra, libro, self.raiz, inf, "con «Subir archivos» se vuelve a intentar")
+        else:
+            inf.reg("Libro", "Tapa", "INFO", self.obra.get("coverUrl") or "sin URL", "",
+                    "la cuenta no tiene cdnWrite (Thoth Oasis): la tapa queda por la URL de la editorial")
+
     # ============================================
     # Función   : crear_obra
     # Propósito : Crea una obra en el sello, siempre FORTHCOMING y sin fecha
@@ -576,7 +625,7 @@ class Envio:
     # ============================================
     # Función   : registros
     # Propósito : Los registros de una obra: títulos, resúmenes, idiomas,
-    #             materias, contribuciones, financiamiento y publicaciones
+    #             materias, contribuciones, financiamiento, publicaciones y referencias
     # Parámetros: w As dict — la obra del JSON; wid As str — su workId;
     #             grupo As str
     # Retorna   : None
@@ -621,9 +670,15 @@ class Envio:
             if x.get("prices"):
                 inf.reg(grupo, "Precios " + x["publicationType"], "AVISO", str(len(x["prices"])), "", "los precios todavía no se envían")
 
-        # --- 5. LO QUE TODAVÍA NO VA ---
-        if w.get("references"):
-            inf.reg(grupo, "Referencias", "AVISO", str(len(w["references"])), "", "las referencias todavía no se envían")
+        # --- 5. REFERENCIAS ---
+        # UNA FILA POR OBRA EN EL INFORME, NO UNA POR REFERENCIA: UN LIBRO
+        # PUEDE TENER CIENTOS
+        referencias = w.get("references", [])
+        for x in referencias:
+            self.t.crear("NewReference", x, ids)
+        if referencias:
+            inf.reg(grupo, "Referencias", "OK", str(len(referencias)), "",
+                    "con DOI: " + str(sum(1 for x in referencias if x.get("doi"))))
 
     # ============================================
     # Función   : persona
@@ -747,6 +802,207 @@ class Envio:
         return tid
 
 
+# ==============================================================================
+# 7. ARCHIVOS AL CDN DE THOTH
+# ==============================================================================
+# ============================================
+# Función   : raiz_proyecto
+# Propósito : La carpeta del proyecto, que es la que contiene salidas/thoth/
+#             (donde generar_thoth_libro.sh deja el JSON)
+# Parámetros: ruta_json As str
+# Retorna   : str — la carpeta; "" si el JSON no está en salidas/thoth/
+# ============================================
+def raiz_proyecto(ruta_json):
+    carpeta = os.path.dirname(os.path.abspath(ruta_json))
+    if os.path.basename(carpeta) != "thoth" or os.path.basename(os.path.dirname(carpeta)) != "salidas":
+        return ""
+    return os.path.dirname(os.path.dirname(carpeta))
+
+
+# ============================================
+# Función   : subir_archivo
+# Propósito : Sube un archivo al CDN de Thoth en sus tres pasos: pide la
+#             sesión (init…), manda el archivo por PUT a la URL firmada con
+#             los encabezados que Thoth exige y la cierra
+#             (completeFileUpload), que verifica el archivo y lo pasa a su
+#             lugar definitivo, armado con el DOI de la obra
+# Parámetros: thoth As Thoth; mutacion As str — initFrontcoverFileUpload o
+#             initPublicationFileUpload; tipo As str — su tipo de entrada;
+#             ids As dict — workId o publicationId; ruta As str;
+#             mime As str; extension As str
+# Retorna   : str — la URL del archivo en el CDN
+# ============================================
+def subir_archivo(thoth, mutacion, tipo, ids, ruta, mime, extension):
+    # --- 1. EL SHA-256, QUE THOTH COMPARA AL RECIBIR ---
+    suma = hashlib.sha256()
+    with open(ruta, "rb") as h:
+        for bloque in iter(lambda: h.read(1024 * 1024), b""):
+            suma.update(bloque)
+    datos = dict(ids, declaredMimeType=mime, declaredExtension=extension, declaredSha256=suma.hexdigest())
+
+    # --- 2. LA SESIÓN DE SUBIDA ---
+    sesion = thoth.pedir("mutation($d: " + tipo + "!) { " + mutacion + "(data: $d) { fileUploadId uploadUrl "
+                         "uploadHeaders { name value } } }", {"d": datos})[mutacion]
+
+    # --- 3. EL ARCHIVO, POR PUT A LA URL FIRMADA ---
+    # LA URL FIRMADA LLEVA SU PROPIA AUTORIZACIÓN: EL TOKEN DE THOTH NO VA
+    encabezados = {x["name"]: x["value"] for x in sesion["uploadHeaders"]}
+    encabezados["Content-Length"] = str(os.path.getsize(ruta))
+    with open(ruta, "rb") as h:
+        pedido = urllib.request.Request(sesion["uploadUrl"], data=h, method="PUT", headers=encabezados)
+        try:
+            with urllib.request.urlopen(pedido, timeout=600) as r:
+                r.read()
+        except urllib.error.HTTPError as e:
+            raise ErrorThoth("la subida respondió HTTP " + str(e.code) + ": " + e.read().decode("utf-8", "replace")[:300])
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise ErrorThoth("la subida no llegó: " + str(e))
+
+    # --- 4. EL CIERRE ---
+    hecho = thoth.pedir("mutation($d: CompleteFileUpload!) { completeFileUpload(data: $d) { cdnUrl } }",
+                        {"d": {"fileUploadId": sesion["fileUploadId"]}})
+    return hecho["completeFileUpload"]["cdnUrl"]
+
+
+# ============================================
+# Función   : archivo_valido
+# Propósito : Lo que se controla antes de pedir la sesión: que el archivo
+#             exista, que la extensión sea la que Thoth acepta y que el
+#             tamaño esté dentro de sus límites
+# Parámetros: ruta As str; extensiones As tuple; limite As str — tapa o
+#             publicacion
+# Retorna   : str — "" si sirve; si no, el motivo
+# ============================================
+def archivo_valido(ruta, extensiones, limite):
+    if ruta == "" or not os.path.isfile(ruta):
+        return "no está el archivo"
+    if os.path.splitext(ruta)[1].lower().lstrip(".") not in extensiones:
+        return "Thoth solo acepta " + " o ".join(extensiones)
+    minimo, maximo = LIMITES[limite]
+    tam = os.path.getsize(ruta)
+    if tam < minimo or tam > maximo:
+        return "pesa " + str(tam) + " bytes; Thoth acepta de " + str(minimo) + " a " + str(maximo)
+    return ""
+
+
+# ============================================
+# Función   : tapa
+# Propósito : Sube la tapa del libro: el archivo que nombra gbpTapa, el
+#             mismo de la URL de tapa y del EPUB. Thoth reemplaza coverUrl
+#             por la del CDN. Un problema no corta: queda la URL
+# Parámetros: thoth As Thoth; obra As dict; libro As str — workId;
+#             raiz As str — carpeta del proyecto; inf As Informe;
+#             reintento As str — qué hacer si falla
+# Retorna   : bool — True si Thoth respondió que el sello no tiene
+#             almacenamiento (los demás archivos tampoco pueden subir)
+# ============================================
+def tapa(thoth, obra, libro, raiz, inf, reintento):
+    # --- 1. LO QUE SE CONTROLA SIN THOTH ---
+    if not obra.get("doi"):
+        inf.reg("Libro", "Tapa", "AVISO", "sin DOI", "", "Thoth guarda los archivos con el DOI de la obra: la tapa queda por URL")
+        return False
+    relativa = obra.get("gbpTapa") or ""
+    if relativa == "" or raiz == "":
+        inf.reg("Libro", "Tapa", "AVISO", relativa or "sin tapa en el canónico", "",
+                "no se encontró el archivo de la tapa: queda por URL")
+        return False
+    ruta = os.path.join(raiz, relativa)
+    motivo = archivo_valido(ruta, ("jpg", "jpeg"), "tapa")
+    if motivo:
+        inf.reg("Libro", "Tapa", "AVISO", relativa, "JPEG", motivo + ": queda por URL")
+        return False
+
+    # --- 2. LA SUBIDA ---
+    try:
+        url = subir_archivo(thoth, "initFrontcoverFileUpload", "NewFrontcoverFileUpload", {"workId": libro},
+                            ruta, "image/jpeg", os.path.splitext(ruta)[1].lower().lstrip("."))
+    except ErrorThoth as e:
+        # SELLO SIN ALMACENAMIENTO: NO ES UNA FALLA DEL ENVÍO NI SE ARREGLA
+        # REINTENTANDO; LA TAPA SIGUE POR URL
+        if SIN_ALOJAMIENTO in str(e):
+            inf.reg("Libro", "Tapa", "AVISO", "sello sin almacenamiento", "", AVISO_ALOJAMIENTO + ": la tapa queda por URL")
+            return True
+        inf.reg("Libro", "Tapa", "ERROR", str(e)[:300], "", "la tapa no subió; " + reintento)
+        return False
+    inf.reg("Libro", "Tapa", "OK", url, relativa, "subida al CDN de Thoth")
+    return False
+
+
+# ============================================
+# Función   : subir
+# Propósito : Modo subir: la tapa, el PDF de pantalla y el EPUB del libro ya
+#             enviado, al CDN de Thoth. Cada archivo va a su publicación; si
+#             el libro no la tiene (el JSON la arma solo con URL de descarga
+#             o ISBN), se crea con el ISBN que corresponde (SC-126). Thoth
+#             hace canónica la ubicación de su CDN
+# Parámetros: thoth As Thoth; obra As dict; registro As dict;
+#             inf As Informe; id_libro As str; raiz As str; rutas As dict —
+#             PDF y EPUB → ruta ("" si no hay)
+# Retorna   : None
+# ============================================
+def subir(thoth, obra, registro, inf, id_libro, raiz, rutas):
+    # --- 1. EL LIBRO ENVIADO ---
+    libro = registro.get(("obra", "libro:" + id_libro))
+    if not libro:
+        inf.reg("Subir", "Libro", "ERROR", "no enviado", "", "primero «Enviar»: los archivos van a un libro que ya está en Thoth")
+        return
+    w = thoth.buscar("query($i: Uuid!) { work(workId: $i) { workId workStatus doi imprint { publisherId } "
+                     "publications { publicationId publicationType } } }", {"i": libro}, "work")
+    if w is None:
+        inf.reg("Subir", "Libro", "ERROR", libro, "", "estaba anotado pero ya no está en Thoth: vuelva a enviar")
+        return
+    inf.reg("Subir", "Libro", "OK", libro, w["workStatus"])
+
+    # --- 2. PERMISO Y DOI ---
+    datos = thoth.pedir("query { me { publisherContexts { publisher { publisherId } permissions { cdnWrite } } } }")
+    cdn = any(pc["publisher"]["publisherId"] == w["imprint"]["publisherId"] and (pc.get("permissions") or {}).get("cdnWrite")
+              for pc in datos["me"]["publisherContexts"])
+    if not cdn:
+        inf.reg("Subir", "Permiso", "ERROR", "sin cdnWrite", "cdnWrite",
+                "la cuenta no puede subir archivos (Thoth Oasis): quedan por URL de la editorial")
+        return
+    if not w.get("doi"):
+        inf.reg("Subir", "DOI", "ERROR", "sin DOI", "", "Thoth guarda los archivos con el DOI de la obra")
+        return
+
+    # --- 3. LA TAPA ---
+    # SI EL SELLO NO TIENE ALMACENAMIENTO, EL PDF Y EL EPUB TAMPOCO SUBEN: NO
+    # SE INTENTAN, ASÍ NO SE CREAN PUBLICACIONES QUE QUEDARÍAN VACÍAS
+    if tapa(thoth, obra, libro, raiz, inf, "vuelva a intentar"):
+        inf.reg("Subir", "Almacenamiento", "ERROR", "sello sin almacenamiento", "", AVISO_ALOJAMIENTO + ": no se subió ningún archivo")
+        return
+
+    # --- 4. EL PDF DE PANTALLA Y EL EPUB ---
+    isbns = {p["publicationType"]: p.get("isbn") for p in obra.get("publications", [])}
+    impreso = isbns.get("PAPERBACK") or isbns.get("HARDBACK")
+    for formato in ("PDF", "EPUB"):
+        mime, extension = FORMATOS[formato]
+        motivo = archivo_valido(rutas[formato], (extension,), "publicacion")
+        if motivo:
+            inf.reg("Archivo " + formato, "Archivo", "AVISO", os.path.basename(rutas[formato]) or "ninguno", "", motivo + ": no se sube")
+            continue
+        # LA PUBLICACIÓN DEL FORMATO: LA QUE ENVIÓ EL JSON O UNA NUEVA
+        pid = next((p["publicationId"] for p in w["publications"] if p["publicationType"] == formato), None)
+        if pid is None:
+            # EL PDF COMPARTE EL ISBN DEL IMPRESO; EL EPUB LLEVA EL SUYO (SC-126)
+            isbn = isbns.get(formato) or (impreso if formato == "PDF" else None)
+            pid = thoth.crear("NewPublication", {"publicationType": formato, "isbn": isbn}, {"workId": libro})
+            inf.reg("Archivo " + formato, "Publicación", "INFO", pid, isbn or "sin ISBN", "creada para alojar el archivo")
+        try:
+            url = subir_archivo(thoth, "initPublicationFileUpload", "NewPublicationFileUpload", {"publicationId": pid},
+                                rutas[formato], mime, extension)
+        except ErrorThoth as e:
+            # SELLO SIN ALMACENAMIENTO (SIN TAPA QUE LO DETECTARA ANTES): EL
+            # OTRO FORMATO TAMPOCO SUBIRÍA
+            if SIN_ALOJAMIENTO in str(e):
+                inf.reg("Subir", "Almacenamiento", "ERROR", "sello sin almacenamiento", "", AVISO_ALOJAMIENTO + ": no se subió ningún archivo")
+                return
+            inf.reg("Archivo " + formato, "Subida", "ERROR", str(e)[:300], "", "no se subió; vuelva a intentar")
+            continue
+        inf.reg("Archivo " + formato, "Subida", "OK", url, os.path.basename(rutas[formato]),
+                "ubicación canónica en Thoth; el texto completo ya es público en el CDN")
+
+
 # ============================================
 # Función   : etiqueta
 # Propósito : El nombre de una pieza en el informe: orden y título corto
@@ -760,7 +1016,7 @@ def etiqueta(r):
 
 
 # ==============================================================================
-# 7. MODO borrar
+# 8. MODO borrar
 # ==============================================================================
 # ============================================
 # Función   : borrar
@@ -809,7 +1065,7 @@ def borrar(thoth, registro, inf, id_libro):
 
 
 # ==============================================================================
-# 8. PRINCIPAL
+# 9. PRINCIPAL
 # ==============================================================================
 # ============================================
 # Función   : main
@@ -819,14 +1075,21 @@ def borrar(thoth, registro, inf, id_libro):
 # ============================================
 def main():
     # --- 1. ARGUMENTOS ---
-    if len(sys.argv) < 6 or sys.argv[1] not in ("sellos", "comprobar", "enviar", "borrar"):
-        sys.stderr.write("Uso: enviar_thoth.py sellos|comprobar|enviar|borrar JSON REGISTRO DIARIO ID_LIBRO [SELLO]\n")
+    if len(sys.argv) < 6 or sys.argv[1] not in ("sellos", "comprobar", "enviar", "borrar", "subir"):
+        sys.stderr.write("Uso: enviar_thoth.py sellos|comprobar|enviar|borrar JSON REGISTRO DIARIO ID_LIBRO [SELLO]\n"
+                         "     enviar_thoth.py subir JSON REGISTRO DIARIO ID_LIBRO PDF EPUB\n")
         return 2
     modo, ruta_json, ruta_registro, ruta_diario, id_libro = sys.argv[1:6]
-    sello = sys.argv[6] if len(sys.argv) > 6 else ""
+    sello = sys.argv[6] if len(sys.argv) > 6 and modo == "enviar" else ""
     if modo == "enviar" and sello == "":
         sys.stderr.write("enviar necesita el sello (imprintId).\n")
         return 2
+    rutas = {}
+    if modo == "subir":
+        if len(sys.argv) < 8:
+            sys.stderr.write("subir necesita las rutas del PDF y del EPUB («-» si no hay).\n")
+            return 2
+        rutas = {"PDF": "" if sys.argv[6] == "-" else sys.argv[6], "EPUB": "" if sys.argv[7] == "-" else sys.argv[7]}
 
     # --- 2. CONFIGURACIÓN Y JSON ---
     try:
@@ -835,7 +1098,7 @@ def main():
         sys.stderr.write(str(e) + "\n")
         return 2
     obra = {}
-    if modo in ("comprobar", "enviar"):
+    if modo in ("comprobar", "enviar", "subir"):
         try:
             with open(ruta_json, encoding="utf-8") as h:
                 obra = json.load(h)
@@ -858,8 +1121,11 @@ def main():
             comprobar(thoth, obra, inf)
         elif modo == "borrar":
             borrar(thoth, registro, inf, id_libro)
+        elif modo == "subir":
+            subir(thoth, obra, registro, inf, id_libro, raiz_proyecto(ruta_json), rutas)
         else:
             envio = Envio(thoth, obra, registro, inf, id_libro, sello)
+            envio.raiz = raiz_proyecto(ruta_json)
             if envio.previo():
                 envio.enviar()
     except ErrorThoth as e:

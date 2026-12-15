@@ -44,6 +44,12 @@
 #      coincide con el canónico se conserva para revisarlo, y llega a Gambas
 #      como código 3.
 #
+# LAS REFERENCIAS (15/12/2026): el texto de cada una es el que imprimió
+# biblatex en la pasada de pantalla (citas.html, SC-57), la del EPUB
+# (tmp/bib/epub-libro) o la del HTML (tmp/bib/html-libro-{base}): se usa la
+# más reciente. Frena si el .bib de esa pasada no es el del proyecto hoy; si
+# las citas del canónico no son las entradas de citas.html, frena la hoja.
+#
 # CÓDIGOS DE SALIDA (comun.sh): 0 generado y comprobado; 3 con avisos; 1 no
 # ============================================================================
 
@@ -108,12 +114,42 @@ fi
 [[ -f "$CANONICO" ]]   || morir "No está el canónico del libro: jats/c-libro-$NOMBRE_BASE.xml"
 [[ -f "$MANIFIESTO" ]] || morir "No está el manifiesto del libro: tmp/manifiesto-libro-$NOMBRE_BASE.xml"
 
-# --- 6. LO QUE FRENA Y LO QUE AVISA ---
+# --- 6. LA BIBLIOGRAFÍA DE PANTALLA, SI EL LIBRO TIENE CITAS ---
+# SIN PASADA NO SE MUERE ACÁ: «verificar» FRENA Y DICE QUÉ PIEZAS LAS TIENEN
+PARAM_CITAS=()
+if grep -q '<biblioref' "$CANONICO"; then
+    paso "buscando la bibliografía de pantalla"
+    DIR_CITAS=""
+    for d in "$DIR_PROYECTO/tmp/bib/epub-libro" "$DIR_PROYECTO/tmp/bib/html-libro-$NOMBRE_BASE"; do
+        [[ -f "$d/citas.html" ]] || continue
+        # LA MÁS RECIENTE DE LAS DOS PASADAS
+        if [[ -z "$DIR_CITAS" || "$d/citas.html" -nt "$DIR_CITAS/citas.html" ]]; then
+            DIR_CITAS="$d"
+        fi
+    done
+    if [[ -n "$DIR_CITAS" ]]; then
+        # EL ESTILO Y EL .bib, COMO LOS DEJÓ preparar_citas_libro.sh EN LA PASADA
+        ESTILO="$(sed -n 's/^\\def\\estandar{\([^}]*\)}.*/\1/p' "$DIR_CITAS/citas-proyecto.tex" 2>/dev/null | head -n 1)"
+        BIB_PASADA="$(sed -n 's/^\\addbibresource{\([^}]*\)}.*/\1/p' "$DIR_CITAS/citas.tex" 2>/dev/null | head -n 1)"
+        BIB_PROYECTO="$(sed -n 's/^\\def\\gbarchivobib{\([^}]*\)}.*/\1/p' "$DIR_CITAS/citas-proyecto.tex" 2>/dev/null | head -n 1)"
+        [[ -n "$ESTILO" && -n "$BIB_PASADA" && -n "$BIB_PROYECTO" ]] \
+            || morir "La pasada de citas de ${DIR_CITAS#$DIR_PROYECTO/} está incompleta: genere de nuevo el EPUB o el HTML del libro"
+        # LA COPIA DEL .bib DE LA PASADA TIENE QUE SER EL .bib DE HOY: SI NO,
+        # EL TEXTO DE LAS REFERENCIAS SERÍA EL DE ANTES DEL CAMBIO
+        if ! cmp -s "$DIR_CITAS/$BIB_PASADA" "$DIR_PROYECTO/${BIB_PROYECTO#./}"; then
+            morir "La bibliografía (${BIB_PROYECTO#./}) cambió después de la pasada de citas de ${DIR_CITAS#$DIR_PROYECTO/}: genere de nuevo el EPUB o el HTML del libro"
+        fi
+        PARAM_CITAS=(bib_dir="$DIR_CITAS" estilo_cita="$ESTILO")
+        ok "referencias de ${DIR_CITAS#$DIR_PROYECTO/}/citas.html (estilo $ESTILO)"
+    fi
+fi
+
+# --- 6b. LO QUE FRENA Y LO QUE AVISA ---
 paso "verificando el libro y sus piezas"
 # LOS MENSAJES DE java VAN APARTE: EN LOS DATOS SOLO LO QUE ESCRIBE LA HOJA
 errores_saxon="$DIR_PROYECTO/tmp/thoth-libro-verificar.err"
 datos=$(timeout "$TIEMPO_SAXON" java -jar "$RUTA_SAXON" -s:"$CANONICO" -xsl:"$XSL" -it:verificar \
-          manifiesto="file://$MANIFIESTO" 2>"$errores_saxon")
+          manifiesto="file://$MANIFIESTO" "${PARAM_CITAS[@]}" 2>"$errores_saxon")
 if (( $? != 0 )); then
     mostrar_cola "$(cat "$errores_saxon")"
     rm -f "$errores_saxon"
@@ -148,7 +184,7 @@ temporal="$DIR_SALIDA/.thoth-l-$NOMBRE_BASE.json.tmp"
 generado="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 salida=$(timeout "$TIEMPO_SAXON" java -jar "$RUTA_SAXON" \
             -s:"$CANONICO" -xsl:"$XSL" -o:"$crudo" \
-            manifiesto="file://$MANIFIESTO" generado="$generado" 2>&1)
+            manifiesto="file://$MANIFIESTO" generado="$generado" "${PARAM_CITAS[@]}" 2>&1)
 if (( $? != 0 )) || [[ ! -s "$crudo" ]]; then
     rm -f "$crudo"
     mostrar_cola "$salida"
@@ -172,7 +208,7 @@ paso "releyendo el JSON con json-doc()"
 # QUE ESCRIBE LA HOJA
 errores_saxon="$DIR_PROYECTO/tmp/thoth-libro-comprobar.err"
 diferencias=$(timeout "$TIEMPO_SAXON" java -jar "$RUTA_SAXON" -s:"$CANONICO" -xsl:"$XSL" -it:comprobar \
-                manifiesto="file://$MANIFIESTO" json="file://$SALIDA" 2>"$errores_saxon")
+                manifiesto="file://$MANIFIESTO" json="file://$SALIDA" "${PARAM_CITAS[@]}" 2>"$errores_saxon")
 if (( $? != 0 )); then
     mostrar_cola "$(cat "$errores_saxon")"
     rm -f "$errores_saxon"

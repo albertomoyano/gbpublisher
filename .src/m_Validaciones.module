@@ -79,7 +79,8 @@
 '   rbJATS4R, rbDOAJ, rbCrossref, rbThoth, rbRedalyc, rbSciELO, rbPubMed, rbPDF
 '   cmbValidaciones       — «(todos)» y los archivos del tipo elegido
 '   btnValidar            — corre la validación
-'   btnThothComprobar, btnThothEnviar, btnThothBorrar — solo con rbThoth
+'   btnThothComprobar, btnThothEnviar, btnThothSubir, btnThothBorrar — solo
+'                           con rbThoth
 '   btnExportarValidacion — guarda el último resultado como CSV (m_CSV)
 '   txaValidaciones       — progreso, resumen y detalle de la celda elegida
 '   gvValidaciones        — la grilla: Grupo | Comprobación | un archivo por columna
@@ -1261,6 +1262,7 @@ Private Sub MostrarBotonesThoth()
 
   FMain.btnThothComprobar.Visible = ($sTipo = TIPO_THOTH)
   FMain.btnThothEnviar.Visible = ($sTipo = TIPO_THOTH)
+  FMain.btnThothSubir.Visible = ($sTipo = TIPO_THOTH)
   FMain.btnThothBorrar.Visible = ($sTipo = TIPO_THOTH)
 
 End
@@ -1278,6 +1280,7 @@ Private Sub HabilitarBotonesThoth(bHabilitar As Boolean)
   bHabilitar = bHabilitar And ($sTipo = TIPO_THOTH) And (FMain.cmbValidaciones.Count > 0)
   FMain.btnThothComprobar.Enabled = bHabilitar
   FMain.btnThothEnviar.Enabled = bHabilitar
+  FMain.btnThothSubir.Enabled = bHabilitar
   FMain.btnThothBorrar.Enabled = bHabilitar
 
 End
@@ -1373,7 +1376,8 @@ Public Sub ThothEnviar()
   If Message.Question("Enviar «" & sArchivo & "» a Thoth." & gb.NewLine & gb.NewLine &
     "Instancia: " & String.UCase(sInstancia) & " (" & sUrl & ")" & gb.NewLine &
     "Sello: " & sNombreSello & gb.NewLine & gb.NewLine &
-    "Todo va como FORTHCOMING: el paso a ACTIVE se hace en la web de Thoth.",
+    "Todo va como FORTHCOMING: el paso a ACTIVE se hace en la web de Thoth." & gb.NewLine &
+    "Si la cuenta tiene el permiso cdnWrite, la tapa se sube a Thoth; si no, queda por URL.",
     "Enviar", "Cancelar") <> 1 Then Return
 
   ' --- 6. EL SELLO QUEDA ANOTADO PARA LA EDITORIAL ---
@@ -1381,6 +1385,63 @@ Public Sub ThothEnviar()
 
   ' --- 7. ENVÍO ---
   CorrerThoth("enviar", sArchivo, sSello, "Enviando a Thoth")
+
+End
+
+' ============================================
+' Función   : ThothSubir
+' Propósito : Atiende btnThothSubir: sube al CDN de Thoth la tapa, el PDF de
+'             pantalla y el EPUB del libro ya enviado. Es un paso aparte de
+'             Enviar porque, subidos, el texto completo queda público aunque
+'             el libro siga FORTHCOMING (Alberto, 15/12/2026). Exige el
+'             permiso cdnWrite (planes pagos de Thoth; en Thoth Oasis los
+'             archivos quedan por URL de la editorial)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ThothSubir()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sArchivo As String
+  Dim iIdLibro As Integer
+  Dim sPdf As String
+  Dim sEpub As String
+  Dim sLista As String
+
+  ' --- 2. EL JSON Y LOS ARCHIVOS DEL LIBRO ---
+  sArchivo = ArchivoThoth()
+  If sArchivo = "" Then Return
+  iIdLibro = m_XML.ObtenerIdLibro(m_InicioCierre.IdProyectoEnCurso)
+  If iIdLibro = 0 Then Return
+  ' LAS MISMAS RUTAS QUE ABRE EL VISOR: EL PDF ES salidas/pdf/<proyecto>.pdf
+  ' (NO EL PDF/A NI OTRO); EL EPUB, EL NOMBRE QUE SALE DEL TÍTULO
+  sPdf = m_GenerarSalidasLibro.RutaSalidaLibro("pdf", iIdLibro)
+  sEpub = m_GenerarSalidasLibro.RutaSalidaLibro("epub", iIdLibro)
+  If Not Exist(sPdf) Then sPdf = ""
+  If sEpub <> "" Then
+    If Not Exist(sEpub) Then sEpub = ""
+  Endif
+  If sPdf = "" And sEpub = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No hay PDF ni EPUB del libro en salidas/: genérelos antes de subirlos.")
+    Return
+  Endif
+  If sPdf <> "" Then sLista &= "PDF: " & File.Name(sPdf) & gb.NewLine
+  If sEpub <> "" Then sLista &= "EPUB: " & File.Name(sEpub) & gb.NewLine
+
+  ' --- 3. CONFIRMACIÓN: EL TEXTO COMPLETO QUEDA PÚBLICO ---
+  m_Sonido.sonar("Question")
+  If Message.Question("Subir a Thoth los archivos del libro enviado." & gb.NewLine & gb.NewLine &
+    sLista & "Y la tapa, si es JPEG." & gb.NewLine & gb.NewLine &
+    "Subidos, el texto completo queda público en el CDN de Thoth aunque el libro siga FORTHCOMING." & gb.NewLine &
+    "Thoth hace canónica la ubicación de su CDN. Un archivo que ya estaba se reemplaza.",
+    "Subir", "Cancelar") <> 1 Then Return
+
+  ' --- 4. SUBIDA ---
+  ' «-» ES «NO HAY ARCHIVO» PARA EL SCRIPT
+  If sPdf = "" Then sPdf = "-"
+  If sEpub = "" Then sEpub = "-"
+  CorrerThoth("subir", sArchivo, "", "Subiendo archivos a Thoth para", [sPdf, sEpub])
 
 End
 
@@ -1439,14 +1500,15 @@ End
 ' Propósito : Corre engine/enviar_thoth.py en un modo, con el registro
 '             escrito antes y el diario aplicado después, y muestra los
 '             registros en la grilla
-' Parámetros: sModo As String — sellos, comprobar, enviar o borrar
+' Parámetros: sModo As String — sellos, comprobar, enviar, subir o borrar
 '             sArchivo As String — el JSON, en salidas/thoth/
 '             sSello As String — el imprintId (solo enviar)
 '             sVerbo As String — lo que dice el aviso de progreso
+'             aExtra As String[] — argumentos que siguen (subir: PDF y EPUB)
 ' Retorna   : Integer — 0 terminó sin errores; 1 terminó con errores (en la
 '             grilla); otro valor, no pudo correr (ya avisó)
 ' ============================================
-Private Function CorrerThoth(sModo As String, sArchivo As String, sSello As String, sVerbo As String) As Integer
+Private Function CorrerThoth(sModo As String, sArchivo As String, sSello As String, sVerbo As String, Optional aExtra As String[]) As Integer
 
   ' --- 1. INICIALIZACIÓN ---
   Dim sProyecto As String
@@ -1485,6 +1547,7 @@ Private Function CorrerThoth(sModo As String, sArchivo As String, sSello As Stri
   aComando.Add(sProyecto &/ DIARIO_THOTH)
   aComando.Add(CStr(iIdLibro))
   If sSello <> "" Then aComando.Add(sSello)
+  If aExtra Then aComando.Insert(aExtra)
 
   ' --- 4. EJECUCIÓN ---
   $sVerbo = sVerbo
