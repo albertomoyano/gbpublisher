@@ -25,7 +25,9 @@
       COMO CONTRIBUCIÓN (lastName = fullName = EL NOMBRE), CON AVISO;
     - LAS PIEZAS, POR TIPO Y CON AUTORÍA (REVISADO EL 13/12/2026, VER
       tipos-fuera Y tipos-con-identidad); COMO HIJOS (HAS_CHILD) EN EL ORDEN
-      DEL LIBRO. EL CANÓNICO NO TIENE PARTES: VAN TODAS AL MISMO NIVEL.
+      DEL LIBRO. EL CANÓNICO NO TIENE PARTES: VAN TODAS AL MISMO NIVEL;
+    - LAS PARTES VIENEN DEL MANIFIESTO (<partes> E id_parte, 15/12/2026) Y
+      SOLO VAN AL SUMARIO (toc), NO COMO OBRAS (TOBY, 13/12/2026).
 
   CORRESPONDENCIAS:
     tipo-libro       obra_colectiva, compilacion, actas → EDITED_BOOK;
@@ -122,7 +124,7 @@
   <!-- QUÉ PIEZAS VAN (DECISIÓN 7, REVISADA EL 13/12/2026 CON EL CRITERIO DE
        THOTH: VA LO QUE TIENE CONTENIDO E IDENTIDAD PROPIOS; LAS DEDICATORIAS,
        LOS AGRADECIMIENTOS SIN AUTOR Y LOS DIVISORES LLEGAN A CROSSREF, OAPEN Y
-       LOS CATÁLOGOS COMO ÍTEMS SIN CONTENIDO). LAS PARTES NO SON PIEZAS: NO VAN.
+       LOS CATÁLOGOS COMO ÍTEMS SIN CONTENIDO). LAS PARTES NO SON PIEZAS: VAN AL toc (gbt:toc).
        tipos-fuera: NUNCA VAN. tipos-con-identidad: SOLO CON AUTORÍA O DOI
        PROPIOS. EL RESTO DE LOS TIPOS (capitulo, prologo, introduccion,
        apendice...) VA SIEMPRE -->
@@ -492,6 +494,52 @@
     <xsl:sequence select="string(($manif//capitulo[@id_capitulo = substring-after($pieza/@xml:id, 'cap-')]/@nombre_archivo)[1])"/>
   </xsl:function>
 
+  <!-- ============================================
+       Función   : gbt:toc
+       Propósito : EL SUMARIO DEL LIBRO PARA EL CAMPO toc DE THOTH (TEXTO
+                   PLANO; SALE AL ONIX COMO TextContent 04). SIGUE AL SUMARIO
+                   IMPRESO: LAS PIEZAS EN EL ORDEN DEL LIBRO Y CADA PARTE
+                   ANTES DE SU PRIMERA PIEZA, COMO EL PDF (m_GenerarPDFLibro,
+                   APARTADO 7.2). UNA LÍNEA POR RENGLÓN; LA PIEZA DE UNA PARTE
+                   VA SANGRADA CON DOS ESPACIOS. SIN NÚMEROS: LOS CALCULA
+                   LaTeX Y NO ESTÁN EN NINGÚN DATO. EN UN LIBRO COLECTIVO LA
+                   PIEZA LLEVA SUS AUTORES DESPUÉS DE « / » (LA MENCIÓN DE
+                   RESPONSABILIDAD DE LA ISBD)
+       Parámetros: ninguno — LEE $todas Y $manif
+       Retorna   : xs:string — EL SUMARIO; VACÍO SI NO HAY PIEZAS CON TÍTULO
+       ============================================ -->
+  <xsl:variable name="tipos-sin-sumario" select="('portadilla', 'portada', 'creditos', 'colofon', 'dedicatoria')"/>
+  <xsl:function name="gbt:toc" as="xs:string">
+    <xsl:variable name="colectivo" select="gbt:tipo-obra(normalize-space($info/db:bibliomisc[@role = 'tipo-libro'][1])) = 'EDITED_BOOK'"/>
+    <xsl:variable name="lista" select="$todas[not(gbt:tipo-pieza(.) = $tipos-sin-sumario)][gbt:texto(db:info/db:title) != '']"/>
+    <xsl:variable name="lineas" as="xs:string*">
+      <xsl:for-each select="$lista">
+        <xsl:variable name="i" select="position()"/>
+        <xsl:variable name="parte" select="gbt:parte(.)"/>
+        <!-- LA PARTE ABRE CUANDO CAMBIA RESPECTO DE LA PIEZA ANTERIOR -->
+        <xsl:if test="$parte != '' and ($i = 1 or gbt:parte($lista[$i - 1]) != $parte)">
+          <xsl:variable name="p" select="$manif/partes/parte[@id_parte = $parte][1]"/>
+          <xsl:sequence select="string-join((normalize-space($p/@titulo), normalize-space($p/@subtitulo))[. != ''], ': ')"/>
+        </xsl:if>
+        <xsl:variable name="titulo" select="string-join((gbt:texto(db:info/db:title), gbt:texto(db:info/db:subtitle))[. != ''], ': ')"/>
+        <!-- LOS AUTORES DE LA PIEZA: PERSONAS Y CORPORATIVOS, NO EDITORES NI TRADUCTORES -->
+        <xsl:variable name="autores" select="if ($colectivo)
+            then string-join(gbt:contribuyentes(db:info)[gbt:rol(.) = 'AUTHOR'] !
+                (if (gbt:texto(db:orgname) != '') then gbt:texto(db:orgname)
+                 else normalize-space(concat(gbt:texto(db:personname/db:firstname), ' ', gbt:texto(db:personname/db:surname)))), ', ')
+            else ''"/>
+        <xsl:sequence select="concat(if ($parte != '') then '  ' else '', $titulo, if ($autores != '') then concat(' / ', $autores) else '')"/>
+      </xsl:for-each>
+    </xsl:variable>
+    <xsl:sequence select="string-join($lineas, '&#10;')"/>
+  </xsl:function>
+
+  <!-- LA PARTE DE UNA PIEZA (id_parte DEL MANIFIESTO); VACÍO SI NO ESTÁ EN NINGUNA -->
+  <xsl:function name="gbt:parte" as="xs:string">
+    <xsl:param name="pieza" as="element()"/>
+    <xsl:sequence select="string(($manif//capitulo[@id_capitulo = substring-after($pieza/@xml:id, 'cap-')]/@id_parte)[1])"/>
+  </xsl:function>
+
   <xsl:function name="gbt:tipo-obra" as="xs:string">
     <xsl:param name="tipo" as="xs:string"/>
     <xsl:sequence select="
@@ -722,6 +770,15 @@
         <xsl:if test="gbt:texto($info/db:title) = ''">
           <xsl:sequence select="'freno&#9;el libro no tiene título'"/>
         </xsl:if>
+        <!-- EL SUMARIO (toc): UNA PIEZA EN UNA PARTE QUE EL MANIFIESTO NO
+             DECLARA ES UN MANIFIESTO INCOHERENTE; SE FRENA EN LUGAR DE DAR UN
+             SUMARIO SIN ESA PARTE -->
+        <xsl:for-each select="distinct-values($manif/capitulos/capitulo/@id_parte[not(. = $manif/partes/parte/@id_parte)])">
+          <xsl:sequence select="concat('freno&#9;una pieza está en la parte ', ., ', que el manifiesto del libro no declara: vuelva a generar el JSON')"/>
+        </xsl:for-each>
+        <xsl:for-each select="$manif/partes/parte[@id_parte = $manif/capitulos/capitulo/@id_parte][normalize-space(@titulo) = '']">
+          <xsl:sequence select="concat('freno&#9;la parte ', @orden, ' del libro no tiene título: el sumario (toc) la necesita')"/>
+        </xsl:for-each>
         <xsl:if test="gbt:locale($book/@xml:lang) = ''">
           <xsl:sequence select="concat('freno&#9;el idioma principal del libro («', $book/@xml:lang, '») no tiene código en Thoth')"/>
         </xsl:if>
@@ -753,7 +810,7 @@
           <xsl:sequence select="'freno&#9;el libro figura publicado y no tiene fecha completa de publicación: Thoth no acepta una obra publicada sin fecha'"/>
         </xsl:if>
         <xsl:if test="$estado = 'WITHDRAWN'">
-          <xsl:sequence select="'aviso&#9;el libro está descatalogado: Thoth pide la fecha de retiro, que gbpublisher no guarda; cargala en Thoth'"/>
+          <xsl:sequence select="'aviso&#9;el libro está descatalogado: Thoth pide la fecha de retiro, que gbpublisher no guarda; cárguela en Thoth'"/>
         </xsl:if>
         <xsl:variable name="corto" select="gbt:texto($info/db:bibliomisc[@role = 'descripcion'][1])"/>
         <xsl:if test="string-length($corto) gt 350">
@@ -782,7 +839,7 @@
         <xsl:variable name="thema" select="$info/db:subjectset[@scheme = 'thema']//db:subjectterm[normalize-space() != '']"/>
         <xsl:variable name="bisac" select="$info/db:subjectset[@scheme = 'bisac']//db:subjectterm[normalize-space() != '']"/>
         <xsl:if test="empty($thema) and empty($bisac)">
-          <xsl:sequence select="'aviso&#9;sin códigos Thema ni BISAC: cargalos en la ficha del libro (Materias)'"/>
+          <xsl:sequence select="'aviso&#9;sin códigos Thema ni BISAC: cárguelos en la ficha del libro (Materias)'"/>
         </xsl:if>
         <xsl:if test="exists($bisac) and empty($thema)">
           <xsl:sequence select="'aviso&#9;sin código Thema: OAPEN y DOAB lo usan, y Thoth lo prefiere si hay uno solo'"/>
@@ -1182,6 +1239,9 @@
              ES RELATIVO A jats/ -->
         <xsl:variable name="ref-tapa" select="normalize-space($info/db:mediaobject[@role = 'tapa'][1]//db:imagedata/@fileref)"/>
         <xsl:sequence select="gbt:s('gbpTapa', if ($ref-tapa = '') then '' else if (starts-with($ref-tapa, '../')) then substring($ref-tapa, 4) else concat('jats/', $ref-tapa))"/>
+        <!-- EL SUMARIO, CON LAS PARTES (TOBY, 13/12; TARJETA DEL 15/12/2026).
+             LO ESCRIBE gbpublisher: EN EL REENVÍO PISA EL DE LA WEB -->
+        <xsl:sequence select="gbt:s('toc', gbt:toc())"/>
 
         <!-- TÍTULOS: EL DEL LIBRO, CANÓNICO; EL ORIGINAL DE UNA TRADUCCIÓN, EN SU IDIOMA -->
         <fn:array key="titles">

@@ -171,7 +171,7 @@ IFS=$'\t' read -r _ TITULO PIEZAS CONTRIBUCIONES < <(grep $'^libro\t' <<< "$dato
 
 if (( ${#frenos[@]} > 0 )); then
     printf '%s\n' "${frenos[@]}" | sed 's/^/     /'
-    morir "${#frenos[@]} problema(s): corregí los metadatos del libro o de esas piezas"
+    morir "${#frenos[@]} problema(s): corrija los metadatos del libro o de esas piezas"
 fi
 ok "«$TITULO»: ${PIEZAS:-0} pieza(s), ${CONTRIBUCIONES:-0} contribución(es)"
 

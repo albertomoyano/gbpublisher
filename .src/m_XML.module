@@ -4784,7 +4784,11 @@ End Function
 '     - Ruta al info-libro-*.xml correspondiente
 '     - Lista de capítulos con path, nombre_archivo, id_capitulo,
 '       tipo_capitulo — ordenados por prefijo fm/a/bm y dentro
-'       de cada prefijo por nombre_archivo alfabético
+'       de cada prefijo por nombre_archivo alfabético — y el id_parte
+'       de la pieza que está en una parte
+'     - Las partes del libro (partes_libro) con su título y subtítulo
+'       planos. EL CANÓNICO SIGUE PLANO: LAS PARTES VIAJAN SOLO ACÁ
+'       (TARJETA DEL 15/12/2026, SC-124: EL toc DE THOTH)
 '
 ' MOTIVACIÓN DEL DISEÑO:
 '   La lista ordenada permite al XSLT usar xsl:sort para verificación
@@ -4799,8 +4803,9 @@ End Function
 ' ============================================
 ' Función   : GenerarManifiestoLibro
 ' Propósito : Genera el archivo manifiesto XML del libro con la lista
-'             de capítulos en orden fm/a/bm + alfabético, y metadata
-'             del libro necesaria para el XSLT de ensamblado.
+'             de capítulos en orden fm/a/bm + alfabético, las partes del
+'             libro, y metadata del libro necesaria para el XSLT de
+'             ensamblado.
 ' Parámetros: iIdLibro As Integer — id_libro de la BD
 ' Retorna   : Boolean — True si el archivo fue generado exitosamente
 ' ============================================
@@ -4811,6 +4816,7 @@ Public Function GenerarManifiestoLibro(iIdLibro As Integer) As Boolean
 
   Dim hLibro As Result
   Dim hCapitulos As Result
+  Dim hPartes As Result
   Dim sXML As String
   Dim sDirTmp As String
   Dim sFilePath As String
@@ -4821,6 +4827,7 @@ Public Function GenerarManifiestoLibro(iIdLibro As Integer) As Boolean
   Dim sTipoCapitulo As String
   Dim sIdiomaPrincipal As String
   Dim sLugarBiblio As String
+  Dim sSubtituloParte As String
 
   ' --- 1. PREPARAR DIRECTORIO TEMPORAL ---
   sDirTmp = m_InicioCierre.RutaProyectoEnCurso &/ "tmp"
@@ -4880,7 +4887,7 @@ Public Function GenerarManifiestoLibro(iIdLibro As Integer) As Boolean
   ' nombre_archivo IS NOT NULL: EL ABM PERMITE GUARDAR UNA PIEZA SIN NOMBRE, Y
   ' SIN ESTA GUARDA EL MANIFIESTO DECLARARÍA UN «jats/c-.xml»
   Try hCapitulos = m_ConexionBD.mConn.Exec(
-    "SELECT id_capitulo, nombre_archivo, tipo_capitulo " &
+    "SELECT id_capitulo, nombre_archivo, tipo_capitulo, id_parte " &
     "FROM capitulos WHERE id_libro = &1 " &
     "AND nombre_archivo IS NOT NULL " &
     "ORDER BY " & m_OrdenPiezas.ClausulaOrden("nombre_archivo"), iIdLibro)
@@ -4945,12 +4952,48 @@ Public Function GenerarManifiestoLibro(iIdLibro As Integer) As Boolean
     sXML &= "      nombre_archivo=" & cQ &
       EscaparXML(TrimUTF8(hCapitulos["nombre_archivo"])) & cQ & Chr(10)
     sXML &= "      id_capitulo=" & cQ & CStr(hCapitulos["id_capitulo"]) & cQ & Chr(10)
+    ' LA PARTE DE LA PIEZA, SI ESTÁ EN UNA: EL ATRIBUTO FALTA EN LA QUE NO.
+    ' LA PARTE ABRE ANTES DE SU PRIMERA PIEZA, COMO EN EL PDF
+    ' (m_GenerarPDFLibro, APARTADO 7.2)
+    If Not IsNull(hCapitulos["id_parte"]) Then
+      sXML &= "      id_parte=" & cQ & CStr(hCapitulos["id_parte"]) & cQ & Chr(10)
+    Endif
     sXML &= "      tipo_capitulo=" & cQ & EscaparXML(sTipoCapitulo) & cQ & "/>" & Chr(10)
 
     hCapitulos.MoveNext
   Wend
 
   sXML &= "  </capitulos>" & Chr(10)
+
+  ' --- 5b. LAS PARTES DEL LIBRO ---
+  ' VAN TODAS, CON SU orden; QUÉ PIEZA ESTÁ EN CUÁL LO DICE id_parte EN
+  ' <capitulo>. LOS TÍTULOS VAN PLANOS (m_CorteTitulo.Plano, SC-28 Y
+  ' SC-111): EL MANIFIESTO NO COMPONE. LOS LECTORES DEL MANIFIESTO PIDEN
+  ' libro Y capitulos/capitulo POR SU RUTA: ESTE BLOQUE NO LES CAMBIA NADA
+  Try hPartes = m_ConexionBD.mConn.Exec(
+    "SELECT id_parte, orden, titulo, subtitulo FROM partes_libro " &
+    "WHERE id_libro = &1 ORDER BY orden, id_parte", iIdLibro)
+
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("Error al consultar las partes del libro:" & Chr(10) & Error.Text)
+    Return False
+  Endif
+
+  sXML &= "  <partes>" & Chr(10)
+  While hPartes.Available
+    ' EL SUBTÍTULO ES OPCIONAL (NULL EN LA BASE): VACÍO EN EL ATRIBUTO
+    sSubtituloParte = ""
+    If Not IsNull(hPartes["subtitulo"]) Then sSubtituloParte = m_CorteTitulo.Plano(TrimUTF8(hPartes["subtitulo"]))
+    sXML &= "    <parte" & Chr(10)
+    sXML &= "      id_parte=" & cQ & CStr(hPartes["id_parte"]) & cQ & Chr(10)
+    sXML &= "      orden=" & cQ & CStr(hPartes["orden"]) & cQ & Chr(10)
+    sXML &= "      titulo=" & cQ & EscaparXML(m_CorteTitulo.Plano(TrimUTF8(hPartes["titulo"]))) & cQ & Chr(10)
+    sXML &= "      subtitulo=" & cQ & EscaparXML(sSubtituloParte) & cQ & "/>" & Chr(10)
+    hPartes.MoveNext
+  Wend
+  sXML &= "  </partes>" & Chr(10)
+
   sXML &= "</manifiesto-libro>" & Chr(10)
 
   ' --- 6. GRABAR EL ARCHIVO ---

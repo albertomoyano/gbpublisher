@@ -183,9 +183,11 @@ ALIAS = {"widthMm": "widthMm: width(units: MM)", "widthIn": "widthIn: width(unit
 LIMITE = 10000
 # LO QUE MANDA LA WEB DE THOTH (ALBERTO, 15/12/2026): EL CICLO DE VIDA (EXIGE
 # EL PERMISO workLifecycle, QUE gbpublisher NO USA) Y LO QUE gbpublisher NO
-# TIENE (LCCN, OCLC Y NOTAS SOLO EN LA WEB, DECIDIDO POR TARJETA)
+# TIENE (LCCN, OCLC Y NOTAS SOLO EN LA WEB, DECIDIDO POR TARJETA). toc YA NO
+# ESTÁ: DESDE EL 15/12/2026 LO ESCRIBE gbpublisher EN EL LIBRO (EL SUMARIO
+# CON LAS PARTES); LAS PIEZAS NO LO TRAEN Y QUEDAN COMO ESTÁN EN THOTH
 CICLO_VIDA = ["workStatus", "publicationDate", "withdrawnDate"]
-DE_LA_WEB = ["reference", "lccn", "oclc", "generalNote", "bibliographyNote", "toc",
+DE_LA_WEB = ["reference", "lccn", "oclc", "generalNote", "bibliographyNote",
              "resourcesDescription", "pageBreakdown", "audioCount", "videoCount"]
 
 

@@ -1410,17 +1410,18 @@ Probado en el contenedor: el generador sobre una base 2.0.0 escribió los númer
 
 LA 2.7.0 (08/12/2026, SC-120). Agrega `proyectos.dias_plazo` (SMALLINT UNSIGNED NOT NULL DEFAULT 120), el plazo de producción. Aditiva, sobre el molde de la 2.3.0: respaldo verificado, la columna al final, la verificación de que todas las filas quedaron en 120 y la vuelta atrás con `DROP COLUMN`. Exige la 2.6.0. Va junto con la aplicación nueva en todos los puestos: `hEsquema["proyectos"]` pasa de 9 a 10 y la cuenta es exacta. El instalador la toma sola, porque recorre los `actualizar-esquema-2.*.sh` del paquete. Probada por Alberto en Mint.
 
-LA 2.8.0 A LA 2.12.0 (10 A 13/12/2026)
+LA 2.8.0 A LA 2.13.0 (10 A 15/12/2026)
 
 - 2.8.0 (SC-122): las cuatro tablas del trabajo compartido. No toca tablas existentes; antes de la aplicación nueva.
 - 2.9.0 (SC-128): `capitulos.idioma_original`.
 - 2.10.0 (SC-128, SC-125): `titulo_traducido` → `titulo_original` en su posición, se borra `idioma_titulo_traducido`, `subtitulo_original` en `capitulos` y `libros_md` (82 → 83); frena si un título traducido no es el original. Crea `thema` (vacía, se carga con `cargar-catalogo-thema.sh`) y `libro_materia`.
 - 2.11.0 (SC-126): `isbn_electronico` → `isbn_epub` en su posición, `encuadernacion` al final (83 → 84), `v_web_libro` recreada desde su `VIEW_DEFINITION` con el alias viejo; frena si otra vista usa la columna (GV-169).
 - 2.12.0 (SC-127): `libro_financiamiento` y `capitulo_financiamiento`; migra y borra `capitulos.financiamiento` y `numero_proyecto` (78 → 76); frena con un texto de otra forma.
+- 2.13.0 (SC-124): `thoth_registro`, lo enviado a Thoth por instancia (6 columnas, única por instancia, tipo y clave, CHECK del UUID). No toca tablas existentes.
 
 Desde la 2.10.0, un script que renombra o borra escribe junto al respaldo un `gbpublisher-volver-X.Y.Z-*.sql` que deshace solo su cambio, en lugar de restaurar el respaldo entero. De la 2.9.0 en adelante, el script y la aplicación nueva van juntos en todos los puestos: la cuenta de columnas de `hEsquema` es exacta. Probadas en MySQL 8.0.46 (contenedor): aplicar, frenos, vuelta atrás y segunda corrida; aplicadas por Alberto en Mint.
 
-**Relaciones:** vinculo:GV-58,vinculo:GV-63,vinculo:RC-GM-04,vinculo:GV-67,vinculo:SC-26,vinculo:SC-34,vinculo:SC-60,vinculo:SC-71,vinculo:SC-78,vinculo:SC-81,apoya:GV-169,vinculo:SC-83,vinculo:SC-85,vinculo:SC-88,vinculo:SC-90,vinculo:SC-102,vinculo:GV-217,vinculo:SC-104,vinculo:SC-108,apoya:GV-224,apoya:GV-235,vinculo:SC-107,vinculo:SC-107,vinculo:SC-120,vinculo:SC-122,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128
+**Relaciones:** vinculo:GV-58,vinculo:GV-63,vinculo:RC-GM-04,vinculo:GV-67,vinculo:SC-26,vinculo:SC-34,vinculo:SC-60,vinculo:SC-71,vinculo:SC-78,vinculo:SC-81,apoya:GV-169,vinculo:SC-83,vinculo:SC-85,vinculo:SC-88,vinculo:SC-90,vinculo:SC-102,vinculo:GV-217,vinculo:SC-104,vinculo:SC-108,apoya:GV-224,apoya:GV-235,vinculo:SC-107,vinculo:SC-107,vinculo:SC-120,vinculo:SC-122,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128,vinculo:SC-124
 
 ### SC-23 — Vocabularios de metadatos: el catálogo en la base alimenta el formulario, el registro guarda su valor
 
@@ -3622,7 +3623,9 @@ Verona, APA, ISO 690 e IEEE. Los demás estilos siguen con sus hojas hasta que s
 
 REVISTAS (14/11/2026). El mismo camino, sobre el canónico JATS: `jats-a-latex-citas.xsl` (importa la hoja del PDF del artículo y escribe cada grupo como `\gbcita{archivo-n}{comando}`, con la regla de agrupamiento de `cita-jats-comun.xsl`, la misma del PDF), una `refsection` por artículo con su bibliografía, y el «cómo citar» como `\gbcita{archivo-comocitar}` en una `refsection` aparte. `engine/preparar_citas_revista.sh <proyecto> <bib> <carpeta>` lo junta para todo el número desde el volcado y verifica las marcas. Los cinco estilos de revista tienen versión de pantalla: Vancouver por biblatex-vancouver, con `cita-vancouver-html.tex` (la etiqueta «1.», GV-203). Medido con los cinco (mini-test E0): las citas de make4ht son las del PDF. Las hojas del EPUB y del HTML de revista (SC-91, SC-92) toman de `citas.html` las citas, las referencias y el «cómo citar».
 
-**Relaciones:** vinculo:SC-14,vinculo:SC-56,vinculo:SC-31,vinculo:SC-42,vinculo:RF-12,vinculo:GV-102,apoya:GV-23,vinculo:GV-103,vinculo:GV-104,vinculo:SC-58,vinculo:GV-105,vinculo:RF-13,vinculo:RF-14,vinculo:SC-59,vinculo:SC-72,vinculo:SC-89,vinculo:SC-91,vinculo:SC-92,apoya:GV-203
+THOTH (15/12/2026, SC-124). La salida Thoth del libro toma de `citas.html` el texto de cada referencia (`unstructuredCitation`), de la pasada más reciente entre `tmp/bib/epub-libro` y `html-libro-<base>`. Frena si el `.bib` cambió desde esa pasada: hay que volver a generar el EPUB o el HTML.
+
+**Relaciones:** vinculo:SC-14,vinculo:SC-56,vinculo:SC-31,vinculo:SC-42,vinculo:RF-12,vinculo:GV-102,apoya:GV-23,vinculo:GV-103,vinculo:GV-104,vinculo:SC-58,vinculo:GV-105,vinculo:RF-13,vinculo:RF-14,vinculo:SC-59,vinculo:SC-72,vinculo:SC-89,vinculo:SC-91,vinculo:SC-92,apoya:GV-203,vinculo:SC-124
 
 **PENDIENTE:** Implementado y medido en el contenedor con el libro de Duek (132 citas, 113 referencias): el texto de cada cita del HTML y del EPUB es el de citas.html, y las referencias de cada pieza son las mismas y en el mismo orden; los enlaces de cita del EPUB no tienen destinos rotos; vnu sin errores en el HTML; epubcheck 4.2.6 sin errores en el EPUB; bibliografía consolidada simulada (103 referencias) en HTML y EPUB; los cortes de la hoja con un citas.html incompleto. Falta: la prueba en Mint con un libro real; cómo responden los lectores de EPUB a all-small-caps; la fuente del panel de referencias del HTML (GV-104).
 
@@ -7356,9 +7359,9 @@ LA PESTAÑA «Respaldos» DE FSysAdmin
 
 **PENDIENTE:** Verificar en Mint: pkexec lanzado desde la aplicación (agente de polkit de Cinnamon), la pestaña con gb.qt6 (evento Select del TreeView, Expand) y el circuito completo: respaldo del día, primera rotación de los meses viejos, restaurar un día de un mes cerrado.
 
-### SC-124 — Salida Thoth del libro: un JSON con la forma de Thoth desde el canónico, con verificar antes, comprobar después y perfil en Validar; el envío por la API, en diseño
+### SC-124 — Salida Thoth del libro: un JSON con la forma de Thoth desde el canónico, validado en gbpublisher y enviado por la API (alta, reenvío que concilia, archivos y referencias)
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Saxon-HE 12.5 / jing / Thoth v1.19.0 (código fuente) / Linux Mint, probado por Alberto con l-THOTH; gbc3 3.19 y MySQL 8.0.46 en el contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Saxon-HE 12.5 / jing / Thoth v1.19.0 (código fuente e instancia de prueba) / python3 / Linux Mint, probado por Alberto con l-THOTH; gbc3 3.19, MySQL 8.0.46 y un simulador de Thoth en el contenedor Ubuntu 24.04 · **Verificado:** 2026-12
 
 DECISIONES CERRADAS (Alberto, 12 y 13/12/2026), en conversación con Thoth (Tobias Steiner). Solo libros: las revistas no van a Thoth.
 
@@ -7374,7 +7377,7 @@ EL CAMINO: GENERAR, VALIDAR, ENVIAR
 
 CÓMO SE ARMA (molde de SC-108)
 
-- Menú del libro (`m_GenerarSalidasLibro.GenerarThothLibro`) lanza `engine/generar_thoth_libro.sh` (SC-13, SC-53). No hay volcado: ningún dato propio de Thoth se guarda todavía en la base; todo sale del canónico ensamblado y del manifiesto.
+- Menú del libro (`m_GenerarSalidasLibro.GenerarThothLibro`) lanza `engine/generar_thoth_libro.sh` (SC-13, SC-53). No hay volcado: el JSON sale del canónico ensamblado y del manifiesto. Lo enviado a Thoth se anota aparte, en `thoth_registro` (2.13.0), no en las tablas del libro.
 - `xslt/libro-a-thoth.xsl` tiene cuatro entradas: `verificar` (TSV de frenos y avisos, antes de transformar; un freno no genera el JSON), la raíz (el JSON), `comprobar` (relee el JSON escrito con `json-doc()` y lo contrasta con el canónico) y `validar` (el perfil Thoth de la solapa de validaciones, `validar_sabor.sh thoth`: lee solo el JSON). Las funciones de regla son las mismas en las cuatro (SC-75).
 - El JSON tiene la forma de `json::thoth` (el exportador de Thoth): la obra anidada, los códigos de Thoth en mayúsculas, sin UUID (los asigna Thoth). Se escribe con `xml-to-json()`, que conserva el orden de las claves (GV-252); `python3 -m json.tool` lo indenta. Sale en `salidas/thoth/thoth-<proyecto>.json`.
 - Opción `rbThoth` en Validar (`m_Validaciones`, perfil `thoth`): un informe por registro con grupo, comprobación, estado, encontrado, esperado y detalle. Las leyendas de formato dicen qué es cada publicación («impreso, rústica (PAPERBACK)», «PDF de pantalla (PDF)», «EPUB»).
@@ -7393,7 +7396,7 @@ Criterio de Thoth: va lo que tiene contenido e identidad propios.
 - Nunca: portadilla, portada, créditos, colofón, dedicatoria, listas de figuras, de tablas y de abreviaturas, índices.
 - Solo con autoría o DOI propios: agradecimientos, sobre los autores, nota del traductor, nota del editor, glosario, bibliografía, cronología, otro.
 - Siempre: capítulo, prólogo, introducción, apéndice y los demás tipos.
-- Las partes no son piezas: no van. Van como hijas (`HAS_CHILD`) en el orden del libro, al mismo nivel. La estructura de partes irá al campo `toc` (pendiente).
+- Las partes no son piezas: no van. Van como hijas (`HAS_CHILD`) en el orden del libro, al mismo nivel. La estructura de partes irá al campo `toc` (pendiente). La pieza lleva en el JSON su clave local (`gbpPieza`, cap-<id>), que el envío usa para reconocerla.
 - Las que no van se nombran en un aviso, menos las estructurales.
 
 CORRESPONDENCIAS
@@ -7410,9 +7413,93 @@ PROBADO
 
 Por Alberto en Mint con l-THOTH (lotes 1 a 6): el JSON sale, `comprobar` y `validar` pasan, y el informe de Thoth (Toby, 13/12) dio 0 errores. Las salidas de Crossref, PDF, EPUB y HTML del mismo libro, sin errores.
 
-**Relaciones:** vinculo:SC-108,vinculo:SC-13,vinculo:SC-53,vinculo:SC-75,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128,vinculo:GV-252,vinculo:SC-57
+Por Alberto contra la instancia de prueba de Thoth con l-THOTH (15/12, lotes 7 a 13):
+- alta completa;
+- reenvío que escribió solo lo cambiado: las páginas y las 8 referencias nuevas;
+- paso de bibliografía consolidada a por capítulo: borró las 8 del libro y creó 3, 3, 1 y 2 en las piezas;
+- borrar y volver a enviar;
+- sello sin almacenamiento: el AVISO de Enviar y el ERROR de Subir.
 
-**PENDIENTE:** EL ENVÍO POR LA API (E), EN DISEÑO. Botón de ingesta en Validar (con `rbThoth`): primero la compatibilidad con el esquema de Thoth, después una ingesta de prueba con su resultado; la validación final, en la web de Thoth. Fricciones planteadas, sin decidir: la API no tiene mutación anidada ni transacción (unas 25 llamadas `create_*`, por niveles, con los IDs que devuelve cada una); crear siempre como FORTHCOMING (una obra publicada no se borra); reenvío por DOI o por un `thoth_work_id` guardado (columna nueva), y un update pisa todos los campos, sin borrar y recrear; sello, colecciones e instituciones (por ROR, con el nombre de Thoth) deben existir antes; `markupFormat` requerido (texto plano); el token fuera de la base y del proyecto (archivo propio, 600); instancia de prueba o de producción. REFERENCIAS: por pieza, `unstructuredCitation` desde la salida de biblatex y tex4ht en `tmp/bib/` (SC-57: no hay CSL), después de consultar a Thoth si en una monografía van en la obra. El campo `toc` con las partes (requiere `m_XML`). Precios y ubicaciones del impreso: al final.
+En el contenedor, contra un simulador con las claves únicas de Thoth, el `update` que pisa el registro, `move*` y el borrado en cascada:
+- ida y vuelta sin cambios;
+- 18 cambios aplicados y una segunda comparación sin cambios;
+- LCCN, notas, medidas del impreso y una publicación con archivo en el CDN, conservados;
+- un libro ACTIVE con otra fecha: AVISO, sin tocar el ciclo de vida;
+- un corte a mitad que el reenvío completó.
+
+EL ENVÍO POR LA API (DECISIONES DE ALBERTO, 13 Y 15/12/2026)
+
+- `engine/enviar_thoth.py` (python3, solo la biblioteca estándar) tiene cinco modos: `sellos`, `comprobar`, `enviar`, `borrar` y `subir`. Lo lanza `m_Validaciones` desde los botones de Validar con `rbThoth`: Esquema, Enviar, Subir archivos y Borrar. Lee el JSON validado: lo validado es lo enviado.
+- El token vive en `~/.gbpublisher/thoth.conf`, con modo 600; con otro modo el script se niega. Tiene la instancia elegida (`prueba` o `produccion`), su URL y su token. Lo lee solo el script: no pasa por Gambas, ni por la línea de comandos, ni por la salida. Autorización Bearer.
+- El script no toca la base (SC-13). Escribe un diario TSV, un renglón por alta o baja apenas Thoth la confirma. Gambas lo pasa a `thoth_registro` (`m_Thoth.AplicarDiario`) aunque el envío se corte, y un diario que quedó de antes se aplica antes de la operación siguiente. `thoth_registro` guarda la instancia, el tipo (sello, coleccion, contribuyente, institucion, obra, envio), la clave local y el UUID de Thoth; es única por instancia, tipo y clave. Los IDs de una instancia no valen en la otra.
+- El sello se elige entre los que alcanza el token (`me`) y queda anotado por editorial. Si hay uno solo, va ese; si hay varios, se elige en `FElegirSello`.
+- Un libro nuevo va siempre FORTHCOMING. El paso a ACTIVE se hace solo en la web de Thoth: gbpublisher no usa el permiso workLifecycle.
+- Personas: se buscan por ORCID, que es único en Thoth. Sin ORCID, se toma la del registro o se crea una nueva; nunca se busca por el nombre.
+- Instituciones: por ROR o Funder ID, con el nombre de Thoth. Sin identificador, por el registro o por el nombre exacto.
+- Colección: por ISSN en la editorial, y si no tiene, por el nombre. Si falta, se crea en el sello.
+- Las personas e instituciones creadas quedan en Thoth, que las comparte entre todas las editoriales.
+- Antes de escribir (`previo`) se controlan el sello, el registro y los DOI. Un DOI que Thoth ya tiene en una obra que no es de este libro frena el envío.
+- Borrar actúa solo sobre las obras anotadas del libro, y solo si todas siguen FORTHCOMING. Borra las piezas primero, porque borrar el libro no borra sus capítulos.
+
+EL REENVÍO (FASE 2, 15/12/2026)
+
+- Enviar es un solo botón. Si el libro está en el registro y sigue en Thoth, se lee entero en una consulta, se compara con el JSON y se escribe solo lo que cambió. Esquema hace la misma comparación sin escribir («se haría») y controla los `Patch*` campo por campo.
+- Un `update` de Thoth pisa el registro entero (GV-253). Por eso se manda lo leído, con los campos de gbpublisher encima.
+- Manda la web de Thoth, y lo que sigue queda como está allí:
+  - el estado y las fechas de publicación y de retiro; si la fecha de gbpublisher es otra, sale un AVISO;
+  - LCCN, OCLC, notas, `toc`, descripción de recursos, desglose de páginas y cantidad de audios y videos; LCCN, OCLC y notas no tienen columna en gbpublisher (decisión por tarjeta);
+  - precios, premios, reseñas y recursos adicionales;
+  - la tapa subida al CDN y las ubicaciones de la plataforma THOTH.
+  Un campo que el JSON no trae también queda como está.
+- DECISIÓN (tarjeta, 15/12): de los tipos que maneja gbpublisher, lo que no está en el JSON se borra en Thoth, aunque se haya cargado en la web. Esos tipos son los títulos, los resúmenes, los idiomas, las materias, las contribuciones con sus biografías y afiliaciones, el financiamiento, las publicaciones con sus ubicaciones, las referencias, el número en la colección y las piezas. Dos excepciones, cada una con AVISO:
+  - una publicación con archivo en el CDN no se borra;
+  - una pieza publicada que salió del libro queda en Thoth con su relación.
+- Cada registro se reconoce por la clave única de Thoth:
+  - título: por idioma;
+  - resumen: por idioma y tipo;
+  - idioma: por código;
+  - materia: por tipo y código;
+  - contribución: por persona y rol;
+  - biografía: por idioma;
+  - afiliación: por institución;
+  - publicación: por formato;
+  - ubicación: por plataforma y URL;
+  - referencia: por número;
+  - financiamiento: por todos sus datos;
+  - pieza: por la obra anotada.
+- Las operaciones van en este orden: borrar; actualizar, primero lo que deja de ser canónico; crear, en su lugar si está libre y si no al final; y ordenar con `move*`. El número en la colección se actualiza directo, porque `moveIssue` correría los números de otros libros.
+- Personas e instituciones no se actualizan.
+- Una pieza nueva se crea con sus registros, FORTHCOMING; si el libro ya está publicado, sale un AVISO. Una pieza quitada se borra si sigue FORTHCOMING.
+- Thoth no tiene transacciones: un corte deja el libro a medio actualizar, y volver a enviar lo completa.
+
+ARCHIVOS AL CDN DE THOTH
+
+- Solo con el permiso cdnWrite, que es de los planes pagos. En Thoth Oasis la tapa y los archivos quedan por la URL de la editorial.
+- La tapa sube con Enviar, si todavía no está en el CDN.
+- El PDF de pantalla y el EPUB suben con «Subir archivos», un botón aparte: una vez subidos, el texto completo queda público aunque la obra siga FORTHCOMING (decisión de Alberto, 15/12). Si falta la publicación del formato, se crea con el ISBN que le corresponde (SC-126).
+- Si el sello no tiene almacenamiento configurado, Enviar da un AVISO y la tapa sigue por URL; Subir da un ERROR y no intenta ningún archivo.
+
+LAS REFERENCIAS (15/12/2026, CON TOBY)
+
+- Con bibliografía por capítulo, cada pieza lleva las suyas. Con bibliografía consolidada, o en una monografía, van todas en el libro.
+- `unstructuredCitation` es el texto de la entrada en el estilo del libro, tal como lo imprime la pasada de pantalla de biblatex y tex4ht (`citas.html`, SC-57; no hay CSL). `doi` es el del `biblioentry`, si Thoth lo acepta.
+- En el texto plano, el volado se escribe «º» o «ª», y las siglas en minúsculas de versalitas (`issn`, `doi`) pasan a mayúsculas. Los nombres quedan como están escritos.
+- `generar_thoth_libro.sh` toma la pasada más reciente (`tmp/bib/epub-libro` o `html-libro-<base>`) y frena si el `.bib` cambió desde ella. `verificar` frena si las citas no coinciden con las entradas.
+
+**Relaciones:** vinculo:SC-108,vinculo:SC-13,vinculo:SC-53,vinculo:SC-75,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128,vinculo:GV-252,vinculo:SC-57,vinculo:SC-22,apoya:GV-253
+
+**PENDIENTE:** - El campo `toc` con las partes: requiere `m_XML`.
+- Respuestas de Thoth:
+  - el alojamiento de archivos del sello de prueba;
+  - el título canónico de la pieza traducida;
+  - el ISBN compartido entre impreso y PDF en la salida ONIX;
+  - si una subida nueva reemplaza un archivo ya subido;
+  - el límite de pedidos de la API;
+  - la afiliación del autor corporativo a la institución madre;
+  - cómo desvincular una pieza publicada;
+  - las cuentas y los tokens en producción.
+- La instancia de producción, sin probar.
+- Precios y ubicaciones del impreso: al final.
 
 ### SC-125 — Materias del libro: Thema con el catálogo de EDItEUR en la base, cargado aparte; BISAC solo con control de forma; libro_materia en orden, el 1 es la principal (esquema 2.10.0)
 
@@ -13397,6 +13484,28 @@ DE THOTH (correos de Tobias Steiner, 13/12/2026)
 La API va por niveles (los hijos con HAS_CHILD, con los IDs que devuelve cada alta); el reenvío se hace por DOI o por el ID de obra guardado; un update pisa todos los campos, y los subregistros van uno por uno, sin borrar y recrear. Una obra publicada no se borra; una FORTHCOMING sí.
 
 **Relaciones:** apoya:SC-124,apoya:SC-125,apoya:SC-126,apoya:SC-127
+
+### GV-253 — Thoth v1.19.0, escribir por la API: update pisa el registro entero, el ciclo de vida exige workLifecycle, move* reordena, un canónico por registro, las ubicaciones THOTH y el almacenamiento del sello son de superusuario
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Thoth v1.19.0 (código fuente) / instancia de prueba de Thoth (api.test.thoth.pub), medido por Alberto / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Lo que la API de Thoth v1.19.0 exige para escribir, leído en su código fuente y medido contra la instancia de prueba (15/12/2026):
+
+- `update*` recibe el registro entero (`Patch*`): un campo opcional que no se manda queda nulo. Para conservar lo que otro cargó hay que leerlo y devolverlo.
+- Cambiar el estado, la fecha de publicación o la de retiro de una obra exige el permiso workLifecycle (`WorkPolicy::can_update`). Pasar una obra publicada a no publicada, o borrarla, solo lo puede hacer un superusuario. Borrar un libro no borra sus capítulos: solo las relaciones.
+- Las claves de orden (contribución, afiliación, materia por tipo, referencia, relación por tipo, número en la colección) son únicas DEFERRABLE, pero cada mutación es su propia transacción: un orden repetido falla. `move*` reordena el grupo en una transacción (`db_change_ordinal`) y corre a los demás.
+- Hay un solo título canónico por obra, un resumen canónico por obra y tipo, y una biografía canónica por contribución. Para cambiar cuál es, hay que bajar primero el anterior.
+- Las ubicaciones de la plataforma THOTH (el CDN) solo las crea, cambia o borra un superusuario.
+- Las listas anidadas devuelven 100 elementos por omisión, sin tope (`limit`). Títulos, resúmenes y biografías se leen en JATS por omisión: hay que pedir `markupFormat`.
+- La subida de archivos tiene tres pasos:
+  1. `init*FileUpload`;
+  2. un PUT a la URL firmada (vale 30 minutos), con `Content-Type` y `x-amz-checksum-sha256`;
+  3. `completeFileUpload`.
+  Exige que la obra tenga DOI. La tapa: solo JPEG, de 50 KiB a 50 MiB. La publicación: de 50 KiB a 5 GiB, y crea una ubicación THOTH canónica. `deleteWork` y `deletePublication` limpian el CDN.
+- La subida exige además que el sello tenga `s3_bucket`, `cdn_domain` y `cloudfront_dist_id` (`StorageConfig::from_imprint`). Esos campos solo los lee y escribe un superusuario. Si faltan, la respuesta es «Internal error: Imprint is not configured for file hosting», aunque la cuenta tenga cdnWrite: lo midió Alberto con el sello de prueba.
+- Un ID o un DOI que no existe responde con un error «No record was found», no con un nulo.
+
+**Relaciones:** apoya:SC-124
 
 ---
 
