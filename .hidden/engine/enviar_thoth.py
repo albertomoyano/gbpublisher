@@ -12,9 +12,11 @@
 #               THOTH. UNA OBRA FORTHCOMING SE PUEDE BORRAR; UNA PUBLICADA NO;
 #             - LA COLECCIÓN SE BUSCA POR ISSN (O POR NOMBRE) Y SE CREA SI
 #               FALTA;
-#             - FASE 1: ALTA Y BORRADO. EL REENVÍO CON CAMBIOS (UPDATE CAMPO
-#               POR CAMPO, SIN BORRAR Y RECREAR) ES LA FASE 2: UN LIBRO YA
-#               ENVIADO SE BORRA Y SE VUELVE A ENVIAR.
+#             - REENVÍO (FASE 2): UN LIBRO YA ENVIADO SE LEE, SE COMPARA Y
+#               SE ESCRIBE SOLO LO QUE CAMBIÓ, SIN BORRAR Y RECREAR (TOBY
+#               13/12). EL ESTADO, LAS FECHAS Y LO QUE SOLO SE CARGA EN LA WEB
+#               QUEDAN COMO ESTÁN EN THOTH; DE LO QUE MANEJA gbpublisher, LO
+#               QUE NO ESTÁ EN EL JSON SE BORRA (TARJETA DEL 15/12). VER 6b.
 #             - ARCHIVOS AL CDN DE THOTH SOLO SI LA CUENTA TIENE cdnWrite
 #               (PLANES PAGOS; EN THOTH OASIS LA TAPA Y LOS ARCHIVOS QUEDAN
 #               POR URL DE LA EDITORIAL, TOBY 15/12/2026). LA TAPA SUBE CON
@@ -24,9 +26,10 @@
 # MODOS     : sellos     LA INSTANCIA Y LOS SELLOS QUE EL TOKEN ALCANZA (me)
 #             comprobar  EL ESQUEMA VIVO CONTRA LO QUE ESTE SCRIPT MANDA:
 #                        MUTACIONES, CAMPOS, OBLIGATORIOS Y CADA VALOR DE
-#                        ENUM DEL JSON (INTROSPECCIÓN). NO ESCRIBE NADA
+#                        ENUM DEL JSON (INTROSPECCIÓN); SI EL LIBRO YA ESTÁ
+#                        EN THOTH, LAS DIFERENCIAS. NO ESCRIBE NADA
 #             enviar     PRIMERO COMPRUEBA SIN ESCRIBIR (SELLO, REGISTRO,
-#                        DOI); DESPUÉS CREA
+#                        DOI); DESPUÉS CREA, O ACTUALIZA SI YA ESTÁ
 #             borrar     BORRA LAS OBRAS DEL LIBRO QUE ANOTÓ EL REGISTRO,
 #                        LOS CAPÍTULOS PRIMERO (BORRAR EL LIBRO NO BORRA SUS
 #                        CAPÍTULOS, TOBY 13/12), SOLO SI SIGUEN FORTHCOMING.
@@ -133,6 +136,95 @@ MUTACION = {
     "NewWorkRelation": ("createWorkRelation", "workRelationId", False),
     "NewReference": ("createReference", "referenceId", False),
 }
+# ------------------------------------------------------------------------------
+# EL REENVÍO (FASE 2): LO QUE THOTH DEVUELVE Y RECIBE POR REGISTRO. CADA
+# update DE THOTH PISA EL REGISTRO ENTERO (Patch*, TOBY 13/12/2026): SE LEE
+# TODO, SE CAMBIA LO QUE MANEJA gbpublisher Y SE DEVUELVE TODO. LAS LISTAS
+# SON LOS CAMPOS DE CADA Patch* DE THOTH v1.19.0 (thoth-api/src/model/*/mod.rs)
+# ------------------------------------------------------------------------------
+PATCH = {
+    "Work": ["workId", "workType", "workStatus", "reference", "edition", "imprintId",
+             "doi", "publicationDate", "withdrawnDate", "place", "pageCount",
+             "pageBreakdown", "imageCount", "tableCount", "audioCount", "videoCount",
+             "license", "copyrightHolder", "landingPage", "lccn", "oclc", "generalNote",
+             "bibliographyNote", "toc", "resourcesDescription", "coverUrl",
+             "coverCaption", "firstPage", "lastPage", "pageInterval"],
+    "Title": ["titleId", "workId", "localeCode", "fullTitle", "title", "subtitle", "canonical"],
+    "Abstract": ["abstractId", "workId", "content", "localeCode", "abstractType", "canonical"],
+    "Biography": ["biographyId", "contributionId", "content", "canonical", "localeCode"],
+    "Language": ["languageId", "workId", "languageCode", "languageRelation"],
+    "Subject": ["subjectId", "workId", "subjectType", "subjectCode", "subjectOrdinal"],
+    "Contribution": ["contributionId", "workId", "contributorId", "contributionType",
+                     "mainContribution", "firstName", "lastName", "fullName",
+                     "contributionOrdinal"],
+    "Affiliation": ["affiliationId", "contributionId", "institutionId", "affiliationOrdinal", "position"],
+    "Funding": ["fundingId", "workId", "institutionId", "program", "projectName",
+                "projectShortname", "grantNumber"],
+    "Publication": ["publicationId", "publicationType", "workId", "isbn", "widthMm", "widthIn",
+                    "heightMm", "heightIn", "depthMm", "depthIn", "weightG", "weightOz",
+                    "accessibilityStandard", "accessibilityAdditionalStandard",
+                    "accessibilityException", "accessibilityReportUrl"],
+    "Location": ["locationId", "publicationId", "landingPage", "fullTextUrl",
+                 "locationPlatform", "canonical", "checksum", "checksumAlgorithm"],
+    "Issue": ["issueId", "seriesId", "workId", "issueOrdinal", "issueNumber"],
+    "WorkRelation": ["workRelationId", "relatorWorkId", "relatedWorkId", "relationType", "relationOrdinal"],
+    "Reference": ["referenceId", "workId", "referenceOrdinal", "doi", "unstructuredCitation",
+                  "issn", "isbn", "journalTitle", "articleTitle", "seriesTitle", "volumeTitle",
+                  "edition", "author", "volume", "issue", "firstPage", "componentNumber",
+                  "standardDesignator", "standardsBodyName", "standardsBodyAcronym", "url",
+                  "publicationDate", "retrievalDate"],
+}
+# LAS MEDIDAS SE LEEN CON SU UNIDAD: EL CAMPO DEL Patch NO ES UN CAMPO DE LECTURA
+ALIAS = {"widthMm": "widthMm: width(units: MM)", "widthIn": "widthIn: width(units: IN)",
+         "heightMm": "heightMm: height(units: MM)", "heightIn": "heightIn: height(units: IN)",
+         "depthMm": "depthMm: depth(units: MM)", "depthIn": "depthIn: depth(units: IN)",
+         "weightG": "weightG: weight(units: G)", "weightOz": "weightOz: weight(units: OZ)"}
+# SIN TOPE EN THOTH; EL POR OMISIÓN ES 100 Y UN LIBRO PUEDE TENER MÁS REFERENCIAS
+LIMITE = 10000
+# LO QUE MANDA LA WEB DE THOTH (ALBERTO, 15/12/2026): EL CICLO DE VIDA (EXIGE
+# EL PERMISO workLifecycle, QUE gbpublisher NO USA) Y LO QUE gbpublisher NO
+# TIENE (LCCN, OCLC Y NOTAS SOLO EN LA WEB, DECIDIDO POR TARJETA)
+CICLO_VIDA = ["workStatus", "publicationDate", "withdrawnDate"]
+DE_LA_WEB = ["reference", "lccn", "oclc", "generalNote", "bibliographyNote", "toc",
+             "resourcesDescription", "pageBreakdown", "audioCount", "videoCount"]
+
+
+# ============================================
+# Función   : lectura
+# Propósito : Los campos de lectura de un tipo, con sus alias
+# Parámetros: tipo As str — Work, Title…
+# Retorna   : str
+# ============================================
+def lectura(tipo):
+    return " ".join(ALIAS.get(c, c) for c in PATCH[tipo])
+
+
+# LA OBRA ENTERA EN UNA CONSULTA. LOS TEXTOS EN TEXTO PLANO, COMO SE MANDAN.
+# DE LAS RELACIONES, SOLO HAS_CHILD: LAS DEMÁS SON DE LA WEB
+L = "limit: " + str(LIMITE)
+LECTURA_OBRA = (
+    "query($i: Uuid!) { work(workId: $i) { " + lectura("Work") + " frontcover { fileId } "
+    "titles(" + L + ", markupFormat: PLAIN_TEXT) { " + lectura("Title") + " } "
+    "abstracts(" + L + ", markupFormat: PLAIN_TEXT) { " + lectura("Abstract") + " } "
+    "languages(" + L + ") { " + lectura("Language") + " } "
+    "subjects(" + L + ") { " + lectura("Subject") + " } "
+    "contributions(" + L + ") { " + lectura("Contribution") + " "
+    "biographies(" + L + ", markupFormat: PLAIN_TEXT) { " + lectura("Biography") + " } "
+    "affiliations(" + L + ") { " + lectura("Affiliation") + " } } "
+    "fundings(" + L + ") { " + lectura("Funding") + " } "
+    "publications(" + L + ") { " + lectura("Publication") + " locations(" + L + ") { " + lectura("Location") + " } } "
+    "issues(" + L + ") { " + lectura("Issue") + " } "
+    "relations(" + L + ", relationTypes: [HAS_CHILD]) { " + lectura("WorkRelation") + " } "
+    "references(" + L + ") { " + lectura("Reference") + " } } }")
+# LOS TIPOS CON TEXTO LLEVAN markupFormat TAMBIÉN AL ACTUALIZAR
+CON_MARCADO = {"Title", "Abstract", "Biography"}
+# LOS QUE TIENEN move*: EL ORDEN SE CAMBIA CON ELLOS, QUE CORREN A LOS DEMÁS
+# (UN ORDEN REPETIDO ROMPE LA CLAVE ÚNICA)
+ORDINAL = {"Subject": "subjectOrdinal", "Contribution": "contributionOrdinal",
+           "Affiliation": "affiliationOrdinal", "WorkRelation": "relationOrdinal"}
+ACTUALIZACIONES = ["update" + t for t in PATCH]
+BAJAS_REGISTRO = ["delete" + t for t in PATCH if t != "Work"]
+MOVIMIENTOS = ["move" + t for t in ORDINAL]
 CONSULTAS = ["me", "work", "workByDoi", "contributor", "contributorsByOrcids",
              "institution", "institutions", "series", "serieses"]
 BAJAS = ["deleteWork"]
@@ -331,6 +423,52 @@ class Thoth:
             variables = {"d": data}
         return self.pedir(texto, variables)[nombre][campo_id]
 
+    # ============================================
+    # Función   : actualizar
+    # Propósito : Manda un update* con el registro entero (Patch*)
+    # Parámetros: tipo As str — Work, Title…; data As dict — todos los campos
+    # Retorna   : None
+    # ============================================
+    def actualizar(self, tipo, data):
+        nombre = "update" + tipo
+        campo_id = PATCH[tipo][0]
+        if tipo in CON_MARCADO:
+            self.pedir("mutation($d: Patch" + tipo + "!, $m: MarkupFormat) { " + nombre +
+                       "(markupFormat: $m, data: $d) { " + campo_id + " } }", {"d": data, "m": MARCADO})
+        else:
+            self.pedir("mutation($d: Patch" + tipo + "!) { " + nombre + "(data: $d) { " + campo_id + " } }", {"d": data})
+
+    # ============================================
+    # Función   : borrar_registro
+    # Propósito : Borra un registro hijo de una obra (delete*)
+    # Parámetros: tipo As str; tid As str — su ID
+    # Retorna   : None
+    # ============================================
+    def borrar_registro(self, tipo, tid):
+        campo_id = PATCH[tipo][0]
+        self.pedir("mutation($i: Uuid!) { delete" + tipo + "(" + campo_id + ": $i) { " + campo_id + " } }", {"i": tid})
+
+    # ============================================
+    # Función   : mover
+    # Propósito : Cambia el orden de un registro (move*); Thoth corre a los
+    #             demás del mismo grupo en la misma transacción
+    # Parámetros: tipo As str; tid As str; orden As int
+    # Retorna   : None
+    # ============================================
+    def mover(self, tipo, tid, orden):
+        campo_id = PATCH[tipo][0]
+        self.pedir("mutation($i: Uuid!, $o: Int!) { move" + tipo + "(" + campo_id + ": $i, newOrdinal: $o) { " +
+                   campo_id + " } }", {"i": tid, "o": orden})
+
+    # ============================================
+    # Función   : leer_obra
+    # Propósito : La obra entera, con sus registros, tal como está en Thoth
+    # Parámetros: wid As str — workId
+    # Retorna   : dict o None si ya no está
+    # ============================================
+    def leer_obra(self, wid):
+        return self.buscar(LECTURA_OBRA, {"i": wid}, "work")
+
 
 # ==============================================================================
 # 3. REGISTRO
@@ -427,7 +565,7 @@ def comprobar(thoth, obra, inf):
     for nombre in CONSULTAS:
         inf.reg("Operaciones", "consulta " + nombre, "OK" if nombre in consultas else "ERROR",
                 "está" if nombre in consultas else "no está")
-    for nombre in [m[0] for m in MUTACION.values()] + BAJAS + SUBIDAS:
+    for nombre in [m[0] for m in MUTACION.values()] + BAJAS + SUBIDAS + ACTUALIZACIONES + BAJAS_REGISTRO + MOVIMIENTOS:
         inf.reg("Operaciones", "mutación " + nombre, "OK" if nombre in mutaciones else "ERROR",
                 "está" if nombre in mutaciones else "no está")
 
@@ -454,6 +592,21 @@ def comprobar(thoth, obra, inf):
         for c, (k, n, nn) in vivos.items():
             if k == "ENUM" and c in mandados:
                 enums.setdefault(n, set()).add(c)
+    # LOS Patch* DEL REENVÍO: SE MANDA EL REGISTRO ENTERO, ASÍ QUE TIENEN QUE
+    # COINCIDIR CAMPO POR CAMPO (UN CAMPO NUEVO EN THOTH SE BORRARÍA)
+    for tipo in PATCH:
+        t = thoth.pedir(consulta, {"n": "Patch" + tipo}).get("__type")
+        if t is None:
+            inf.reg("Campos", "Patch" + tipo, "ERROR", "no existe")
+            continue
+        vivos = {c["name"]: nombre_tipo(c["type"]) for c in t["inputFields"]}
+        faltan = [c for c in PATCH[tipo] if c not in vivos]
+        nuevos = [c for c in vivos if c not in PATCH[tipo]]
+        if faltan or nuevos:
+            inf.reg("Campos", "Patch" + tipo, "ERROR", ", ".join(faltan) or "-", ", ".join(nuevos) or "-",
+                    "primero: campos que se mandan y Thoth no tiene; segundo: campos de Thoth que el reenvío no conoce")
+        else:
+            inf.reg("Campos", "Patch" + tipo, "OK", str(len(PATCH[tipo])) + " campos")
 
     # --- 3. LOS VALORES DE ENUM DEL JSON ---
     valores = {}
@@ -499,65 +652,90 @@ class Envio:
         # BUSCA UNA VEZ
         self.personas = {}
         self.instituciones = {}
+        # alta O actualizar, SEGÚN EL REGISTRO (previo)
+        self.modo = "alta"
+        self.libro = ""
+        self.libro_t = None
+        # seco: LA COMPARACIÓN DE «Esquema», QUE NO ESCRIBE NADA
+        self.seco = False
+        self.provisorios = 0
+        self.cambios = 0
 
     # ============================================
     # Función   : previo
-    # Propósito : Todo lo que se puede controlar sin escribir: el sello, el
-    #             registro, los DOI y las claves de las piezas. Un error acá
-    #             no deja nada a medias
+    # Propósito : Todo lo que se puede controlar sin escribir: el registro
+    #             (alta o actualización), el sello, los DOI y las claves de
+    #             las piezas. Un error acá no deja nada a medias
     # Parámetros: (ninguno)
-    # Retorna   : bool — True si se puede enviar
+    # Retorna   : bool — True si se puede seguir
     # ============================================
     def previo(self):
         inf = self.inf
 
-        # --- 1. EL SELLO ESTÁ AL ALCANCE DEL TOKEN ---
+        # --- 1. LOS SELLOS AL ALCANCE DEL TOKEN ---
         # cdnWrite ES POR EDITORIAL: DICE SI LA TAPA SE SUBE O QUEDA POR URL
         datos = self.t.pedir("query { me { publisherContexts { publisher { publisherId "
                              "imprints { imprintId imprintName } } permissions { cdnWrite } } } }")
+        sellos = {}
         for pc in datos["me"]["publisherContexts"]:
             for i in pc["publisher"]["imprints"]:
-                if i["imprintId"] == self.sello:
-                    self.editorial = pc["publisher"]["publisherId"]
-                    self.cdn = bool((pc.get("permissions") or {}).get("cdnWrite"))
-                    inf.reg("Previo", "Sello", "OK", i["imprintName"], self.sello,
-                            "con cdnWrite: la tapa se sube a Thoth" if self.cdn else "sin cdnWrite: la tapa queda por URL")
-        if self.editorial == "":
-            inf.reg("Previo", "Sello", "ERROR", self.sello, "", "el token no alcanza ese sello")
-            return False
+                sellos[i["imprintId"]] = (pc["publisher"]["publisherId"], i["imprintName"],
+                                          bool((pc.get("permissions") or {}).get("cdnWrite")))
 
-        # --- 2. EL LIBRO EN EL REGISTRO ---
-        # FASE 1: UN LIBRO ENVIADO NO SE REENVÍA. SI LA OBRA YA NO ESTÁ EN
-        # THOTH (SE BORRÓ EN LA WEB), EL REGISTRO SE LIMPIA Y SE SIGUE
+        # --- 2. EL LIBRO EN EL REGISTRO: ALTA O ACTUALIZACIÓN ---
+        # SI LA OBRA YA NO ESTÁ EN THOTH (SE BORRÓ EN LA WEB), EL REGISTRO SE
+        # LIMPIA Y VA COMO ALTA
         anterior = self.reg.get(("obra", self.clave_libro))
         if anterior:
-            w = self.t.buscar("query($i: Uuid!) { work(workId: $i) { workId workStatus } }", {"i": anterior}, "work")
-            if w:
-                inf.reg("Previo", "Registro", "ERROR", anterior + " (" + w["workStatus"] + ")", "",
-                        "el libro ya está en Thoth: «Borrar lo enviado» y volver a enviar (el reenvío con cambios es la fase 2)")
-                return False
-            for (tipo, clave), tid in list(self.reg.items()):
-                if tipo in ("obra", "envio") and (clave == self.clave_libro or clave.startswith(self.clave_libro + "/")):
-                    inf.anotar(tipo, clave, tid, "baja")
-            inf.reg("Previo", "Registro", "AVISO", anterior, "", "estaba anotado pero ya no está en Thoth: se limpió el registro")
+            self.libro_t = self.t.leer_obra(anterior)
+            if self.libro_t:
+                self.modo = "actualizar"
+                self.libro = anterior
+                # EL LIBRO SE ACTUALIZA EN SU SELLO: CAMBIARLO ES COSA DE LA WEB
+                propio = self.libro_t["imprintId"]
+                if self.sello and self.sello != propio:
+                    inf.reg("Previo", "Sello elegido", "AVISO", self.sello, propio, "el libro ya está en otro sello: se actualiza en el suyo")
+                self.sello = propio
+                inf.reg("Previo", "Registro", "OK", anterior, self.libro_t["workStatus"],
+                        "ya está en Thoth: se compara" if self.seco else "ya está en Thoth: se actualiza lo que cambió")
+            else:
+                for (tipo, clave), tid in list(self.reg.items()):
+                    if tipo in ("obra", "envio") and (clave == self.clave_libro or clave.startswith(self.clave_libro + "/")):
+                        self.anotar(tipo, clave, tid, "baja")
+                        del self.reg[(tipo, clave)]
+                inf.reg("Previo", "Registro", "AVISO", anterior, "", "estaba anotado pero ya no está en Thoth: se limpió el registro")
         else:
             inf.reg("Previo", "Registro", "OK", "sin envío anterior")
+        # LA COMPARACIÓN SOLO TIENE SENTIDO CON UN LIBRO YA ENVIADO
+        if self.seco and self.modo != "actualizar":
+            inf.reg("Diferencias", "Resultado", "INFO", "no enviado", "", "«Enviar» lo da de alta: no hay nada que comparar")
+            return False
 
-        # --- 3. LOS DOI: SI THOTH YA TIENE UNO, NO ES DE ESTE ENVÍO ---
+        # --- 3. EL SELLO ESTÁ AL ALCANCE DEL TOKEN ---
+        if self.sello not in sellos:
+            inf.reg("Previo", "Sello", "ERROR", self.sello, "", "el token no alcanza ese sello")
+            return False
+        self.editorial, nombre, self.cdn = sellos[self.sello]
+        inf.reg("Previo", "Sello", "OK", nombre, self.sello,
+                "con cdnWrite: la tapa se sube a Thoth" if self.cdn else "sin cdnWrite: la tapa queda por URL")
+
+        # --- 4. LOS DOI: SI THOTH YA TIENE UNO, TIENE QUE SER DE ESTE LIBRO ---
         bien = True
+        propios = {tid for (tipo, c), tid in self.reg.items()
+                   if tipo == "obra" and (c == self.clave_libro or c.startswith(self.clave_libro + "/"))}
         piezas = [("Libro", self.obra)] + [(etiqueta(r), r["relatedWork"]) for r in self.obra.get("relations", [])]
         for grupo, w in piezas:
             if not w.get("doi"):
                 continue
             hallada = self.t.buscar("query($d: Doi!) { workByDoi(doi: $d) { workId workStatus } }", {"d": w["doi"]}, "workByDoi")
-            if hallada:
+            if hallada and hallada["workId"] not in propios:
                 inf.reg("Previo", "DOI " + grupo, "ERROR", w["doi"], "",
                         "Thoth ya tiene ese DOI (" + hallada["workId"] + ") y no figura en el registro de este libro")
                 bien = False
         if bien:
-            inf.reg("Previo", "DOI", "OK", "ninguno está en Thoth")
+            inf.reg("Previo", "DOI", "OK", "ninguno es de otra obra de Thoth")
 
-        # --- 4. CADA PIEZA TRAE SU CLAVE LOCAL ---
+        # --- 5. CADA PIEZA TRAE SU CLAVE LOCAL ---
         for r in self.obra.get("relations", []):
             if not r.get("gbpPieza"):
                 inf.reg("Previo", "Clave de " + etiqueta(r), "ERROR", "ninguna", "cap-<id>",
@@ -715,10 +893,10 @@ class Envio:
         # --- 4. NUEVA ---
         datos = {"firstName": x.get("firstName"), "lastName": x["lastName"], "fullName": x["fullName"],
                  "orcid": orcid, "website": (x.get("contributor") or {}).get("website")}
-        tid = self.t.crear("NewContributor", datos, {})
+        tid = self.nuevo("NewContributor", datos, {})
         if not orcid:
-            self.inf.anotar("contribuyente", clave, tid, "alta")
-        self.inf.reg("Personas", x["fullName"], "OK", tid, orcid or "sin ORCID", "creada")
+            self.anotar("contribuyente", clave, tid, "alta")
+        self.hecho("Personas", x["fullName"], tid, orcid or "sin ORCID", "creada")
         self.personas[clave] = tid
         return tid
 
@@ -757,9 +935,9 @@ class Envio:
             return anterior
 
         # --- 4. NUEVA ---
-        tid = self.t.crear("NewInstitution", x, {})
-        self.inf.anotar("institucion", clave, tid, "alta")
-        self.inf.reg("Instituciones", nombre, "OK", tid, ror or doi or "sin identificador", "creada")
+        tid = self.nuevo("NewInstitution", x, {})
+        self.anotar("institucion", clave, tid, "alta")
+        self.hecho("Instituciones", nombre, tid, ror or doi or "sin identificador", "creada")
         self.instituciones[clave] = tid
         return tid
 
@@ -785,7 +963,8 @@ class Envio:
         for h in hallados:
             propios = {h.get("issnPrint"), h.get("issnDigital")} - {None}
             if (issns and propios & set(issns)) or (not issns and h["seriesName"].strip().lower() == nombre.strip().lower()):
-                self.inf.reg("Colecciones", nombre, "OK", h["seriesId"], issns[0] if issns else "sin ISSN", "ya estaba")
+                if self.modo == "alta":
+                    self.inf.reg("Colecciones", nombre, "OK", h["seriesId"], issns[0] if issns else "sin ISSN", "ya estaba")
                 return h["seriesId"]
 
         # --- 3. EL REGISTRO ---
@@ -796,10 +975,426 @@ class Envio:
         # --- 4. NUEVA EN EL SELLO ---
         # UN ISSN QUE THOTH YA TIENE EN OTRA EDITORIAL HACE FALLAR EL ALTA
         # (ÚNICO EN TODO THOTH): EL ERROR LLEGA CON SU MENSAJE
-        tid = self.t.crear("NewSeries", s, {"imprintId": self.sello})
-        self.inf.anotar("coleccion", clave, tid, "alta")
-        self.inf.reg("Colecciones", nombre, "OK", tid, issns[0] if issns else "sin ISSN", "creada")
+        tid = self.nuevo("NewSeries", s, {"imprintId": self.sello})
+        self.anotar("coleccion", clave, tid, "alta")
+        self.hecho("Colecciones", nombre, tid, issns[0] if issns else "sin ISSN", "creada")
         return tid
+
+    # ============================================
+    # Función   : hecho
+    # Propósito : Informa algo que se hizo en Thoth; en la comparación
+    #             (seco), lo que se haría
+    # Parámetros: grupo, comprobacion, encontrado, esperado, detalle As str
+    # Retorna   : None
+    # ============================================
+    def hecho(self, grupo, comprobacion, encontrado="", esperado="", detalle=""):
+        if self.seco:
+            self.inf.reg(grupo, comprobacion, "INFO", encontrado, esperado, "se haría" + (": " + detalle if detalle else ""))
+        else:
+            self.inf.reg(grupo, comprobacion, "OK", encontrado, esperado, detalle)
+
+    # ============================================
+    # Función   : nuevo
+    # Propósito : Crea en Thoth; en la comparación no escribe y devuelve un
+    #             ID provisorio
+    # Parámetros: tipo As str; origen As dict; ids As dict; extra As dict
+    # Retorna   : str — el ID
+    # ============================================
+    def nuevo(self, tipo, origen, ids, extra=None):
+        if self.seco:
+            self.provisorios += 1
+            return "nuevo-" + str(self.provisorios)
+        return self.t.crear(tipo, origen, ids, extra)
+
+    # ============================================
+    # Función   : anotar
+    # Propósito : Anota en el diario; en la comparación, nada
+    # Parámetros: tipo, clave, tid, accion As str
+    # Retorna   : None
+    # ============================================
+    def anotar(self, tipo, clave, tid, accion):
+        if not self.seco:
+            self.inf.anotar(tipo, clave, tid, accion)
+
+    # ============================================
+    # Función   : conciliar
+    # Propósito : Lleva una lista de registros de Thoth a lo que dice el
+    #             JSON: empareja por clave, borra lo que sobra, actualiza lo
+    #             que cambió, crea lo que falta y ordena con move*. Una fila
+    #             del informe por lista, solo si hubo cambios
+    # Parámetros: grupo, nombre As str — para el informe; tipo As str —
+    #             Title…; actuales As list — de Thoth; deseados As list — del
+    #             JSON; clave As función (registro, es_actual) → tuple;
+    #             campos As list — los que maneja gbpublisher; padre As
+    #             función (deseado) → dict con los IDs para crear;
+    #             intocable As función — lo que no se borra ni se cambia;
+    #             no_borrar As función — lo que no se borra; hijos As
+    #             función (id, deseado, actual) — lo anidado
+    # Retorna   : None
+    # ============================================
+    def conciliar(self, grupo, nombre, tipo, actuales, deseados, clave, campos, padre,
+                  intocable=None, no_borrar=None, hijos=None):
+        # --- 1. INICIALIZACIÓN ---
+        campo_id = PATCH[tipo][0]
+        ordinal = ORDINAL.get(tipo)
+        intocable = intocable or (lambda a: False)
+        no_borrar = no_borrar or (lambda a: False)
+        cuenta = {"borrado": 0, "actualizado": 0, "creado": 0, "movido": 0}
+
+        # --- 2. EMPAREJAR POR CLAVE ---
+        libres = {}
+        for a in actuales:
+            libres.setdefault(clave(a, True), []).append(a)
+        pares = []
+        for d in deseados:
+            lista = libres.get(clave(d, False))
+            pares.append((d, lista.pop(0) if lista else None))
+        sobran = [a for lista in libres.values() for a in lista]
+
+        # --- 3. BORRAR LO QUE SOBRA (TARJETA DEL 15/12) ---
+        # PRIMERO: LIBERA LAS CLAVES ÚNICAS Y LA CANÓNICA PARA LO QUE SE CREA
+        quedan = []
+        for a in sobran:
+            if intocable(a):
+                quedan.append(a)
+                continue
+            if no_borrar(a):
+                quedan.append(a)
+                self.inf.reg(grupo, nombre, "AVISO", a[campo_id], "", "ya no está en gbpublisher, pero tiene un archivo en el CDN de Thoth: no se borra")
+                continue
+            if not self.seco:
+                self.t.borrar_registro(tipo, a[campo_id])
+            cuenta["borrado"] += 1
+
+        # --- 4. ACTUALIZAR LO QUE CAMBIÓ ---
+        # EL REGISTRO ENTERO: LO LEÍDO, CON LOS CAMPOS DE gbpublisher ENCIMA.
+        # PRIMERO LO QUE DEJA DE SER CANÓNICO: HAY UNO SOLO POR OBRA
+        cambios = []
+        for d, a in pares:
+            if a is None or intocable(a):
+                continue
+            if any(normal(c, d.get(c)) != normal(c, a.get(c)) for c in campos):
+                data = {c: a.get(c) for c in PATCH[tipo]}
+                for c in campos:
+                    data[c] = None if d.get(c) == "" else d.get(c)
+                cambios.append(data)
+        cambios.sort(key=lambda x: bool(x.get("canonical")))
+        for data in cambios:
+            if not self.seco:
+                self.t.actualizar(tipo, data)
+            cuenta["actualizado"] += 1
+
+        # --- 5. CREAR LO QUE FALTA ---
+        # CON ORDEN: EN SU LUGAR SI ESTÁ LIBRE; SI NO, DESPUÉS DEL ÚLTIMO (UN
+        # ORDEN REPETIDO ROMPE LA CLAVE ÚNICA) Y EL PASO 6 LO PONE EN SU LUGAR
+        orden = {}
+        tope = 0
+        if ordinal:
+            for d, a in pares:
+                if a is not None:
+                    orden[a[campo_id]] = a[ordinal]
+            for a in quedan:
+                orden[a[campo_id]] = a[ordinal]
+            tope = max(list(orden.values()) + [d.get(ordinal) or 0 for d in deseados] + [0])
+        finales = []
+        for d, a in pares:
+            if a is not None:
+                tid = a[campo_id]
+            else:
+                extra = {}
+                if ordinal:
+                    # SU LUGAR SI ESTÁ LIBRE; SI NO, DESPUÉS DEL ÚLTIMO
+                    if d.get(ordinal) and d[ordinal] not in orden.values():
+                        extra[ordinal] = d[ordinal]
+                    else:
+                        tope += 1
+                        extra[ordinal] = tope
+                tid = self.nuevo("New" + tipo, d, padre(d), extra)
+                if ordinal:
+                    orden[tid] = extra[ordinal]
+                cuenta["creado"] += 1
+            if hijos:
+                hijos(tid, d, a)
+            finales.append((tid, d))
+
+        # --- 6. EL ORDEN ---
+        # DE MENOR A MAYOR: LO YA UBICADO NO SE VUELVE A CORRER. SE SIGUE A
+        # MANO LO QUE THOTH CORRE (db_change_ordinal)
+        if ordinal:
+            for tid, d in sorted(finales, key=lambda x: x[1][ordinal]):
+                actual, meta = orden[tid], d[ordinal]
+                if actual == meta:
+                    continue
+                if not self.seco:
+                    self.t.mover(tipo, tid, meta)
+                for otro, o in list(orden.items()):
+                    if meta > actual and actual < o <= meta:
+                        orden[otro] = o - 1
+                    elif meta < actual and meta <= o < actual:
+                        orden[otro] = o + 1
+                orden[tid] = meta
+                cuenta["movido"] += 1
+
+        # --- 7. EL INFORME ---
+        hechos = [str(n) + " " + k + ("s" if n > 1 else "") for k, n in cuenta.items() if n]
+        if hechos:
+            self.hecho(grupo, nombre, ", ".join(hechos), str(len(deseados)) + " en gbpublisher")
+            self.cambios += sum(cuenta.values())
+
+    # ============================================
+    # Función   : conciliar_obra
+    # Propósito : Una obra (el libro o una pieza): sus campos y sus listas
+    # Parámetros: w As dict — del JSON; t As dict — de Thoth; grupo As str;
+    #             es_libro As bool — las colecciones son solo del libro
+    # Retorna   : None
+    # ============================================
+    def conciliar_obra(self, w, t, grupo, es_libro):
+        # --- 1. LOS CAMPOS DE LA OBRA ---
+        # LO DE LA WEB Y EL CICLO DE VIDA QUEDAN COMO ESTÁN EN THOTH; UN
+        # CAMPO QUE EL JSON NO TRAE, TAMBIÉN
+        wid = t["workId"]
+        data = {c: t.get(c) for c in PATCH["Work"]}
+        for c in PATCH["Work"]:
+            if c in ("workId", "imprintId") or c in CICLO_VIDA or c in DE_LA_WEB:
+                continue
+            if c in w:
+                data[c] = None if w[c] == "" else w[c]
+        # LA TAPA SUBIDA AL CDN MANDA SOBRE LA URL DE LA EDITORIAL
+        if t.get("frontcover"):
+            data["coverUrl"] = t.get("coverUrl")
+        distintos = [c for c in PATCH["Work"] if normal(c, data.get(c)) != normal(c, t.get(c))]
+        if distintos:
+            if not self.seco:
+                self.t.actualizar("Work", data)
+            self.cambios += 1
+            self.hecho(grupo, "Obra", ", ".join(distintos), "", "campos actualizados")
+        # EL ESTADO NO SE AVISA: gbpublisher MANDA FORTHCOMING Y LA WEB LO PUBLICA
+        for c in ("publicationDate", "withdrawnDate"):
+            if c in w and normal(c, w[c]) != normal(c, t.get(c)):
+                self.inf.reg(grupo, "Ciclo de vida", "AVISO", c + " " + str(t.get(c)), str(w[c]),
+                             "en Thoth la fecha es otra: se cambia en la web de Thoth (permiso workLifecycle)")
+
+        # --- 2. TÍTULOS, RESÚMENES, IDIOMAS Y MATERIAS ---
+        ids = {"workId": wid}
+        con_obra = lambda d: ids
+        self.conciliar(grupo, "Títulos", "Title", t["titles"], w.get("titles", []),
+                       lambda x, a: (x["localeCode"],), ["fullTitle", "title", "subtitle", "canonical"], con_obra)
+        self.conciliar(grupo, "Resúmenes", "Abstract", t["abstracts"], w.get("abstracts", []),
+                       lambda x, a: (x["localeCode"], x["abstractType"]), ["content", "canonical"], con_obra)
+        self.conciliar(grupo, "Idiomas", "Language", t["languages"], w.get("languages", []),
+                       lambda x, a: (x["languageCode"],), ["languageRelation"], con_obra)
+        # EL ORDEN DE LAS MATERIAS ES POR TIPO (subject_ordinal_type_uniq)
+        materias = w.get("subjects", [])
+        for st in sorted({x["subjectType"] for x in t["subjects"]} | {x["subjectType"] for x in materias}):
+            self.conciliar(grupo, "Materias " + st, "Subject",
+                           [x for x in t["subjects"] if x["subjectType"] == st],
+                           [x for x in materias if x["subjectType"] == st],
+                           lambda x, a: (x["subjectCode"],), [], con_obra)
+
+        # --- 3. CONTRIBUCIONES: POR PERSONA Y ROL (CLAVE ÚNICA DE THOTH) ---
+        contribuciones = w.get("contributions", [])
+        for x in contribuciones:
+            x["contributorId"] = self.persona(x)
+        self.conciliar(grupo, "Contribuciones", "Contribution", t["contributions"], contribuciones,
+                       lambda x, a: (x["contributorId"], x["contributionType"]),
+                       ["mainContribution", "firstName", "lastName", "fullName"],
+                       lambda d: {"workId": wid, "contributorId": d["contributorId"]},
+                       hijos=lambda cid, d, a: self.conciliar_contribucion(grupo, cid, d, a))
+
+        # --- 4. FINANCIAMIENTO: SIN CLAVE EN THOTH; TODO EL REGISTRO LO ES ---
+        fondos = w.get("fundings", [])
+        for x in fondos:
+            x["institutionId"] = self.institucion(x["institution"])
+        datos_fondo = ["program", "projectName", "projectShortname", "grantNumber"]
+        self.conciliar(grupo, "Financiamiento", "Funding", t["fundings"], fondos,
+                       lambda x, a: (x["institutionId"],) + tuple(normal(c, x.get(c)) for c in datos_fondo), [],
+                       lambda d: {"workId": wid, "institutionId": d["institutionId"]})
+
+        # --- 5. PUBLICACIONES: POR FORMATO (CLAVE ÚNICA DE THOTH) ---
+        # UNA CON ARCHIVO EN EL CDN NO SE BORRA: deletePublication BORRA EL
+        # ARCHIVO (LA CREA «Subir archivos» AUNQUE EL JSON NO LA TRAIGA)
+        self.conciliar(grupo, "Publicaciones", "Publication", t["publications"], w.get("publications", []),
+                       lambda x, a: (x["publicationType"],), ["isbn"], con_obra,
+                       no_borrar=lambda a: any(u["locationPlatform"] == "THOTH" for u in a.get("locations", [])),
+                       hijos=lambda pid, d, a: self.conciliar_ubicaciones(grupo, pid, d, a))
+
+        # --- 6. REFERENCIAS: POR NÚMERO; gbpublisher MANEJA TODOS SUS CAMPOS ---
+        self.conciliar(grupo, "Referencias", "Reference", t["references"], w.get("references", []),
+                       lambda x, a: (x["referenceOrdinal"],), PATCH["Reference"][3:], con_obra)
+
+        # --- 7. COLECCIONES (SOLO EL LIBRO) ---
+        # EL NÚMERO EN LA COLECCIÓN SE ACTUALIZA DIRECTO: moveIssue CORRERÍA
+        # LOS NÚMEROS DE OTROS LIBROS DE LA COLECCIÓN
+        if es_libro:
+            numeros = w.get("issues", [])
+            for x in numeros:
+                x["seriesId"] = self.coleccion(x["series"])
+            self.conciliar(grupo, "Colecciones", "Issue", t["issues"], numeros,
+                           lambda x, a: (x["seriesId"],), ["issueOrdinal", "issueNumber"],
+                           lambda d: {"seriesId": d["seriesId"], "workId": wid})
+
+    # ============================================
+    # Función   : conciliar_contribucion
+    # Propósito : Las biografías (por idioma) y las afiliaciones (por
+    #             institución) de una contribución
+    # Parámetros: grupo As str; cid As str — contributionId; d As dict — del
+    #             JSON; a As dict — de Thoth (None si es nueva)
+    # Retorna   : None
+    # ============================================
+    def conciliar_contribucion(self, grupo, cid, d, a):
+        numero = str(d.get("contributionOrdinal"))
+        self.conciliar(grupo, "Biografías " + numero, "Biography", a["biographies"] if a else [],
+                       d.get("biographies", []), lambda x, _: (x["localeCode"],), ["content", "canonical"],
+                       lambda _: {"contributionId": cid})
+        afiliaciones = d.get("affiliations", [])
+        for x in afiliaciones:
+            x["institutionId"] = self.institucion(x["institution"])
+        self.conciliar(grupo, "Afiliaciones " + numero, "Affiliation", a["affiliations"] if a else [],
+                       afiliaciones, lambda x, _: (x["institutionId"],), ["position"],
+                       lambda x: {"contributionId": cid, "institutionId": x["institutionId"]})
+
+    # ============================================
+    # Función   : conciliar_ubicaciones
+    # Propósito : Las ubicaciones de una publicación. Las de la plataforma
+    #             THOTH (su CDN) no se tocan: solo un superusuario puede; con
+    #             una de ellas, la canónica es la de Thoth
+    # Parámetros: grupo As str; pid As str; d As dict; a As dict o None
+    # Retorna   : None
+    # ============================================
+    def conciliar_ubicaciones(self, grupo, pid, d, a):
+        actuales = a["locations"] if a else []
+        deseadas = d.get("locations", [])
+        if any(u["locationPlatform"] == "THOTH" for u in actuales):
+            deseadas = [dict(u, canonical=False) for u in deseadas]
+        self.conciliar(grupo, "Ubicaciones " + d["publicationType"], "Location", actuales, deseadas,
+                       lambda x, _: (x["locationPlatform"], normal("url", x.get("landingPage")), normal("url", x.get("fullTextUrl"))),
+                       ["canonical"], lambda _: {"publicationId": pid},
+                       intocable=lambda u: u["locationPlatform"] == "THOTH")
+
+    # ============================================
+    # Función   : actualizar
+    # Propósito : El reenvío: concilia el libro, borra las piezas que ya no
+    #             están (si siguen FORTHCOMING), concilia o crea cada pieza y
+    #             las relaciones HAS_CHILD con su orden. En seco, solo informa
+    # Parámetros: (ninguno)
+    # Retorna   : None (un error de Thoth corta con ErrorThoth)
+    # ============================================
+    def actualizar(self):
+        # --- 1. EL LIBRO ---
+        inf = self.inf
+        libro, t = self.libro, self.libro_t
+        self.conciliar_obra(self.obra, t, "Libro", True)
+
+        # --- 2. LAS PIEZAS QUE YA NO ESTÁN EN EL LIBRO ---
+        # SE BORRAN ANTES DE CONCILIAR LAS RELACIONES: deleteWork SE LLEVA LA
+        # SUYA. UNA PUBLICADA NO SE BORRA: QUEDA, CON SU RELACIÓN
+        en_json = {self.clave_libro + "/" + r["gbpPieza"] for r in self.obra.get("relations", [])}
+        quitadas, conservadas = set(), set()
+        for (tipo, clave), tid in sorted(self.reg.items()):
+            if tipo != "obra" or not clave.startswith(self.clave_libro + "/") or clave in en_json:
+                continue
+            nombre = "Pieza quitada " + clave.rsplit("/", 1)[-1]
+            w = self.t.buscar("query($i: Uuid!) { work(workId: $i) { workId workStatus } }", {"i": tid}, "work")
+            if w is None:
+                self.anotar("obra", clave, tid, "baja")
+            elif w["workStatus"] != "FORTHCOMING":
+                inf.reg("Libro", nombre, "AVISO", w["workStatus"], "FORTHCOMING",
+                        "ya no está en el libro, pero una obra publicada no se borra: queda en Thoth con su relación (sacarla es pedido a Thoth)")
+                conservadas.add(tid)
+            else:
+                if not self.seco:
+                    self.t.pedir("mutation($i: Uuid!) { deleteWork(workId: $i) { workId } }", {"i": tid})
+                self.anotar("obra", clave, tid, "baja")
+                quitadas.add(tid)
+                self.cambios += 1
+                self.hecho("Libro", nombre, tid, "", "borrada")
+
+        # --- 3. LAS PIEZAS DEL JSON: LA ANOTADA SE CONCILIA; LA QUE FALTA SE CREA ---
+        for r in self.obra.get("relations", []):
+            grupo = etiqueta(r)
+            clave = self.clave_libro + "/" + r["gbpPieza"]
+            pid = self.reg.get(("obra", clave))
+            pt = self.t.leer_obra(pid) if pid else None
+            if pt:
+                self.conciliar_obra(r["relatedWork"], pt, grupo, False)
+            else:
+                if pid:
+                    inf.reg(grupo, "Obra", "AVISO", pid, "", "estaba anotada pero ya no está en Thoth: se crea de nuevo")
+                    self.anotar("obra", clave, pid, "baja")
+                if self.seco:
+                    pid = self.nuevo("NewWork", {}, {})
+                    self.hecho(grupo, "Obra", "", "", "pieza nueva, con todos sus registros")
+                else:
+                    pid = self.crear_obra(r["relatedWork"], grupo)
+                    self.anotar("obra", clave, pid, "alta")
+                    self.registros(r["relatedWork"], pid, grupo)
+                if t["workStatus"] != "FORTHCOMING":
+                    inf.reg(grupo, "Estado", "AVISO", "FORTHCOMING", t["workStatus"],
+                            "la pieza nueva va FORTHCOMING: se publica en la web de Thoth")
+                self.cambios += 1
+            r["relatedWorkId"] = pid
+
+        # --- 4. LAS RELACIONES HAS_CHILD Y SU ORDEN ---
+        relaciones = [x for x in t["relations"] if x["relatedWorkId"] not in quitadas]
+        self.conciliar("Libro", "Piezas", "WorkRelation", relaciones, self.obra.get("relations", []),
+                       lambda x, a: (x["relatedWorkId"],), ["relationType"],
+                       lambda d: {"relatorWorkId": libro, "relatedWorkId": d["relatedWorkId"]},
+                       intocable=lambda a: a["relatedWorkId"] in conservadas)
+
+        # --- 5. RESULTADO ---
+        if self.seco:
+            inf.reg("Diferencias", "Resultado", "INFO", str(self.cambios) + " cambio(s)", t["workStatus"],
+                    "«Enviar» los aplica" if self.cambios else "Thoth ya tiene lo mismo que el JSON")
+            return
+        if not self.reg.get(("envio", self.clave_libro)):
+            self.anotar("envio", self.clave_libro, libro, "alta")
+        inf.reg("Envío", "Resultado", "OK", libro, t["workStatus"],
+                (str(self.cambios) + " cambio(s) aplicado(s)" if self.cambios else "sin cambios: Thoth ya tenía lo mismo") +
+                "; el estado y las fechas se manejan en la web de Thoth")
+
+        # --- 6. LA TAPA: SOLO SI TODAVÍA NO ESTÁ EN EL CDN ---
+        if t.get("frontcover"):
+            inf.reg("Libro", "Tapa", "INFO", t.get("coverUrl") or "", "", "ya está en el CDN de Thoth; para reemplazarla, «Subir archivos»")
+        elif self.cdn:
+            tapa(self.t, self.obra, libro, self.raiz, inf, "con «Subir archivos» se vuelve a intentar")
+        else:
+            inf.reg("Libro", "Tapa", "INFO", self.obra.get("coverUrl") or "sin URL", "",
+                    "la cuenta no tiene cdnWrite (Thoth Oasis): la tapa queda por la URL de la editorial")
+
+
+# ==============================================================================
+# 6b. EL REENVÍO (FASE 2): CONCILIAR LO QUE ESTÁ EN THOTH CON EL JSON
+# ==============================================================================
+# DECISIONES (ALBERTO, 15/12/2026):
+# - «Enviar» ES UN SOLO BOTÓN: SI EL LIBRO YA ESTÁ EN THOTH, SE LEE, SE
+#   COMPARA Y SE ESCRIBE SOLO LO QUE CAMBIÓ. «Esquema» MUESTRA LAS
+#   DIFERENCIAS ANTES, SIN ESCRIBIR.
+# - DE LOS TIPOS QUE MANEJA gbpublisher, LO QUE NO ESTÁ EN EL JSON SE BORRA
+#   EN THOTH AUNQUE SE HAYA CARGADO EN LA WEB (TARJETA DEL 15/12).
+# - MANDA LA WEB DE THOTH: ESTADO Y FECHAS (CICLO_VIDA), DE_LA_WEB, PRECIOS,
+#   PREMIOS, RESEÑAS, LAS UBICACIONES DE SU CDN Y LA TAPA SUBIDA.
+# - PERSONAS E INSTITUCIONES NO SE ACTUALIZAN: SON DE TODO THOTH. LA
+#   CONTRIBUCIÓN LLEVA SU PROPIO NOMBRE.
+# THOTH NO TIENE TRANSACCIONES: UN CORTE DEJA EL LIBRO A MEDIO ACTUALIZAR, Y
+# VOLVER A ENVIAR LO COMPLETA (LA CONCILIACIÓN SE PUEDE REPETIR).
+# ============================================
+# Función   : normal
+# Propósito : La forma en que se comparan dos valores: nulo y vacío son lo
+#             mismo, el DOI sin distinguir mayúsculas, el ISBN sin guiones,
+#             los textos sin espacios en los bordes
+# Parámetros: campo As str; v — el valor
+# Retorna   : el valor normalizado
+# ============================================
+def normal(campo, v):
+    if isinstance(v, str):
+        v = v.strip()
+        if v == "":
+            return None
+        if campo == "doi":
+            return v.lower()
+        if campo == "isbn":
+            return v.replace("-", "").upper()
+    return v
 
 
 # ==============================================================================
@@ -1119,6 +1714,12 @@ def main():
             sellos(thoth, inf)
         elif modo == "comprobar":
             comprobar(thoth, obra, inf)
+            # LAS DIFERENCIAS CON LO QUE YA ESTÁ EN THOTH, SIN ESCRIBIR NADA
+            if not inf.errores:
+                envio = Envio(thoth, obra, registro, inf, id_libro, "")
+                envio.seco = True
+                if envio.previo():
+                    envio.actualizar()
         elif modo == "borrar":
             borrar(thoth, registro, inf, id_libro)
         elif modo == "subir":
@@ -1127,9 +1728,12 @@ def main():
             envio = Envio(thoth, obra, registro, inf, id_libro, sello)
             envio.raiz = raiz_proyecto(ruta_json)
             if envio.previo():
-                envio.enviar()
+                if envio.modo == "actualizar":
+                    envio.actualizar()
+                else:
+                    envio.enviar()
     except ErrorThoth as e:
-        detalle = "quedó a medias: «Borrar lo enviado» y volver a enviar" if modo == "enviar" else ""
+        detalle = "quedó a medias: vuelva a enviar, el reenvío completa lo que falta" if modo == "enviar" else ""
         inf.reg("Conexión", "Thoth respondió", "ERROR", str(e)[:300], "", detalle)
     except (KeyError, TypeError) as e:
         inf.reg("Conexión", "Respuesta inesperada", "ERROR", repr(e)[:300], "", "el JSON o la respuesta de Thoth no tienen la forma esperada")

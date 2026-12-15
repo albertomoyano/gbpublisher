@@ -620,6 +620,21 @@
     <xsl:sequence select="gbt:doi($entrada/db:biblioid[@class = 'doi'][1])"/>
   </xsl:function>
 
+  <!-- EL TEXTO PLANO DE UNA ENTRADA DE citas.html. LO QUE EN PANTALLA RESUELVE
+       EL MARCADO SE ESCRIBE CON CARACTERES: EL VOLADO DE n.<sup>o</sup> ES
+       «º» (Y «ª»), Y UNA SIGLA ESCRITA EN MINÚSCULAS PARA VERSALITAS
+       (versalitas-todas: «issn», «doi») VA EN MAYÚSCULAS. LOS NOMBRES EN
+       VERSALITAS (VERONA, SC-56) QUEDAN COMO ESTÁN ESCRITOS -->
+  <xsl:function name="gbt:texto-cita" as="xs:string">
+    <xsl:param name="entrada" as="element()"/>
+    <xsl:sequence select="normalize-space(string-join(
+        for $t in $entrada//text()
+        return if ($t/parent::*[local-name() = 'sup'] and string($t) = 'o') then 'º'
+          else if ($t/parent::*[local-name() = 'sup'] and string($t) = 'a') then 'ª'
+          else if ($t/ancestor::*[tokenize(@class, '\s+') = 'versalitas-todas'] and string($t) = lower-case($t)) then upper-case($t)
+          else string($t), ''))"/>
+  </xsl:function>
+
   <!-- LAS REFERENCIAS DE UNA OBRA: UNA POR ENTRADA DE citas.html, EN EL
        ORDEN DE biblatex. unstructuredCitation ES EL TEXTO DE LA ENTRADA SIN
        SU ETIQUETA [n]; EL DOI, EL DE SU biblioentry SI THOTH LO ACEPTA (UNO
@@ -634,7 +649,7 @@
       <fn:map>
         <fn:number key="referenceOrdinal"><xsl:value-of select="position()"/></fn:number>
         <xsl:sequence select="gbt:s('doi', if ($doi != '' and gbt:doi-valido($doi)) then concat('https://doi.org/', $doi) else '')"/>
-        <xsl:sequence select="gbt:s('unstructuredCitation', normalize-space(string(.)))"/>
+        <xsl:sequence select="gbt:s('unstructuredCitation', gbt:texto-cita(.))"/>
         <xsl:for-each select="('issn', 'isbn', 'journalTitle', 'articleTitle', 'seriesTitle', 'volumeTitle', 'edition',
             'author', 'volume', 'issue', 'firstPage', 'componentNumber', 'standardDesignator', 'standardsBodyName',
             'standardsBodyAcronym', 'publicationDate', 'retrievalDate')">
