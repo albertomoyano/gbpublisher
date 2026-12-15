@@ -59,6 +59,16 @@
 '             El radio PubMed llega con su sabor (PMC), por
 '             validar_sabor.sh.
 '
+'             THOTH: ADEMÁS DE VALIDAR, TRES BOTONES QUE SOLO SE VEN CON EL
+'             RADIO THOTH (SC-124): «Comprobar esquema», «Enviar a Thoth» y
+'             «Borrar lo enviado». Los tres corren engine/enviar_thoth.py con
+'             el mismo ejecutor y el mismo contrato de registros, así que el
+'             resultado va a la misma grilla. Antes, m_Thoth escribe el
+'             registro de lo enviado (thoth_registro, 2.13.0) como archivo;
+'             después pasa a la base el diario del script, también si el
+'             envío se cortó (el script no toca la base, SC-13). El token
+'             no pasa por Gambas: lo lee el script de ~/.gbpublisher/thoth.conf.
+'
 '             EL EJECUTOR DE PROCESOS ES PROPIO: es gemelo de
 '             m_AuditarJats.EjecutarHerramienta (Exec con array, Wait que entra
 '             al bucle de eventos, búferes completos antes de interpretar),
@@ -69,6 +79,7 @@
 '   rbJATS4R, rbDOAJ, rbCrossref, rbThoth, rbRedalyc, rbSciELO, rbPubMed, rbPDF
 '   cmbValidaciones       — «(todos)» y los archivos del tipo elegido
 '   btnValidar            — corre la validación
+'   btnThothComprobar, btnThothEnviar, btnThothBorrar — solo con rbThoth
 '   btnExportarValidacion — guarda el último resultado como CSV (m_CSV)
 '   txaValidaciones       — progreso, resumen y detalle de la celda elegida
 '   gvValidaciones        — la grilla: Grupo | Comprobación | un archivo por columna
@@ -103,6 +114,15 @@ Private Const PATRON_CROSSREF As String = "crossref-*.xml"
 Private Const TIPO_THOTH As String = "thoth"
 Private Const CARPETA_THOTH As String = "salidas/thoth"
 Private Const PATRON_THOTH As String = "thoth-l-*.json"
+
+' EL ENVÍO A THOTH POR LA API (SC-124): EL SCRIPT, EL REGISTRO QUE LE ESCRIBE
+' m_Thoth Y EL DIARIO QUE DEJA EL SCRIPT, EN tmp/ DEL PROYECTO
+Private Const SCRIPT_THOTH As String = "enviar_thoth.py"
+Private Const REGISTRO_THOTH As String = "tmp/thoth-registro.tsv"
+Private Const DIARIO_THOTH As String = "tmp/thoth-diario.tsv"
+' LOS GRUPOS DEL SCRIPT QUE LEE ESTE MÓDULO
+Private Const GRUPO_CONEXION As String = "Conexión"
+Private Const GRUPO_SELLOS As String = "Sellos"
 
 ' REDALYC: UN PAQUETE DE MARCALYC POR ARTÍCULO (generar_redalyc_revista.sh)
 Private Const TIPO_REDALYC As String = "redalyc"
@@ -146,6 +166,9 @@ Private $iCodigoSalida As Integer
 Private $bProcesoTerminado As Boolean
 ' LA CORTÓ Detener (CIERRE O APERTURA DE PROYECTO): EL RESULTADO NO SE MUESTRA
 Private $bCancelado As Boolean
+' LO QUE DICE EL AVISO DE PROGRESO MIENTRAS CORRE: «Validando» SALVO QUE
+' THOTH PONGA OTRA COSA (ENVIAR NO ES VALIDAR)
+Private $sVerbo As String
 
 ' ============================================
 ' 1. CICLO DE VIDA DE LA SOLAPA
@@ -188,6 +211,7 @@ Public Sub InicializarTab()
   $sTipo = ""
   FMain.cmbValidaciones.Clear
   FMain.btnValidar.Enabled = False
+  MostrarBotonesThoth()
   FMain.txaValidaciones.Text = ""
 
 End
@@ -374,6 +398,7 @@ Private Sub SeleccionarTipo(sTipo As String)
   If $bCorriendo Then Return
   $sTipo = sTipo
   LimpiarResultado()
+  MostrarBotonesThoth()
 
   ' --- 2. ARCHIVOS ---
   PoblarCombo()
@@ -395,6 +420,7 @@ Public Sub PoblarCombo()
 
   FMain.cmbValidaciones.Clear
   FMain.btnValidar.Enabled = False
+  HabilitarBotonesThoth(False)
   If $sTipo = "" Then Return
 
   ' --- 2. LISTA ---
@@ -419,6 +445,7 @@ Public Sub PoblarCombo()
   FMain.cmbValidaciones.Index = 0
 
   FMain.btnValidar.Enabled = True
+  HabilitarBotonesThoth(True)
   FMain.txaValidaciones.Text = CStr(aArchivos.Count) & " archivo(s) en " & CarpetaDelTipo() & "/"
 
 End
@@ -830,7 +857,7 @@ Private Function EjecutarScript(aComando As String[], sQue As String) As Integer
     iSegundos = Int(Timer - fInicio)
     If iSegundos <> iMostrados Then
       iMostrados = iSegundos
-      FMain.txaValidaciones.Text = "Validando " & sQue & "…  " &
+      FMain.txaValidaciones.Text = IIf($sVerbo = "", "Validando", $sVerbo) & " " & sQue & "…  " &
         Right("0" & CStr(iSegundos \ 60), 2) & ":" & Right("0" & CStr(iSegundos Mod 60), 2)
     Endif
 
@@ -870,6 +897,7 @@ Private Sub BloquearControles(bBloquear As Boolean)
 
   FMain.btnValidar.Enabled = Not bBloquear
   FMain.cmbValidaciones.Enabled = Not bBloquear
+  HabilitarBotonesThoth(Not bBloquear)
   ' SIN PROYECTO NO SE REHABILITA: Detener PUEDE HABER CORTADO EL PROCESO
   ' DURANTE EL CIERRE, Y ESTE DESBLOQUEO LLEGA DESPUÉS
   FMain.rbPDF.Enabled = (Not bBloquear) And (m_InicioCierre.RutaProyectoEnCurso <> "")
@@ -1216,5 +1244,287 @@ Public Sub ExportarCSV()
     "-" & Format(Now, "yyyy-mm-dd") & ".csv"
 
   m_CSV.Guardar(m_CSV.Armar(aEncabezados, aFilas), sCarpeta &/ sNombre, "Exportar la validación")
+
+End
+
+' ============================================
+' 7. THOTH: COMPROBAR, ENVIAR Y BORRAR (SC-124)
+' ============================================
+
+' ============================================
+' Función   : MostrarBotonesThoth
+' Propósito : Los tres botones de Thoth se ven solo con el radio Thoth
+' Parámetros: ninguno (usa $sTipo)
+' Retorna   : nada
+' ============================================
+Private Sub MostrarBotonesThoth()
+
+  FMain.btnThothComprobar.Visible = ($sTipo = TIPO_THOTH)
+  FMain.btnThothEnviar.Visible = ($sTipo = TIPO_THOTH)
+  FMain.btnThothBorrar.Visible = ($sTipo = TIPO_THOTH)
+
+End
+
+' ============================================
+' Función   : HabilitarBotonesThoth
+' Propósito : Habilita los botones de Thoth cuando hay un JSON y nada corre
+' Parámetros: bHabilitar As Boolean — True si el resto de la solapa se
+'             habilita
+' Retorna   : nada
+' ============================================
+Private Sub HabilitarBotonesThoth(bHabilitar As Boolean)
+
+  ' UN COMBO VACÍO ES QUE NO HAY JSON: NO HAY QUÉ ENVIAR
+  bHabilitar = bHabilitar And ($sTipo = TIPO_THOTH) And (FMain.cmbValidaciones.Count > 0)
+  FMain.btnThothComprobar.Enabled = bHabilitar
+  FMain.btnThothEnviar.Enabled = bHabilitar
+  FMain.btnThothBorrar.Enabled = bHabilitar
+
+End
+
+' ============================================
+' Función   : ThothComprobar
+' Propósito : Atiende btnThothComprobar: el esquema vivo de la instancia
+'             contra lo que el envío manda (operaciones, campos,
+'             obligatorios y los valores de enum del JSON). No escribe nada
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ThothComprobar()
+
+  Dim sArchivo As String
+
+  sArchivo = ArchivoThoth()
+  If sArchivo = "" Then Return
+  CorrerThoth("comprobar", sArchivo, "", "Comprobando el esquema de Thoth para")
+
+End
+
+' ============================================
+' Función   : ThothEnviar
+' Propósito : Atiende btnThothEnviar: pregunta a Thoth la instancia y los
+'             sellos, resuelve el sello de la editorial (el anotado, el único
+'             o el que se elige), confirma y envía. Siempre FORTHCOMING: el
+'             paso a ACTIVE se hace en la web de Thoth (Alberto, 15/12/2026)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ThothEnviar()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sArchivo As String
+  Dim iIdLibro As Integer
+  Dim iIdEditorial As Integer
+  Dim aRegistro As String[]
+  Dim sInstancia As String
+  Dim sUrl As String
+  Dim sSello As String
+  Dim sNombreSello As String
+  Dim iResultado As Integer
+  Dim i As Integer
+
+  ' --- 2. EL JSON, EL LIBRO Y SU EDITORIAL ---
+  sArchivo = ArchivoThoth()
+  If sArchivo = "" Then Return
+  iIdLibro = m_XML.ObtenerIdLibro(m_InicioCierre.IdProyectoEnCurso)
+  If iIdLibro = 0 Then Return
+  iIdEditorial = m_Thoth.EditorialPrincipal(iIdLibro)
+  If iIdEditorial = 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El libro no tiene editorial principal: el sello de Thoth se elige por editorial.")
+    Return
+  Endif
+
+  ' --- 3. LA INSTANCIA Y LOS SELLOS QUE EL TOKEN ALCANZA (SOLO LECTURA) ---
+  iResultado = CorrerThoth("sellos", sArchivo, "", "Consultando los sellos de Thoth para")
+  If iResultado <> 0 Then Return
+
+  m_Thoth.SellosNombres.Clear
+  m_Thoth.SellosIds.Clear
+  m_Thoth.SellosEditoriales.Clear
+  For i = 0 To $aRegistros.Max
+    aRegistro = $aRegistros[i]
+    If aRegistro[1] = GRUPO_CONEXION And aRegistro[2] = "Instancia" Then
+      sInstancia = aRegistro[4]
+      sUrl = aRegistro[5]
+    Else If aRegistro[1] = GRUPO_SELLOS And aRegistro[3] = "INFO" Then
+      m_Thoth.SellosNombres.Add(aRegistro[2])
+      m_Thoth.SellosIds.Add(aRegistro[4])
+      m_Thoth.SellosEditoriales.Add(aRegistro[5])
+    Endif
+  Next
+  If sInstancia = "" Or m_Thoth.SellosIds.Count = 0 Then Return
+
+  ' --- 4. EL SELLO: EL ANOTADO SI EL TOKEN LO SIGUE ALCANZANDO, EL ÚNICO O EL QUE SE ELIGE ---
+  sSello = m_Thoth.SelloRegistrado(sInstancia, iIdEditorial)
+  If m_Thoth.SellosIds.Find(sSello) < 0 Then sSello = ""
+  If sSello = "" Then
+    If m_Thoth.SellosIds.Count = 1 Then
+      sSello = m_Thoth.SellosIds[0]
+    Else
+      If FElegirSello.ShowModal() <> 1 Then Return
+      sSello = m_Thoth.SelloElegido
+    Endif
+  Endif
+  sNombreSello = m_Thoth.SellosNombres[m_Thoth.SellosIds.Find(sSello)]
+
+  ' --- 5. CONFIRMACIÓN: QUÉ, ADÓNDE Y EN QUÉ ESTADO ---
+  m_Sonido.sonar("Question")
+  If Message.Question("Enviar «" & sArchivo & "» a Thoth." & gb.NewLine & gb.NewLine &
+    "Instancia: " & String.UCase(sInstancia) & " (" & sUrl & ")" & gb.NewLine &
+    "Sello: " & sNombreSello & gb.NewLine & gb.NewLine &
+    "Todo va como FORTHCOMING: el paso a ACTIVE se hace en la web de Thoth.",
+    "Enviar", "Cancelar") <> 1 Then Return
+
+  ' --- 6. EL SELLO QUEDA ANOTADO PARA LA EDITORIAL ---
+  If Not m_Thoth.GuardarSello(sInstancia, iIdEditorial, sSello) Then Return
+
+  ' --- 7. ENVÍO ---
+  CorrerThoth("enviar", sArchivo, sSello, "Enviando a Thoth")
+
+End
+
+' ============================================
+' Función   : ThothBorrar
+' Propósito : Atiende btnThothBorrar: borra de Thoth las obras del libro que
+'             anotó el registro, si siguen FORTHCOMING (para repetir un envío
+'             de prueba o deshacer uno cortado)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ThothBorrar()
+
+  Dim sArchivo As String
+
+  sArchivo = ArchivoThoth()
+  If sArchivo = "" Then Return
+
+  ' NO SE DESHACE: LA CONFIRMACIÓN DICE QUÉ Y QUÉ NO
+  m_Sonido.sonar("Question")
+  If Message.Question("Borrar de Thoth el libro y sus piezas que figuran como enviados en la instancia de thoth.conf." & gb.NewLine & gb.NewLine &
+    "Solo se borra si todo sigue FORTHCOMING: si una obra ya está publicada, no se borra nada." & gb.NewLine &
+    "Las personas, instituciones y colecciones creadas quedan en Thoth.",
+    "Borrar", "Cancelar") <> 1 Then Return
+
+  CorrerThoth("borrar", sArchivo, "", "Borrando de Thoth lo enviado de")
+
+End
+
+' ============================================
+' Función   : ArchivoThoth
+' Propósito : El JSON elegido en el combo; con «(todos)», el único que hay
+' Parámetros: ninguno
+' Retorna   : String — el nombre del archivo; "" si no hay uno solo (ya avisó)
+' ============================================
+Private Function ArchivoThoth() As String
+
+  Dim aArchivos As String[]
+
+  If $bCorriendo Then Return ""
+  If FMain.cmbValidaciones.Text <> OPCION_TODOS Then Return FMain.cmbValidaciones.Text
+
+  ' LA LISTA SE RELEE, COMO EN Validar
+  aArchivos = ArchivosDelTipo()
+  If aArchivos Then
+    If aArchivos.Count = 1 Then Return aArchivos[0]
+  Endif
+  m_Sonido.sonar("Warning")
+  Message.Warning("Elija en el combo el JSON que se envía.")
+  Return ""
+
+End
+
+' ============================================
+' Función   : CorrerThoth
+' Propósito : Corre engine/enviar_thoth.py en un modo, con el registro
+'             escrito antes y el diario aplicado después, y muestra los
+'             registros en la grilla
+' Parámetros: sModo As String — sellos, comprobar, enviar o borrar
+'             sArchivo As String — el JSON, en salidas/thoth/
+'             sSello As String — el imprintId (solo enviar)
+'             sVerbo As String — lo que dice el aviso de progreso
+' Retorna   : Integer — 0 terminó sin errores; 1 terminó con errores (en la
+'             grilla); otro valor, no pudo correr (ya avisó)
+' ============================================
+Private Function CorrerThoth(sModo As String, sArchivo As String, sSello As String, sVerbo As String) As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sProyecto As String
+  Dim iIdLibro As Integer
+  Dim aComando As New String[]
+  Dim iResultado As Integer
+  Dim sError As String
+
+  sProyecto = m_InicioCierre.RutaProyectoEnCurso
+  iIdLibro = m_XML.ObtenerIdLibro(m_InicioCierre.IdProyectoEnCurso)
+  If iIdLibro = 0 Then Return -1
+  LimpiarResultado()
+
+  ' --- 2. UN DIARIO QUE QUEDÓ DE ANTES SE ANOTA PRIMERO ---
+  ' SI NO, EL REGISTRO QUE SE LE PASA AL SCRIPT NO SABRÍA DE ESAS OBRAS Y UN
+  ' ENVÍO NUEVO LAS DUPLICARÍA
+  sError = m_Thoth.AplicarDiario(sProyecto &/ DIARIO_THOTH)
+  If sError <> "" Then
+    m_Sonido.sonar("Error")
+    Message.Error("Hay un diario de un envío anterior que no se pudo anotar en la base:" & gb.NewLine & sError &
+      gb.NewLine & gb.NewLine & "No se hizo nada. El diario sigue en " & DIARIO_THOTH & ".")
+    Return -1
+  Endif
+  If Not m_Thoth.EscribirRegistro(sProyecto &/ REGISTRO_THOTH) Then Return -1
+
+  ' --- 3. COMANDO ---
+  ' python3 -I: SIN EL DIRECTORIO DEL SCRIPT NI EL ACTUAL EN EL CAMINO DE
+  ' MÓDULOS, NI ~/.local (AR: UN Pillow VIEJO EN ~/.local TAPABA EL DEL
+  ' SISTEMA)
+  aComando.Add("python3")
+  aComando.Add("-I")
+  aComando.Add(m_InicioCierre.RutaRecursos() &/ CARPETA_ENGINE &/ SCRIPT_THOTH)
+  aComando.Add(sModo)
+  aComando.Add(sProyecto &/ CARPETA_THOTH &/ sArchivo)
+  aComando.Add(sProyecto &/ REGISTRO_THOTH)
+  aComando.Add(sProyecto &/ DIARIO_THOTH)
+  aComando.Add(CStr(iIdLibro))
+  If sSello <> "" Then aComando.Add(sSello)
+
+  ' --- 4. EJECUCIÓN ---
+  $sVerbo = sVerbo
+  iResultado = EjecutarScript(aComando, sArchivo)
+  $sVerbo = ""
+
+  ' --- 5. EL DIARIO A LA BASE, PASE LO QUE PASE ---
+  ' LO QUE EL SCRIPT CREÓ EN THOTH ANTES DE CORTARSE TIENE QUE QUEDAR
+  ' ANOTADO: SI NO, «Borrar lo enviado» NO LO ENCUENTRA
+  sError = m_Thoth.AplicarDiario(sProyecto &/ DIARIO_THOTH)
+  If sError <> "" Then
+    m_Sonido.sonar("Error")
+    Message.Error("Lo hecho en Thoth no quedó anotado en la base:" & gb.NewLine & sError & gb.NewLine & gb.NewLine &
+      "El diario quedó en " & DIARIO_THOTH & " y se vuelve a intentar anotar antes de la próxima operación con Thoth.")
+  Endif
+
+  ' --- 6. RESULTADO DEL PROCESO ---
+  If iResultado = -3 Then Return iResultado
+  If iResultado = -2 Then
+    m_Sonido.sonar("Error")
+    Message.Error("La operación con Thoth superó el plazo de " & CStr(PLAZO_SEGUNDOS \ 60) & " minutos y se cortó.")
+    FMain.txaValidaciones.Text = ""
+    Return iResultado
+  Endif
+  ' 0 Y 1 TRAEN REGISTROS; OTRO CÓDIGO ES QUE NO PUDO EMPEZAR (CONFIGURACIÓN,
+  ' ARGUMENTOS, python3), CON SU MENSAJE (GV-23)
+  If iResultado <> 0 And iResultado <> 1 Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo hablar con Thoth:" & gb.NewLine & gb.NewLine & Trim($sBufferError))
+    FMain.txaValidaciones.Text = ""
+    Return iResultado
+  Endif
+
+  ' --- 7. GRILLA ---
+  InterpretarSalida()
+  LlenarGrilla([sArchivo])
+  FMain.txaValidaciones.Text = Resumen([sArchivo])
+  $bHayResultado = ($aRegistros.Count > 0)
+  FMain.btnExportarValidacion.Enabled = $bHayResultado
+  If iResultado = 1 Then m_Sonido.sonar("Warning")
+  Return iResultado
 
 End

@@ -5,8 +5,11 @@
   ============================================================================
   LA SALIDA THOTH DEL LIBRO: UN JSON CON LA FORMA DE json::thoth (LA OBRA
   SERIALIZADA QUE PRODUCE EL EXPORTADOR DE THOTH, thoth-export-server,
-  src/json/json_thoth.rs, v1.19.0), PARA EL IMPORTADOR QUE ARMA THOTH.
-  gbpublisher NO LLAMA A LA API DE THOTH (ACUERDO CON THOTH, 12/2026).
+  src/json/json_thoth.rs, v1.19.0). THOTH NO HACE IMPORTADOR (13/12/2026):
+  EL JSON SE VALIDA Y engine/enviar_thoth.py LO RECORRE Y LO ENVÍA POR LA
+  API GRAPHQL, SIEMPRE COMO FORTHCOMING (SC-124). LO VALIDADO ES LO ENVIADO.
+  ÚNICO AGREGADO QUE NO ES DE THOTH: gbpPieza EN CADA RELACIÓN, LA CLAVE
+  LOCAL DE LA PIEZA, QUE EL ENVÍO NO MANDA.
 
   DECISIONES DE ALBERTO (12/12/2026):
     - MOLDE SC-108: EL CONTENIDO SALE DEL CANÓNICO ENSAMBLADO; ESTA MISMA HOJA
@@ -19,9 +22,9 @@
       NO TRAE Y UN CAPÍTULO NECESITA PARA CREARSE: workType Y subjects;
     - EL AUTOR CORPORATIVO SIGUE COMO ESTÁ EN gbpublisher: SOLO ACÁ SE ESCRIBE
       COMO CONTRIBUCIÓN (lastName = fullName = EL NOMBRE), CON AVISO;
-    - VAN LAS PIEZAS QUE EL CANÓNICO TRAE (TIENEN CUERPO), MENOS PORTADILLA,
-      PORTADA, CRÉDITOS Y COLOFÓN; COMO HIJOS (HAS_CHILD) EN EL ORDEN DEL
-      LIBRO. EL CANÓNICO NO TIENE PARTES: VAN TODAS AL MISMO NIVEL.
+    - LAS PIEZAS, POR TIPO Y CON AUTORÍA (REVISADO EL 13/12/2026, VER
+      tipos-fuera Y tipos-con-identidad); COMO HIJOS (HAS_CHILD) EN EL ORDEN
+      DEL LIBRO. EL CANÓNICO NO TIENE PARTES: VAN TODAS AL MISMO NIVEL.
 
   CORRESPONDENCIAS:
     tipo-libro       obra_colectiva, compilacion, actas → EDITED_BOOK;
@@ -538,6 +541,22 @@
   </xsl:function>
 
   <!-- UN ENTERO, O null SI NO LO ES -->
+  <!-- ============================================
+       Función   : gbt:cuentas
+       Propósito : LAS CLAVES imageCount Y tableCount DE UNA OBRA, CONTADAS
+                   EN EL CANÓNICO: FIGURAS (CON O SIN TÍTULO, GRÁFICOS
+                   INCLUIDOS, SC-69) Y CUADROS (CON O SIN TÍTULO). LA TAPA
+                   VIVE EN db:info Y NO ES FIGURA: NO CUENTA. AUDIO Y VIDEO
+                   NO SE ENVÍAN: GBPUBLISHER NO LOS MANEJA
+       Parámetros: obra As element() — EL LIBRO O LA PIEZA
+       Retorna   : element()* — LOS DOS fn:number
+       ============================================ -->
+  <xsl:function name="gbt:cuentas" as="element()*">
+    <xsl:param name="obra" as="element()"/>
+    <xsl:sequence select="gbt:n('imageCount', count($obra//(db:figure | db:informalfigure)))"/>
+    <xsl:sequence select="gbt:n('tableCount', count($obra//(db:table | db:informaltable)))"/>
+  </xsl:function>
+
   <xsl:function name="gbt:n" as="element()">
     <xsl:param name="clave" as="xs:string"/>
     <xsl:param name="valor" as="xs:anyAtomicType?"/>
@@ -999,6 +1018,7 @@
         <xsl:sequence select="gbt:s('place', string-join(($info/db:publisher[1]/db:address/(db:city, db:country))
             [normalize-space() != ''] ! normalize-space(), ', '))"/>
         <xsl:sequence select="gbt:n('pageCount', $info/db:bibliomisc[@role = 'numero-paginas'][1])"/>
+        <xsl:sequence select="gbt:cuentas($book)"/>
         <xsl:sequence select="gbt:s('landingPage', $url-libro)"/>
         <xsl:variable name="tapa" select="tokenize(normalize-space($info/db:mediaobject[@role = 'tapa'][1]//db:imagedata/@fileref), '/')[last()]"/>
         <xsl:sequence select="gbt:s('coverUrl', if ($url-libro != '' and $tapa != '') then concat($url-libro, 'assets/media/', $tapa) else '')"/>
@@ -1115,6 +1135,10 @@
             <fn:map>
               <fn:string key="relationType">HAS_CHILD</fn:string>
               <xsl:sequence select="gbt:n('relationOrdinal', position())"/>
+              <!-- LA CLAVE LOCAL DE LA PIEZA (cap-<id_capitulo>): NO ES DE THOTH
+                   Y NO SE ENVÍA. enviar_thoth.py LA USA PARA ANOTAR EN
+                   thoth_registro QUÉ OBRA DE THOTH ES CADA PIEZA (2.13.0) -->
+              <fn:string key="gbpPieza"><xsl:value-of select="@xml:id"/></fn:string>
               <xsl:apply-templates select="." mode="pieza"/>
             </fn:map>
           </xsl:for-each>
@@ -1149,6 +1173,7 @@
       <xsl:sequence select="gbt:s('firstPage', $paginas[1])"/>
       <xsl:sequence select="gbt:s('lastPage', $paginas[2])"/>
       <xsl:sequence select="gbt:n('pageCount', $i/db:bibliomisc[@role = 'numero-paginas'][1])"/>
+      <xsl:sequence select="gbt:cuentas(.)"/>
       <xsl:sequence select="gbt:s('pageInterval', if (count($paginas) = 2) then concat($paginas[1], '–', $paginas[2]) else '')"/>
       <xsl:sequence select="gbt:s('landingPage', if ($url-libro = '') then '' else concat($url-libro, 'h-', gbt:archivo(.), '.html'))"/>
       <fn:array key="titles">

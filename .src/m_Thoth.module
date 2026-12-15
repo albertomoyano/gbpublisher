@@ -1,0 +1,213 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo    : m_Thoth
+' Propósito : La parte de la base del envío a Thoth por la API (SC-124):
+'             thoth_registro (esquema 2.13.0), lo que gbpublisher creó o
+'             eligió en Thoth, por instancia. engine/enviar_thoth.py no toca
+'             la base (SC-13): este módulo le escribe el registro como
+'             archivo antes de lanzarlo y pasa a la base el diario que el
+'             script deja, también cuando el envío se corta. Guarda el sello
+'             elegido para cada editorial y le presta la lista a
+'             FElegirSello.
+'             EL TOKEN NO PASA POR ACÁ: LO LEE EL SCRIPT DE
+'             ~/.gbpublisher/thoth.conf (MODO 600).
+' Dependencias: m_ConexionBD, m_Sonido.
+' ==============================================================================
+
+' LOS VALORES DEL ENUM thoth_registro.tipo QUE USA GAMBAS (LOS DEMÁS LOS
+' ESCRIBE EL DIARIO DEL SCRIPT)
+Private Const TIPO_SELLO As String = "sello"
+Private Const TIPO_ENVIO As String = "envio"
+
+' LA LISTA QUE MUESTRA FElegirSello Y LO QUE SE ELIGIÓ. VIVEN ACÁ Y NO EN EL
+' FORMULARIO: AL CERRARSE, LA INSTANCIA SE DESTRUYE Y UNA Public DEL FORM
+' VUELVE VACÍA (RC-GM-13)
+Public SellosNombres As New String[]
+Public SellosIds As New String[]
+Public SellosEditoriales As New String[]
+Public SelloElegido As String
+
+' ============================================
+' Función   : EscribirRegistro
+' Propósito : Escribe todo thoth_registro como TSV para el script: instancia,
+'             tipo, clave y thoth_id. Van las dos instancias; el script toma
+'             la suya
+' Parámetros: sRuta As String — el archivo (tmp/ del proyecto)
+' Retorna   : Boolean — True si escribió; False si falló (ya avisó)
+' ============================================
+Public Function EscribirRegistro(sRuta As String) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hFilas As Result
+  Dim aLineas As New String[]
+
+  ' --- 2. LECTURA ---
+  Try hFilas = m_ConexionBD.mConn.Exec("SELECT instancia, tipo, clave, thoth_id FROM thoth_registro ORDER BY id_registro")
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer el registro de Thoth:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  ' --- 3. UN RENGLÓN POR FILA (SC-01: Chr(9) Y Chr(10)) ---
+  ' LA CLAVE NO LLEVA TABULADORES NI SALTOS: EL SCRIPT LOS CAMBIA POR
+  ' ESPACIOS AL ANOTARLA, ASÍ QUE LO QUE VUELVE ES LO QUE SE GUARDÓ
+  While hFilas.Available
+    aLineas.Add(hFilas["instancia"] & Chr(9) & hFilas["tipo"] & Chr(9) & hFilas["clave"] & Chr(9) & hFilas["thoth_id"])
+    hFilas.MoveNext
+  Wend
+
+  ' --- 4. ARCHIVO ---
+  Try File.Save(sRuta, aLineas.Join(Chr(10)) & IIf(aLineas.Count > 0, Chr(10), ""))
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo escribir " & sRuta & ":" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  Return True
+
+End
+
+' ============================================
+' Función   : AplicarDiario
+' Propósito : Pasa a thoth_registro el diario del script, renglón por
+'             renglón y en orden: «alta» inserta o reemplaza el ID; «baja»
+'             borra. Todo en una transacción. Se llama también cuando el
+'             envío se cortó: lo creado en Thoth tiene que quedar anotado
+' Parámetros: sRuta As String — el diario (tmp/ del proyecto)
+' Retorna   : String — "" si quedó anotado (o no había diario); el texto del
+'             error si no (el diario queda en su lugar)
+' ============================================
+Public Function AplicarDiario(sRuta As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTexto As String
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim sError As String
+
+  ' --- 2. SIN DIARIO NO HUBO ALTAS NI BAJAS ---
+  If Not Exist(sRuta) Then Return ""
+  Try sTexto = File.Load(sRuta)
+  If Error Then Return "no se pudo leer " & sRuta & ": " & Error.Text
+
+  ' --- 3. TRANSACCIÓN ---
+  ' Begin Y Commit EN PAR (COMO m_Financiamiento). EL ÚNICO (instancia, tipo,
+  ' clave) HACE QUE UNA ALTA REPETIDA REEMPLACE EL ID EN LUGAR DE DUPLICAR
+  m_ConexionBD.mConn.Begin()
+  For Each sLinea In Split(sTexto, Chr(10), "", True)
+    aCampos = Split(sLinea, Chr(9), "", False)
+    ' UN RENGLÓN CORTADO (EL SCRIPT MURIÓ ESCRIBIÉNDOLO) NO SE ADIVINA
+    If aCampos.Count <> 5 Then Continue
+    If aCampos[4] = "alta" Then
+      Try m_ConexionBD.mConn.Exec("INSERT INTO thoth_registro (instancia, tipo, clave, thoth_id) VALUES (&1, &2, &3, &4) AS nuevo " &
+        "ON DUPLICATE KEY UPDATE thoth_id = nuevo.thoth_id, fecha = CURRENT_TIMESTAMP",
+        aCampos[0], aCampos[1], aCampos[2], aCampos[3])
+    Else If aCampos[4] = "baja" Then
+      Try m_ConexionBD.mConn.Exec("DELETE FROM thoth_registro WHERE instancia = &1 AND tipo = &2 AND clave = &3",
+        aCampos[0], aCampos[1], aCampos[2])
+    Else
+      Continue
+    Endif
+    If Error Then
+      sError = Error.Text
+      Break
+    Endif
+  Next
+
+  ' --- 4. CONFIRMACIÓN, O NADA A MEDIAS ---
+  ' EL TEXTO DEL ERROR SE GUARDA ANTES: Rollback PUEDE PISAR Error
+  If sError <> "" Then
+    m_ConexionBD.mConn.Rollback()
+    Return sError
+  Endif
+  m_ConexionBD.mConn.Commit()
+
+  ' --- 5. YA ANOTADO: EL DIARIO SE BORRA PARA QUE NO SE APLIQUE DOS VECES ---
+  Try Kill sRuta
+  Return ""
+
+End
+
+' ============================================
+' Función   : EditorialPrincipal
+' Propósito : La editorial principal del libro (libro_editorial, orden 1):
+'             su sello de Thoth se guarda por editorial
+' Parámetros: iIdLibro As Integer — libros_md.id_libro
+' Retorna   : Integer — id_editorial; 0 si no tiene o falló (ya avisó)
+' ============================================
+Public Function EditorialPrincipal(iIdLibro As Integer) As Integer
+
+  Dim hFila As Result
+
+  Try hFila = m_ConexionBD.mConn.Exec("SELECT id_editorial FROM libro_editorial WHERE id_libro = &1 AND orden = 1", iIdLibro)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer la editorial del libro:" & gb.NewLine & Error.Text)
+    Return 0
+  Endif
+  If Not hFila.Available Then Return 0
+  Return hFila["id_editorial"]
+
+End
+
+' ============================================
+' Función   : SelloRegistrado
+' Propósito : El sello de Thoth que se eligió para la editorial en esa
+'             instancia
+' Parámetros: sInstancia As String — prueba o produccion
+'             iIdEditorial As Integer — editorial.id_editorial
+' Retorna   : String — el imprintId; "" si no hay o falló la lectura
+' ============================================
+Public Function SelloRegistrado(sInstancia As String, iIdEditorial As Integer) As String
+
+  Dim hFila As Result
+
+  Try hFila = m_ConexionBD.mConn.Exec("SELECT thoth_id FROM thoth_registro WHERE instancia = &1 AND tipo = &2 AND clave = &3",
+    sInstancia, TIPO_SELLO, "editorial:" & CStr(iIdEditorial))
+  If Error Then Return ""
+  If Not hFila.Available Then Return ""
+  Return hFila["thoth_id"]
+
+End
+
+' ============================================
+' Función   : GuardarSello
+' Propósito : Anota el sello de Thoth de la editorial en esa instancia
+' Parámetros: sInstancia As String; iIdEditorial As Integer;
+'             sImprintId As String — el UUID de Thoth
+' Retorna   : Boolean — True si quedó; False si falló (ya avisó)
+' ============================================
+Public Function GuardarSello(sInstancia As String, iIdEditorial As Integer, sImprintId As String) As Boolean
+
+  Try m_ConexionBD.mConn.Exec("INSERT INTO thoth_registro (instancia, tipo, clave, thoth_id) VALUES (&1, &2, &3, &4) AS nuevo " &
+    "ON DUPLICATE KEY UPDATE thoth_id = nuevo.thoth_id, fecha = CURRENT_TIMESTAMP",
+    sInstancia, TIPO_SELLO, "editorial:" & CStr(iIdEditorial), sImprintId)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo guardar el sello de Thoth:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+  Return True
+
+End
+
+' ============================================
+' Función   : EnvioCompleto
+' Propósito : Si el libro tiene un envío completo anotado en esa instancia
+'             (para el texto de la confirmación)
+' Parámetros: sInstancia As String; iIdLibro As Integer
+' Retorna   : String — el workId del libro; "" si no hay
+' ============================================
+Public Function EnvioCompleto(sInstancia As String, iIdLibro As Integer) As String
+
+  Dim hFila As Result
+
+  Try hFila = m_ConexionBD.mConn.Exec("SELECT thoth_id FROM thoth_registro WHERE instancia = &1 AND tipo = &2 AND clave = &3",
+    sInstancia, TIPO_ENVIO, "libro:" & CStr(iIdLibro))
+  If Error Then Return ""
+  If Not hFila.Available Then Return ""
+  Return hFila["thoth_id"]
+
+End

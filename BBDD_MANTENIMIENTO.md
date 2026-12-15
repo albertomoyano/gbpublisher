@@ -366,6 +366,18 @@ aplicación actual, y se vuelve a correr. Escribe junto al respaldo un
 financiador. Van juntas en todos los puestos: `capitulos` pasa de 78 a 76
 columnas.
 
+**2.13.0.** Crea `thoth_registro`, el registro de lo que gbpublisher envió a
+Thoth por la API: por instancia (`prueba` o `produccion`, porque los IDs de
+Thoth no valen en la otra), el ID que Thoth le dio a cada obra (el libro y
+cada pieza), a las personas sin ORCID, a las instituciones y colecciones que
+se crearon desde acá, y el sello elegido para cada editorial. Con él, un
+envío cortado se puede borrar y un libro ya enviado no se duplica. No toca
+ninguna tabla existente. Se aplica **antes** de instalar la aplicación nueva,
+en todos los puestos: la anterior ignora la tabla que sobra y la nueva no
+abre una base sin ella. La vuelta atrás borra la tabla; el script muestra el
+comando. Lo enviado sigue en Thoth: sin el registro, un envío nuevo no lo
+reconoce.
+
 ---
 
 ## 4. Cuándo conviene rebasear
