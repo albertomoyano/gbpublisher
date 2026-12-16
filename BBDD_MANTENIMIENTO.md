@@ -378,6 +378,16 @@ abre una base sin ella. La vuelta atrás borra la tabla; el script muestra el
 comando. Lo enviado sigue en Thoth: sin el registro, un envío nuevo no lo
 reconoce.
 
+**2.14.0.** Suma `libros_md.isbn_pdf`, al final: el ISBN propio del PDF,
+opcional. Vacío, el PDF sigue compartiendo el del impreso (la regla de la
+Cámara del Libro, 2.11.0); cargado, el PDF lleva el suyo en Thoth, en Crossref
+(como `electronic`) y en el colofón del EPUB. La decidió Alberto el
+16/12/2026, después de que Thoth explicara que cada publicación es un
+producto ONIX y dos con el mismo ISBN pueden marcarse como duplicadas. No
+cambia ningún dato. Va junto con la aplicación nueva, en todos los puestos:
+`libros_md` pasa de 84 a 85 columnas. La vuelta atrás borra la columna; el
+script muestra el comando.
+
 ---
 
 ## 4. Cuándo conviene rebasear

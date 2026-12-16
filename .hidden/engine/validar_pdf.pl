@@ -25,7 +25,7 @@
 #   objeto  clave  valor
 #   objeto  nombre del PDF, o «*» para todos
 #   clave   titulo subtitulo autor idioma editorial anio licencia
-#           url_licencia palabras_clave isbn doi ancho_mm alto_mm
+#           url_licencia palabras_clave isbn isbn_pdf doi ancho_mm alto_mm
 #           ancho_montaje_mm alto_montaje_mm
 #   «autor» se repite, en el orden de la autoría. Un archivo vacío es válido:
 #   el grupo metadatos sale como INFO y los otros dos corren igual.
@@ -191,7 +191,15 @@ sub GrupoMetadatos {
 
     # IDENTIFICADORES: SU FALTA ES AVISO AUNQUE LA BASE NO LOS TENGA. UN LIBRO
     # EN DESARROLLO TODAVÍA NO TIENE ISBN, Y PUEDE NO TENER NUNCA DOI
-    Comparar($objeto, 'ISBN', $isbn, Esp($esp, 'isbn'), 'identificador');
+    # EL ISBN PROPIO DEL PDF (2.14.0) LO LLEVA EL ARCHIVO SIN CRUCES (EL DE
+    # LA WEB Y EL PDF/A); EL DE IMPRENTA LLEVA EL DEL IMPRESO. EL ARCHIVO NO
+    # DICE CUÁL ES: SE ACEPTA CUALQUIERA DE LOS DOS Y LA FILA LO NOMBRA
+    my $isbn_pdf = Normalizar(Esp($esp, 'isbn_pdf'));
+    if ($isbn_pdf ne '' && Normalizar($isbn) eq $isbn_pdf) {
+      Registro($objeto, 'metadatos', 'ISBN', 'OK', $isbn_pdf, $isbn_pdf, 'el propio del PDF');
+    } else {
+      Comparar($objeto, 'ISBN', $isbn, Esp($esp, 'isbn'), 'identificador');
+    }
     Comparar($objeto, 'DOI', $doi, Esp($esp, 'doi'), 'identificador');
   }
 

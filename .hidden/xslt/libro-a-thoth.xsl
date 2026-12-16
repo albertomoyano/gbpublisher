@@ -792,13 +792,21 @@
         </xsl:for-each>
         <xsl:variable name="isbn-p" select="normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'print'][1])"/>
         <xsl:variable name="isbn-epub" select="normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'epub'][1])"/>
+        <xsl:variable name="isbn-pdf" select="normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'pdf'][1])"/>
         <xsl:variable name="encuadernacion" select="normalize-space($info/db:bibliomisc[@role = 'encuadernacion'][1])"/>
         <!-- UN ISBN POR FORMATO: EL DEL EPUB NO PUEDE SER EL DEL IMPRESO Y EL PDF -->
         <xsl:if test="$isbn-p != '' and $isbn-p = $isbn-epub">
           <xsl:sequence select="concat('freno&#9;el ISBN del impreso y PDF y el del EPUB son el mismo (', $isbn-p, '): un ISBN por formato')"/>
         </xsl:if>
-        <xsl:if test="$isbn-p != ''">
-          <xsl:sequence select="'aviso&#9;el impreso y el PDF comparten el ISBN (la regla de la Cámara del Libro): Thoth lo acepta, pero es el mismo número en dos publicaciones'"/>
+        <!-- EL PROPIO DEL PDF (2.14.0) TAMPOCO PUEDE REPETIR OTRO: VACÍO, EL PDF COMPARTE EL DEL IMPRESO -->
+        <xsl:if test="$isbn-pdf != '' and $isbn-pdf = ($isbn-p, $isbn-epub)">
+          <xsl:sequence select="concat('freno&#9;el ISBN propio del PDF (', $isbn-pdf, ') repite el de otro formato: si el PDF comparte el del impreso, deje vacío isbn-pdf')"/>
+        </xsl:if>
+        <!-- EL AVISO SOLO SI DE VERDAD LO COMPARTEN: HAY PDF Y NO TIENE EL SUYO.
+             THOTH (TOBY, 16/12/2026): CADA PUBLICACIÓN ES UN PRODUCTO ONIX, Y
+             DOS CON EL MISMO ISBN PUEDEN MARCARSE COMO DUPLICADOS -->
+        <xsl:if test="$isbn-p != '' and $isbn-pdf = '' and normalize-space($info/db:bibliomisc[@role = 'url-descarga-pdf'][1]) != ''">
+          <xsl:sequence select="'aviso&#9;el impreso y el PDF comparten el ISBN (la regla de la Cámara del Libro): Thoth lo acepta, pero cada publicación es un producto ONIX y quien lo recibe puede marcar los dos como duplicados; puede cargar isbn-pdf en la ficha del libro'"/>
         </xsl:if>
         <xsl:if test="$isbn-p != '' and $encuadernacion = ''">
           <xsl:sequence select="'aviso&#9;el impreso no tiene encuadernación cargada: va como PAPERBACK (rústica)'"/>
@@ -1065,19 +1073,20 @@
           <xsl:sequence select="gbt:reg($g, concat('ISBN ', gbt:formato(gbt:j(?publicationType))),
               if (gbt:isbn-valido(gbt:j(?isbn))) then 'OK' else 'ERROR', gbt:j(?isbn), 'un ISBN-13 válido', '')"/>
         </xsl:for-each>
-        <!-- UN ISBN POR FORMATO: EL IMPRESO Y EL PDF COMPARTEN EL SUYO (2.11.0);
-             CUALQUIER OTRA REPETICIÓN ES UN ERROR -->
+        <!-- UN ISBN POR FORMATO: EL IMPRESO Y EL PDF COMPARTEN EL SUYO (2.11.0)
+             SALVO QUE EL PDF TENGA EL PROPIO (2.14.0); CUALQUIER OTRA
+             REPETICIÓN ES UN ERROR -->
         <xsl:variable name="isbns-sin-pdf" select="$publicaciones[gbt:j(?publicationType) != 'PDF'] ! gbt:j(?isbn)[. != '']"/>
         <xsl:variable name="isbn-pdf" select="$publicaciones[gbt:j(?publicationType) = 'PDF'] ! gbt:j(?isbn)[. != '']"/>
         <xsl:variable name="isbn-impreso" select="$publicaciones[gbt:j(?publicationType) = ('PAPERBACK', 'HARDBACK')] ! gbt:j(?isbn)[. != '']"/>
         <xsl:choose>
           <xsl:when test="count($isbns-sin-pdf) != count(distinct-values($isbns-sin-pdf))
                           or (exists($isbn-pdf) and not($isbn-pdf = $isbn-impreso) and $isbn-pdf = $isbns-sin-pdf)">
-            <xsl:sequence select="gbt:reg($g, 'ISBN repetido', 'ERROR', string-join($isbns, ', '), 'uno por formato; el impreso y el PDF comparten el suyo', '')"/>
+            <xsl:sequence select="gbt:reg($g, 'ISBN repetido', 'ERROR', string-join($isbns, ', '), 'uno por formato; el PDF comparte el del impreso si no tiene el suyo', '')"/>
           </xsl:when>
           <xsl:when test="exists($isbn-pdf) and $isbn-pdf = $isbn-impreso">
             <xsl:sequence select="gbt:reg($g, 'ISBN compartido', 'AVISO', $isbn-pdf, 'impreso y PDF',
-                'la regla de la Cámara del Libro; Thoth v1.19.0 no exige ISBN único')"/>
+                'la regla de la Cámara del Libro; Thoth lo acepta, pero cada publicación es un producto ONIX y pueden marcarse como duplicadas: isbn-pdf en la ficha del libro')"/>
           </xsl:when>
         </xsl:choose>
       </xsl:otherwise>
@@ -1323,8 +1332,10 @@
           <xsl:if test="$isbn-p != ''">
             <xsl:sequence select="gbt:publicacion(if ($encuadernacion = 'tapa_dura') then 'HARDBACK' else 'PAPERBACK', $isbn-p, '', '')"/>
           </xsl:if>
+          <!-- EL PDF CON SU ISBN SI LO TIENE (2.14.0); SI NO, EL DEL IMPRESO -->
+          <xsl:variable name="isbn-pdf" select="normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'pdf'][1])"/>
           <xsl:if test="$pdf != ''">
-            <xsl:sequence select="gbt:publicacion('PDF', $isbn-p, $url-libro, $pdf)"/>
+            <xsl:sequence select="gbt:publicacion('PDF', if ($isbn-pdf != '') then $isbn-pdf else $isbn-p, $url-libro, $pdf)"/>
           </xsl:if>
           <xsl:if test="$isbn-epub != '' or $epub != ''">
             <xsl:sequence select="gbt:publicacion('EPUB', $isbn-epub, $url-libro, $epub)"/>

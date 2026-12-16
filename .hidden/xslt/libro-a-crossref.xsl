@@ -120,7 +120,8 @@
   <!-- ==================================================================
        VERIFICAR (generar_crossref_libro.sh, -it:verificar): LO QUE EL
        SCRIPT NECESITA PARA FRENAR, EN TEXTO SEPARADO POR TABULADORES
-         libro  doi  isbn-impreso  isbn-epub  url-libro  tipo-libro
+         libro  doi  isbn-impreso  isbn-epub  url-libro  tipo-libro  isbn-pdf
+         (isbn-pdf AL FINAL, 2.14.0: LOS CAMPOS DE ANTES NO SE MUEVEN)
          pieza  id  nombre_archivo  tipo_capitulo  doi  paginas
        ================================================================== -->
   <xsl:template name="verificar">
@@ -130,7 +131,8 @@
           normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'print'][1]),
           normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'epub'][1]),
           $url-libro,
-          normalize-space($info/db:bibliomisc[@role = 'tipo-libro'][1])), '&#9;')"/>
+          normalize-space($info/db:bibliomisc[@role = 'tipo-libro'][1]),
+          normalize-space($info/db:biblioid[@class = 'isbn'][@role = 'pdf'][1])), '&#9;')"/>
       <xsl:text>&#10;</xsl:text>
       <xsl:for-each select="$piezas">
         <xsl:variable name="id" select="substring-after(@xml:id, 'cap-')"/>
@@ -250,12 +252,13 @@
     </publication_date>
 
     <!-- ISBN: UNO POR FORMATO; EL DEL EPUB ES electronic, EL DEL IMPRESO Y
-         EL PDF print (2.11.0). SIN NINGUNO, noisbn -->
+         EL PDF print (2.11.0). EL PROPIO DEL PDF, SI LO HAY (2.14.0), ES
+         electronic. SIN NINGUNO, noisbn -->
     <xsl:variable name="isbns" select="$info/db:biblioid[@class = 'isbn'][normalize-space()]"/>
     <xsl:choose>
       <xsl:when test="$isbns">
         <xsl:for-each select="$isbns">
-          <isbn media_type="{if (@role = 'epub') then 'electronic' else 'print'}">
+          <isbn media_type="{if (@role = ('epub', 'pdf')) then 'electronic' else 'print'}">
             <xsl:value-of select="normalize-space(.)"/>
           </isbn>
         </xsl:for-each>
