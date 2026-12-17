@@ -93,7 +93,7 @@ paso "verificando el entorno"
 [[ -d "$DIR_PROYECTO" ]] || morir "No existe el proyecto: $DIR_PROYECTO"
 requerir_comandos java python3
 [[ -f "$RUTA_SAXON" ]] || morir "Saxon-HE no está en $RUTA_SAXON"
-[[ -f "$XSL" ]]        || morir "Falta la hoja $XSL: reinstalá gbpublisher"
+[[ -f "$XSL" ]]        || morir "Falta la hoja $XSL: reinstale gbpublisher"
 ok "herramientas y hoja de Thoth"
 
 printf '\n  %-14s %s\n' "Proyecto:" "$DIR_PROYECTO"
@@ -212,7 +212,7 @@ diferencias=$(timeout "$TIEMPO_SAXON" java -jar "$RUTA_SAXON" -s:"$CANONICO" -xs
 if (( $? != 0 )); then
     mostrar_cola "$(cat "$errores_saxon")"
     rm -f "$errores_saxon"
-    aviso "Saxon no pudo releer el JSON: revisalo antes de entregarlo"
+    aviso "Saxon no pudo releer el JSON: revíselo antes de entregarlo"
 else
     rm -f "$errores_saxon"
     diferencias="$(sed 's/^<?xml[^>]*?>//' <<< "$diferencias" | sed '/^$/d')"
@@ -220,7 +220,7 @@ else
         ok "el JSON coincide con el canónico"
     else
         cut -f2- <<< "$diferencias" | sed 's/^/     /'
-        aviso "el JSON no coincide con el canónico: revisalo antes de entregarlo"
+        aviso "el JSON no coincide con el canónico: revíselo antes de entregarlo"
     fi
 fi
 

@@ -187,7 +187,7 @@ for ruta in "${RUTAS[@]}"; do
 done
 
 if (( problemas > 0 )); then
-    morir "$problemas canónico(s) de capítulo con problemas: regenerá cada uno antes de ensamblar"
+    morir "$problemas canónico(s) de capítulo con problemas: regenere cada uno antes de ensamblar"
 fi
 
 # «AL DÍA» SOLO SI TODOS TIENEN HUELLA: DE LOS QUE NO, NO SE SABE

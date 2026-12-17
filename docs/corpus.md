@@ -1410,7 +1410,7 @@ Probado en el contenedor: el generador sobre una base 2.0.0 escribió los númer
 
 LA 2.7.0 (08/12/2026, SC-120). Agrega `proyectos.dias_plazo` (SMALLINT UNSIGNED NOT NULL DEFAULT 120), el plazo de producción. Aditiva, sobre el molde de la 2.3.0: respaldo verificado, la columna al final, la verificación de que todas las filas quedaron en 120 y la vuelta atrás con `DROP COLUMN`. Exige la 2.6.0. Va junto con la aplicación nueva en todos los puestos: `hEsquema["proyectos"]` pasa de 9 a 10 y la cuenta es exacta. El instalador la toma sola, porque recorre los `actualizar-esquema-2.*.sh` del paquete. Probada por Alberto en Mint.
 
-LA 2.8.0 A LA 2.13.0 (10 A 15/12/2026)
+LA 2.8.0 A LA 2.14.0 (10 A 16/12/2026)
 
 - 2.8.0 (SC-122): las cuatro tablas del trabajo compartido. No toca tablas existentes; antes de la aplicación nueva.
 - 2.9.0 (SC-128): `capitulos.idioma_original`.
@@ -1418,6 +1418,7 @@ LA 2.8.0 A LA 2.13.0 (10 A 15/12/2026)
 - 2.11.0 (SC-126): `isbn_electronico` → `isbn_epub` en su posición, `encuadernacion` al final (83 → 84), `v_web_libro` recreada desde su `VIEW_DEFINITION` con el alias viejo; frena si otra vista usa la columna (GV-169).
 - 2.12.0 (SC-127): `libro_financiamiento` y `capitulo_financiamiento`; migra y borra `capitulos.financiamiento` y `numero_proyecto` (78 → 76); frena con un texto de otra forma.
 - 2.13.0 (SC-124): `thoth_registro`, lo enviado a Thoth por instancia (6 columnas, única por instancia, tipo y clave, CHECK del UUID). No toca tablas existentes.
+- 2.14.0 (SC-126): `libros_md.isbn_pdf` al final, opcional (84 → 85). Aditiva; la vuelta atrás es `DROP COLUMN`.
 
 Desde la 2.10.0, un script que renombra o borra escribe junto al respaldo un `gbpublisher-volver-X.Y.Z-*.sql` que deshace solo su cambio, en lugar de restaurar el respaldo entero. De la 2.9.0 en adelante, el script y la aplicación nueva van juntos en todos los puestos: la cuenta de columnas de `hEsquema` es exacta. Probadas en MySQL 8.0.46 (contenedor): aplicar, frenos, vuelta atrás y segunda corrida; aplicadas por Alberto en Mint.
 
@@ -1809,9 +1810,13 @@ En el contenedor, con TeX Live 2023, las fuentes de la estética y las cuatro ca
 
 LA BASTARDILLA (26/11/2026, SC-111). El título de la base tiene una segunda marca, `*…*`, que sigue esta misma regla: `m_CorteTitulo.Segmentos` parte cada tramo en el asterisco y cada destino la traduce (`<emphasis>`, `<italic>`, `\emph`, nada). `m_CorteTitulo.Plano` quita las dos marcas.
 
-**Relaciones:** vinculo:SC-25,vinculo:SC-26,vinculo:SC-63,vinculo:SC-111
+PDF/A (16/12/2026, GV-254)
 
-**PENDIENTE:** Probar con un libro y una revista reales en Mint: la prueba fue en el contenedor, sin la base. Del PDF de revista se verificó el .tex que emite jats-to-latex, sin compilar el artículo entero.
+Con `\DocumentMetadata` (el PDF/A-2u de preservación de libros y revistas), el título y el subtítulo que van al XMP pasan por `\text_purify:n`, que no consulta `\pdfstringdefDisableCommands`: el corte se borraba y pegaba las palabras («libroen» en `dc:description`; `validar_pdf` dio ERROR). `preambulo-contrato-comun.tex` (v3) declara `\text_declare_purify_equivalent:Nn \\ { ~ }`, a continuación del gancho de `\gbCorteTitulo`. Declarar el equivalente solo para `\gbCorteTitulo` no alcanzó (medido). El PDF sin `\DocumentMetadata` no cambia.
+
+**Relaciones:** vinculo:SC-25,vinculo:SC-26,vinculo:SC-63,vinculo:SC-111,apoya:GV-254
+
+**PENDIENTE:** Probar con una revista real en Mint, también su PDF/A con un título cortado: del PDF de revista se verificó el .tex que emite jats-to-latex, sin compilar el artículo entero. El libro, con PDF y PDF/A, lo probó Alberto el 17/12 (l-THOTH, subtítulo cortado), sin quejas de validar_pdf.
 
 ### SC-29 — Notas al pie en títulos de sección: una por título, marca numérica o con símbolo, y dos versiones del título
 
@@ -6562,7 +6567,7 @@ PIEZAS Y DESTINOS
 
 CITAS
 
-`citation_list` por pieza: su bibliografía o, si el libro tiene bibliografía consolidada, lo que la pieza cita (`biblioref`). Si ninguna pieza tiene DOI, las referencias van en el libro.
+`citation_list` por pieza: su bibliografía o, si el libro tiene bibliografía consolidada, lo que la pieza cita (`biblioref`). Si ninguna pieza tiene DOI, las referencias van en el libro. Los campos de cada `citation` salen de `xslt/cita-estructurada-comun.xsl` (`gbre:campos`), la misma correspondencia que usa la salida Thoth (SC-124, 17/12/2026); acá se aplican las reglas de Crossref: la edición hasta 15 caracteres y, desde el 17/12, el ISSN de la revista en los artículos, con la forma de `issn_t`. Con l-THOTH el depósito salió igual al anterior más ese ISSN, y valida contra el XSD 5.4.0.
 
 EL REGISTRO DEL DEPÓSITO
 
@@ -7384,11 +7389,11 @@ CÓMO SE ARMA (molde de SC-108)
 
 FRENOS (no se genera)
 
-Libro sin título; idioma principal sin código en Thoth; DOI del libro o de una pieza sin la forma 10.NNNN/…; DOI de pieza de otro prefijo que el del libro; ISBN-13 con dígito de control falso; ISBN del impreso igual al del EPUB (SC-126); fecha que no es AAAA-MM-DD; libro publicado sin fecha completa; resumen corto de más de 350 caracteres; ORCID inválido (forma o dígito); ROR sin forma, de afiliación o de financiador; Funder ID que no es 10.13039/…; BISAC sin la forma de tres letras y seis dígitos.
+Libro sin título; idioma principal sin código en Thoth; DOI del libro o de una pieza sin la forma 10.NNNN/…; DOI de pieza de otro prefijo que el del libro; ISBN-13 con dígito de control falso; ISBN del impreso igual al del EPUB, o el del PDF igual a cualquiera de los dos (SC-126); pieza de una parte que el manifiesto no declara; parte sin título; fecha que no es AAAA-MM-DD; libro publicado sin fecha completa; resumen corto de más de 350 caracteres; ORCID inválido (forma o dígito); ROR sin forma, de afiliación o de financiador; Funder ID que no es 10.13039/…; BISAC sin la forma de tres letras y seis dígitos.
 
 AVISOS (se genera y se informa)
 
-Sin materias, sin Thema o sin BISAC (SC-125); autor corporativo (va como contribución con el nombre entero en el apellido; en gbpublisher sigue igual); dirección de colección (Thoth no tiene el rol); autoría anónima; pieza sin páginas; idioma de pieza sin código (va el del libro); coedición (Thoth tiene un sello por obra: va la primera editorial); ISSN de colección como impreso; número en colección no entero; descatalogado (Thoth pide fecha de retiro, que gbpublisher no guarda); sin `url-libro`; ISBN compartido entre impreso y PDF; impreso sin encuadernación (va PAPERBACK); financiador sin ROR ni Funder ID (Thoth lo busca por el nombre).
+Sin materias, sin Thema o sin BISAC (SC-125); autor corporativo (va como contribución con el nombre entero en el apellido; en gbpublisher sigue igual); dirección de colección (Thoth no tiene el rol: va en la descripción de la colección si gbpublisher la crea; si ya estaba, se carga en la web); autoría anónima; pieza sin páginas; idioma de pieza sin código (va el del libro); coedición (Thoth tiene un sello por obra: va la primera editorial; las demás se cargan en la web de Thoth, en la nota general y en el titular del copyright, como recomienda Toby, 16/12); ISSN de colección como impreso; número en colección no entero; descatalogado (Thoth pide fecha de retiro, que gbpublisher no guarda); sin `url-libro`; ISBN compartido entre impreso y PDF, cuando el PDF no tiene el suyo; impreso sin encuadernación (va PAPERBACK); financiador sin ROR ni Funder ID (Thoth lo busca por el nombre).
 
 QUÉ PIEZAS VAN (DECISIÓN DEL 13/12, «POR TIPO, CON AUTORÍA»)
 
@@ -7396,7 +7401,7 @@ Criterio de Thoth: va lo que tiene contenido e identidad propios.
 - Nunca: portadilla, portada, créditos, colofón, dedicatoria, listas de figuras, de tablas y de abreviaturas, índices.
 - Solo con autoría o DOI propios: agradecimientos, sobre los autores, nota del traductor, nota del editor, glosario, bibliografía, cronología, otro.
 - Siempre: capítulo, prólogo, introducción, apéndice y los demás tipos.
-- Las partes no son piezas: no van. Van como hijas (`HAS_CHILD`) en el orden del libro, al mismo nivel. La estructura de partes irá al campo `toc` (pendiente). La pieza lleva en el JSON su clave local (`gbpPieza`, cap-<id>), que el envío usa para reconocerla.
+- Las partes no son piezas: no van. Van como hijas (`HAS_CHILD`) en el orden del libro, al mismo nivel. La estructura de partes va en el campo `toc` del libro (EL SUMARIO, abajo). La pieza lleva en el JSON su clave local (`gbpPieza`, cap-<id>), que el envío usa para reconocerla.
 - Las que no van se nombran en un aviso, menos las estructurales.
 
 CORRESPONDENCIAS
@@ -7436,7 +7441,7 @@ EL ENVÍO POR LA API (DECISIONES DE ALBERTO, 13 Y 15/12/2026)
 - Un libro nuevo va siempre FORTHCOMING. El paso a ACTIVE se hace solo en la web de Thoth: gbpublisher no usa el permiso workLifecycle.
 - Personas: se buscan por ORCID, que es único en Thoth. Sin ORCID, se toma la del registro o se crea una nueva; nunca se busca por el nombre.
 - Instituciones: por ROR o Funder ID, con el nombre de Thoth. Sin identificador, por el registro o por el nombre exacto.
-- Colección: por ISSN en la editorial, y si no tiene, por el nombre. Si falta, se crea en el sello.
+- Colección: por ISSN en la editorial, y si no tiene, por el nombre. Si falta, se crea en el sello. Al crearla, su descripción lleva la dirección de la colección («Dirección de la colección: …», Toby 16/12): Thoth no tiene ese rol. Una colección que ya estaba no se toca.
 - Las personas e instituciones creadas quedan en Thoth, que las comparte entre todas las editoriales.
 - Antes de escribir (`previo`) se controlan el sello, el registro y los DOI. Un DOI que Thoth ya tiene en una obra que no es de este libro frena el envío.
 - Borrar actúa solo sobre las obras anotadas del libro, y solo si todas siguen FORTHCOMING. Borra las piezas primero, porque borrar el libro no borra sus capítulos.
@@ -7447,13 +7452,14 @@ EL REENVÍO (FASE 2, 15/12/2026)
 - Un `update` de Thoth pisa el registro entero (GV-253). Por eso se manda lo leído, con los campos de gbpublisher encima.
 - Manda la web de Thoth, y lo que sigue queda como está allí:
   - el estado y las fechas de publicación y de retiro; si la fecha de gbpublisher es otra, sale un AVISO;
-  - LCCN, OCLC, notas, `toc`, descripción de recursos, desglose de páginas y cantidad de audios y videos; LCCN, OCLC y notas no tienen columna en gbpublisher (decisión por tarjeta);
+  - LCCN, OCLC, notas, descripción de recursos, desglose de páginas y cantidad de audios y videos; LCCN, OCLC y notas no tienen columna en gbpublisher (decisión por tarjeta);
+  - en el libro, el titular del copyright: gbpublisher no lo guarda para el libro, y en una coedición se carga en la web;
   - precios, premios, reseñas y recursos adicionales;
   - la tapa subida al CDN y las ubicaciones de la plataforma THOTH.
   Un campo que el JSON no trae también queda como está.
 - DECISIÓN (tarjeta, 15/12): de los tipos que maneja gbpublisher, lo que no está en el JSON se borra en Thoth, aunque se haya cargado en la web. Esos tipos son los títulos, los resúmenes, los idiomas, las materias, las contribuciones con sus biografías y afiliaciones, el financiamiento, las publicaciones con sus ubicaciones, las referencias, el número en la colección y las piezas. Dos excepciones, cada una con AVISO:
   - una publicación con archivo en el CDN no se borra;
-  - una pieza publicada que salió del libro queda en Thoth con su relación.
+  - una pieza publicada que salió del libro no se borra: se desata con `deleteWorkRelation` (GV-253) y queda en Thoth como obra suelta (Toby, 16/12). Sigue anotada en `thoth_registro`: si vuelve al libro, se ata la misma obra en lugar de crear otra con su DOI. En los envíos siguientes sale como INFO.
 - Cada registro se reconoce por la clave única de Thoth:
   - título: por idioma;
   - resumen: por idioma y tipo;
@@ -7486,18 +7492,34 @@ LAS REFERENCIAS (15/12/2026, CON TOBY)
 - En el texto plano, el volado se escribe «º» o «ª», y las siglas en minúsculas de versalitas (`issn`, `doi`) pasan a mayúsculas. Los nombres quedan como están escritos.
 - `generar_thoth_libro.sh` toma la pasada más reciente (`tmp/bib/epub-libro` o `html-libro-<base>`) y frena si el `.bib` cambió desde ella. `verificar` frena si las citas no coinciden con las entradas.
 
-**Relaciones:** vinculo:SC-108,vinculo:SC-13,vinculo:SC-53,vinculo:SC-75,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128,vinculo:GV-252,vinculo:SC-57,vinculo:SC-22,apoya:GV-253
+EL SUMARIO (15/12/2026, TARJETA «MANIFIESTO CON BLOQUE PARTES»)
 
-**PENDIENTE:** - El campo `toc` con las partes: requiere `m_XML`.
-- Respuestas de Thoth:
-  - el alojamiento de archivos del sello de prueba;
-  - el título canónico de la pieza traducida;
-  - el ISBN compartido entre impreso y PDF en la salida ONIX;
-  - si una subida nueva reemplaza un archivo ya subido;
-  - el límite de pedidos de la API;
-  - la afiliación del autor corporativo a la institución madre;
-  - cómo desvincular una pieza publicada;
-  - las cuentas y los tokens en producción.
+- `toc` lo escribe gbpublisher en el libro; ya no es de la web. Es texto plano: Thoth lo exporta a ONIX como TextType 04.
+- Las partes llegan por el manifiesto: `m_XML.GenerarManifiestoLibro` escribe `id_parte` en cada `<capitulo>` y un bloque `<partes>` con `<parte id_parte orden titulo subtitulo/>` (títulos planos, `m_CorteTitulo.Plano`, SC-28). Es aditivo: los demás lectores del manifiesto piden rutas fijas.
+- El sumario sigue al impreso: la parte antes de su primera pieza, las piezas de una parte con sangría, sin números; « / autores» solo en EDITED_BOOK; fuera portadilla, portada, créditos, colofón y dedicatoria.
+
+LAS REFERENCIAS ESTRUCTURADAS (17/12/2026, TARJETA «HOJA COMÚN PARA LAS DOS»)
+
+- Toby (16/12): los campos estructurados son bienvenidos; Thoth los reexporta en su propio depósito de Crossref.
+- `xslt/cita-estructurada-comun.xsl` es el único lugar donde se decide qué dato del `biblioentry` es cada campo (`gbre:campos`): autor (apellido del primer autor, o del primer editor), revista, título del artículo o del capítulo, título del volumen, colección, volumen, número, ISSN, edición, ISBN, primera página, año, fecha, URL y fecha de consulta. Devuelve los valores crudos. La incluyen `libro-a-thoth.xsl` y `libro-a-crossref.xsl` (SC-108), y cada una aplica las reglas de su destino.
+- Thoth rechaza la referencia entera si un campo no cumple los CHECK de su tabla `reference` (v1.19.0). Por eso `gbt:campos-ref` filtra: ISSN con la forma NNNN-NNNX (normalizado con guion); ISBN-13 válido, sin guiones (Thoth los pone); edición entera mayor que 0; fecha completa, o AAAA-01-01 cuando solo se conoce el año (lo pide la descripción de `publicationDate`); URL con esquema y anfitrión; fecha de consulta completa. Un dato que no pasa no va, y `verificar` lo avisa con la referencia y el valor. `componentNumber` y los de normas van nulos: el `.bib` no los distingue.
+- El reenvío compara los campos nuevos como los demás: el ISBN sin guiones.
+
+PROBADO (16 Y 17/12/2026)
+
+Por Alberto contra la instancia de prueba con l-THOTH:
+- el sumario con partes (lote 14);
+- la subida de tapa, PDF y EPUB al CDN, después de que Thoth configuró el almacenamiento del sello;
+- las referencias estructuradas (lote 18): primero por capítulo, después todas en el libro; el reenvío actualizó la misma obra.
+
+En el contenedor, con el simulador:
+- referencias: un envío desde el JSON anterior que converge, un envío nuevo sin diferencias y entradas con errores a propósito, cada una con su aviso;
+- lote 19: la pieza publicada quitada se desata (una sola vez; después, INFO), vuelve al libro con la misma obra, y el titular del copyright y la nota general del libro se conservan; la colección nueva lleva la dirección en su descripción.
+
+**Relaciones:** vinculo:SC-108,vinculo:SC-13,vinculo:SC-53,vinculo:SC-75,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128,vinculo:GV-252,vinculo:SC-57,vinculo:SC-22,apoya:GV-253,vinculo:SC-28
+
+**PENDIENTE:** - La afiliación del autor corporativo a su institución madre, con ROR (Toby, 16/12): gbpublisher no guarda ese dato; a debatir.
+- El lote 19 (pieza publicada desatada, coedición, dirección de colección): probado en el simulador; falta la instancia de prueba.
 - La instancia de producción, sin probar.
 - Precios y ubicaciones del impreso: al final.
 
@@ -7535,7 +7557,7 @@ La lista Thema v1.7 que bajó Alberto (inglés y español) tiene el formato espe
 
 **PENDIENTE:** Verificar los términos completos de la licencia de EDItEUR para distribuir el catálogo dentro del paquete; hoy se baja aparte.
 
-### SC-126 — Un ISBN por formato, la regla de la Cámara del Libro: el impreso y el PDF de pantalla comparten isbn_impreso, el EPUB lleva isbn_epub; encuadernación en la ficha (esquema 2.11.0)
+### SC-126 — Un ISBN por formato, la regla de la Cámara del Libro: el impreso y el PDF de pantalla comparten isbn_impreso, salvo que el PDF tenga el suyo (isbn_pdf, opcional, 2.14.0), y el EPUB lleva isbn_epub; encuadernación en la ficha (esquema 2.11.0)
 
 **Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / Gambas 3.22 / LuaLaTeX / Saxon-HE 12.5 / Linux Mint, probado por Alberto con l-THOTH; esquema probado en el contenedor Ubuntu 24.04 · **Verificado:** 2026-12
 
@@ -7551,14 +7573,14 @@ LA BASE (2.11.0, SC-22)
 CADA SALIDA
 
 - Canónico: `biblioid class="isbn" role="print"` (impreso y PDF) y `role="epub"`; `bibliomisc role="encuadernacion"`.
-- PDF: `pdfisbn` y `pdfidentifier` usan `\gbisbn`, el del impreso; `\gbisbnelectronico` sale del preámbulo.
+- PDF: `pdfisbn` y `pdfidentifier` usan `\gbisbn`, el del impreso, salvo en el PDF de pantalla con ISBN propio (abajo); `\gbisbnelectronico` sale del preámbulo.
 - EPUB: `urn:isbn` con `isbn_epub`; en créditos, «ISBN (EPUB)» y «ISBN (impreso y PDF)».
 - Primeras (SC-25): `{isbn_impreso}` y `{isbn_digital}`, este desde `isbn_epub`.
 - HTML: «ISBN (impreso y PDF)» y «ISBN (EPUB)».
-- Crossref (SC-108): `print` el impreso, `electronic` el del EPUB.
+- Crossref (SC-108): `print` el impreso, `electronic` el del EPUB y, si lo tiene, el del PDF.
 - Thoth (SC-124): PAPERBACK o HARDBACK según la encuadernación (sin cargar, PAPERBACK con aviso) y PDF con el ISBN del impreso; EPUB con el suyo; HTML sin ISBN. El PDF va solo si hay `url-descarga-pdf`. Thoth acepta el compartido (GV-252): aviso.
 - El JSON de GitHub del proyecto emite `isbn_epub` e `isbn_electronico` con el mismo valor, para los flujos viejos.
-- Validaciones: el ISBN esperado en el PDF es `isbn_impreso`. Informe LIB-01, con `isbn_epub`.
+- Validaciones: el ISBN esperado en el PDF es `isbn_impreso`, o `isbn_pdf` si lo tiene. Informe LIB-01, con `isbn_epub`.
 
 FRENO EN TODAS LAS SALIDAS
 
@@ -7568,9 +7590,20 @@ PROBADO
 
 Por Alberto en Mint con l-THOTH (impreso 978-987-00-0081-5, EPUB 978-987-00-0082-2, rústica): canónico, PDF (`prism:isbn` del impreso, GV-101), EPUB, Thoth y Crossref con el número de cada formato. La 2.11.0 en el contenedor: aplicar, el freno por otra vista, la vuelta atrás y la segunda corrida.
 
+EL ISBN PROPIO DEL PDF (16/12/2026, TARJETA «ISBN_PDF OPCIONAL»)
+
+- Toby (16/12): Thoth acepta el ISBN compartido, pero cada publicación es un producto ONIX y quien lo recibe puede marcar el impreso y el PDF como duplicados. Recomienda uno por formato.
+- DECISIÓN: `isbn_pdf` opcional. La regla de la Cámara sigue siendo el caso por omisión; la editorial que tramita un ISBN para el PDF lo carga.
+- Base (2.14.0, SC-22): `libros_md.isbn_pdf` al final (84 → 85). Ficha: el rótulo del impreso pasa a «isbn-impreso» y `isbn_pdf` tiene su botón de control.
+- Canónico: `biblioid class="isbn" role="pdf"`. Primeras: `{isbn_pdf}`. EPUB: en créditos, cuando lo hay. JSON del proyecto: `isbn_pdf`. LIB-01, con la columna.
+- Thoth: la publicación PDF lleva el suyo, o el del impreso si no tiene; el aviso de compartido sale solo en ese caso. Crossref: `electronic`.
+- Freno en Thoth y Crossref: el del PDF igual al del impreso o al del EPUB.
+- Qué PDF lleva cuál (Alberto, 16/12): el de pantalla, sin cruces, con enlaces en color, es el que se publica en la web y se sube a Thoth: lleva `isbn_pdf` en `pdfisbn` y `pdfidentifier`. El de imprenta (con cruces) lleva el del impreso. `preambulo-hyperref.tex` elige `\gbisbnmeta` con `\ifgbcruces`; con `\gbisbnpdf` vacío o sin definir (un `main.tex` viejo), el del impreso. El PDF/A de preservación no es el distribuido.
+- PROBADO: los cuatro casos de `\gbisbnmeta` con pdflatex en el contenedor; la 2.14.0 en MySQL (aplicar, segunda corrida, vuelta atrás). Por Alberto en Mint: el PDF de pantalla y el de imprenta, cada uno con su número, sin quejas de `validar_pdf`.
+
 **Relaciones:** vinculo:SC-22,vinculo:SC-25,vinculo:SC-83,vinculo:SC-108,vinculo:SC-124,vinculo:GV-169,vinculo:GV-101,vinculo:GV-252
 
-**PENDIENTE:** Consultar a Thoth si el ISBN compartido entre impreso y PDF trae problemas en ONIX con los distribuidores. gbWeb rotula «electrónico» al ISBN del EPUB.
+**PENDIENTE:** gbWeb rotula «electrónico» al ISBN del EPUB, y no muestra `isbn_pdf`, que ya llega en el JSON del proyecto.
 
 ### SC-127 — Financiamiento estructurado del libro y de la pieza: libro_financiamiento y capitulo_financiamiento con el molde del artículo, un diálogo compartido y el biblioset del canónico (esquema 2.12.0)
 
@@ -13504,8 +13537,23 @@ Lo que la API de Thoth v1.19.0 exige para escribir, leído en su código fuente 
   Exige que la obra tenga DOI. La tapa: solo JPEG, de 50 KiB a 50 MiB. La publicación: de 50 KiB a 5 GiB, y crea una ubicación THOTH canónica. `deleteWork` y `deletePublication` limpian el CDN.
 - La subida exige además que el sello tenga `s3_bucket`, `cdn_domain` y `cloudfront_dist_id` (`StorageConfig::from_imprint`). Esos campos solo los lee y escribe un superusuario. Si faltan, la respuesta es «Internal error: Imprint is not configured for file hosting», aunque la cuenta tenga cdnWrite: lo midió Alberto con el sello de prueba.
 - Un ID o un DOI que no existe responde con un error «No record was found», no con un nulo.
+- `deleteWorkRelation` borra también la relación inversa (HAS_CHILD ↔ IS_CHILD_OF) en una sola transacción (`WorkRelation::delete`). Su política pide solo pertenecer a las editoriales de las dos obras, no workLifecycle: una obra publicada se puede desatar de su libro sin borrarla (leído en el código fuente, 17/12/2026).
 
 **Relaciones:** apoya:SC-124
+
+### GV-254 — PDF/A con \DocumentMetadata: las cadenas del XMP pasan por \text_purify:n, que no consulta \pdfstringdefDisableCommands; un \\ se borra y pega las palabras
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** TeX Live 2023 con pdfLaTeX, contenedor Ubuntu 24.04 / LuaLaTeX en Linux Mint (Alberto) · **Verificado:** 2026-12
+
+Medido el 16/12/2026.
+
+- Síntoma (Alberto, Mint, LuaLaTeX): un subtítulo de libro con corte (`\\`, SC-28) salió «…del libroen…» en `dc:description` del PDF/A-2u, y `validar_pdf` dio ERROR. En el PDF sin `\DocumentMetadata` el subtítulo de los metadatos estaba bien.
+- Causa: con `\DocumentMetadata`, el XMP toma el título y el subtítulo por `\text_purify:n` (l3text), no por `\pdfstringdef`. Lo que se desactivó con `\pdfstringdefDisableCommands` no rige ahí; el `\\` que deja `\gbCorteTitulo` se borra sin dejar espacio.
+- Reproducido en el contenedor (TeX Live 2023, pdfLaTeX, `\DocumentMetadata{pdfstandard=A-2u}`): «libroen» en el XMP.
+- Lo que arregla: `\text_declare_purify_equivalent:Nn \\ { ~ }`; el XMP sale con el espacio. Declarar el equivalente solo para `\gbCorteTitulo` no lo arregló.
+- Confirmado por Alberto en Mint (17/12/2026): el PDF/A de l-THOTH, sin quejas de `validar_pdf`.
+
+**Relaciones:** apoya:SC-28
 
 ---
 

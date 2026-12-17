@@ -9,7 +9,9 @@
 #             HAS_CHILD.
 # DECISIONES (ALBERTO, 15/12/2026):
 #             - SIEMPRE FORTHCOMING: EL PASO A ACTIVE SE HACE EN LA WEB DE
-#               THOTH. UNA OBRA FORTHCOMING SE PUEDE BORRAR; UNA PUBLICADA NO;
+#               THOTH. UNA OBRA FORTHCOMING SE PUEDE BORRAR; UNA PUBLICADA NO:
+#               EN EL REENVÍO, UNA PIEZA PUBLICADA QUE SALIÓ DEL LIBRO SE
+#               DESATA (deleteWorkRelation) Y QUEDA SUELTA (TOBY, 16/12/2026);
 #             - LA COLECCIÓN SE BUSCA POR ISSN (O POR NOMBRE) Y SE CREA SI
 #               FALTA;
 #             - REENVÍO (FASE 2): UN LIBRO YA ENVIADO SE LEE, SE COMPARA Y
@@ -97,12 +99,21 @@ CAMPOS = {
     "NewFunding": ["program", "projectName", "projectShortname", "grantNumber"],
     "NewPublication": ["publicationType", "isbn"],
     "NewLocation": ["landingPage", "fullTextUrl", "locationPlatform", "canonical"],
-    "NewSeries": ["seriesType", "seriesName", "issnPrint", "issnDigital", "seriesUrl"],
+    # seriesDescription LLEVA LA DIRECCIÓN DE LA COLECCIÓN (TOBY, 16/12/2026):
+    # SOLO VA AL CREARLA; UNA COLECCIÓN QUE YA ESTÁ EN THOTH NO SE TOCA
+    "NewSeries": ["seriesType", "seriesName", "issnPrint", "issnDigital", "seriesUrl",
+                  "seriesDescription"],
     "NewIssue": ["issueOrdinal", "issueNumber"],
     "NewWorkRelation": ["relationType", "relationOrdinal"],
     # LAS REFERENCIAS: EL TEXTO EN EL ESTILO DEL LIBRO Y EL DOI SI LO HAY
-    # (THOTH EXIGE UNO DE LOS DOS: reference_doi_andor_unstructured_citation)
-    "NewReference": ["referenceOrdinal", "doi", "unstructuredCitation"],
+    # (THOTH EXIGE UNO DE LOS DOS: reference_doi_andor_unstructured_citation),
+    # MÁS LOS CAMPOS QUE libro-a-thoth.xsl SACA DEL biblioentry
+    # (cita-estructurada-comun.xsl) YA FILTRADOS CON LOS CHECK DE THOTH.
+    # componentNumber Y standard* NO ESTÁN: EL JSON LOS TRAE SIEMPRE null
+    "NewReference": ["referenceOrdinal", "doi", "unstructuredCitation", "issn", "isbn",
+                     "journalTitle", "articleTitle", "seriesTitle", "volumeTitle", "edition",
+                     "author", "volume", "issue", "firstPage", "url", "publicationDate",
+                     "retrievalDate"],
 }
 IDS = {
     "NewWork": ["imprintId"], "NewTitle": ["workId"], "NewAbstract": ["workId"],
@@ -189,6 +200,10 @@ LIMITE = 10000
 CICLO_VIDA = ["workStatus", "publicationDate", "withdrawnDate"]
 DE_LA_WEB = ["reference", "lccn", "oclc", "generalNote", "bibliographyNote",
              "resourcesDescription", "pageBreakdown", "audioCount", "videoCount"]
+# EN EL LIBRO, ADEMÁS, EL TITULAR DEL COPYRIGHT: gbpublisher NO LO GUARDA
+# PARA EL LIBRO (SOLO PARA LA PIEZA) Y EN UNA COEDICIÓN SE CARGA EN LA WEB,
+# CON LA NOTA GENERAL (TOBY, 16/12/2026). SI ALGÚN DÍA EL JSON LO TRAE, MANDA
+DE_LA_WEB_LIBRO = ["copyrightHolder"]
 
 
 # ============================================
@@ -1159,6 +1174,8 @@ class Envio:
         for c in PATCH["Work"]:
             if c in ("workId", "imprintId") or c in CICLO_VIDA or c in DE_LA_WEB:
                 continue
+            if es_libro and c in DE_LA_WEB_LIBRO and w.get(c) in (None, ""):
+                continue
             if c in w:
                 data[c] = None if w[c] == "" else w[c]
         # LA TAPA SUBIDA AL CDN MANDA SOBRE LA URL DE LA EDITORIAL
@@ -1289,9 +1306,14 @@ class Envio:
 
         # --- 2. LAS PIEZAS QUE YA NO ESTÁN EN EL LIBRO ---
         # SE BORRAN ANTES DE CONCILIAR LAS RELACIONES: deleteWork SE LLEVA LA
-        # SUYA. UNA PUBLICADA NO SE BORRA: QUEDA, CON SU RELACIÓN
+        # SUYA. UNA PUBLICADA NO SE BORRA: SOLO SE DESATA DEL LIBRO (EL
+        # APARTADO 4 BORRA SU HAS_CHILD CON deleteWorkRelation, QUE SE LLEVA
+        # TAMBIÉN EL IS_CHILD_OF INVERSO) Y QUEDA EN THOTH COMO OBRA SUELTA
+        # (TOBY, 16/12/2026). SIGUE ANOTADA: SI LA PIEZA VUELVE AL LIBRO, SE
+        # CONCILIA LA MISMA OBRA EN LUGAR DE CREAR OTRA CON SU DOI
         en_json = {self.clave_libro + "/" + r["gbpPieza"] for r in self.obra.get("relations", [])}
-        quitadas, conservadas = set(), set()
+        atadas = {x["relatedWorkId"] for x in t["relations"]}
+        quitadas = set()
         for (tipo, clave), tid in sorted(self.reg.items()):
             if tipo != "obra" or not clave.startswith(self.clave_libro + "/") or clave in en_json:
                 continue
@@ -1300,9 +1322,12 @@ class Envio:
             if w is None:
                 self.anotar("obra", clave, tid, "baja")
             elif w["workStatus"] != "FORTHCOMING":
-                inf.reg("Libro", nombre, "AVISO", w["workStatus"], "FORTHCOMING",
-                        "ya no está en el libro, pero una obra publicada no se borra: queda en Thoth con su relación (sacarla es pedido a Thoth)")
-                conservadas.add(tid)
+                if tid in atadas:
+                    inf.reg("Libro", nombre, "AVISO", w["workStatus"], "FORTHCOMING",
+                            "ya no está en el libro: una obra publicada no se borra; se desata del libro y queda en Thoth como obra suelta")
+                else:
+                    inf.reg("Libro", nombre, "INFO", w["workStatus"], "",
+                            "desatada del libro en un envío anterior: sigue en Thoth como obra suelta")
             else:
                 if not self.seco:
                     self.t.pedir("mutation($i: Uuid!) { deleteWork(workId: $i) { workId } }", {"i": tid})
@@ -1340,8 +1365,7 @@ class Envio:
         relaciones = [x for x in t["relations"] if x["relatedWorkId"] not in quitadas]
         self.conciliar("Libro", "Piezas", "WorkRelation", relaciones, self.obra.get("relations", []),
                        lambda x, a: (x["relatedWorkId"],), ["relationType"],
-                       lambda d: {"relatorWorkId": libro, "relatedWorkId": d["relatedWorkId"]},
-                       intocable=lambda a: a["relatedWorkId"] in conservadas)
+                       lambda d: {"relatorWorkId": libro, "relatedWorkId": d["relatedWorkId"]})
 
         # --- 5. RESULTADO ---
         if self.seco:

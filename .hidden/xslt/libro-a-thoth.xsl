@@ -88,7 +88,9 @@
     xmlns:gbt="urn:gbpublisher:thoth"
     xmlns:gbc="urn:gbpublisher:codigo"
     xmlns:gbct="urn:gbpublisher:citas"
-    exclude-result-prefixes="xs xlink db fn array gbt gbc gbct">
+    xmlns:map="http://www.w3.org/2005/xpath-functions/map"
+    xmlns:gbre="urn:gbpublisher:referencia"
+    exclude-result-prefixes="xs xlink db fn array gbt gbc gbct map gbre">
 
   <xsl:output method="text" encoding="UTF-8"/>
   <xsl:output name="texto" method="text" encoding="UTF-8"/>
@@ -99,6 +101,9 @@
   <xsl:include href="codigo-comun.xsl"/>
   <xsl:include href="cita-comun.xsl"/>
   <xsl:include href="cita-fragmentos.xsl"/>
+  <!-- LOS CAMPOS DE CADA REFERENCIA: LA MISMA CORRESPONDENCIA QUE USA
+       libro-a-crossref.xsl (TARJETA DEL 17/12/2026) -->
+  <xsl:include href="cita-estructurada-comun.xsl"/>
 
   <!-- EL MANIFIESTO DEL LIBRO, COMO URI file://. LO PIDEN «verificar», LA
        RAÍZ Y «comprobar»; «validar» SOLO LEE EL JSON -->
@@ -607,6 +612,24 @@
        ================================================================== -->
 
   <!-- UNA CADENA, O null SI ESTÁ VACÍA -->
+  <!-- LA COLECCIÓN A LA QUE PERTENECE LA DIRECCIÓN: LA PRIMERA CON
+       relation="series" (NO UNA SUBSERIE); SI NO HAY, LA PRIMERA QUE HAYA -->
+  <xsl:function name="gbt:coleccion-principal" as="element()?">
+    <xsl:param name="info" as="element()"/>
+    <xsl:sequence select="($info/db:biblioset[@relation = 'series'], $info/db:biblioset[@relation = 'subseries'])[1]"/>
+  </xsl:function>
+
+  <!-- LA DESCRIPCIÓN DE LA COLECCIÓN EN THOTH: QUIÉN LA DIRIGE (TOBY,
+       16/12/2026: «SERIES EDITORS» VAN EN LA DESCRIPCIÓN DE LA SERIE).
+       '' SI EL LIBRO NO TIENE DIRECCIÓN DE COLECCIÓN -->
+  <xsl:function name="gbt:direccion-coleccion" as="xs:string">
+    <xsl:param name="info" as="element()"/>
+    <!-- NOMBRE Y APELLIDO UNIDOS CON ESPACIO: NO DEPENDE DE LA SANGRÍA DEL CANÓNICO -->
+    <xsl:variable name="nombres" select="$info/db:othercredit[@otherclass = 'director-coleccion']/db:personname
+        ! string-join((db:firstname, db:surname) ! gbt:texto(.), ' ')"/>
+    <xsl:sequence select="if (empty($nombres)) then '' else concat('Dirección de la colección: ', string-join($nombres, ', '), '.')"/>
+  </xsl:function>
+
   <xsl:function name="gbt:s" as="element()">
     <xsl:param name="clave" as="xs:string"/>
     <xsl:param name="valor" as="xs:string?"/>
@@ -683,33 +706,121 @@
           else string($t), ''))"/>
   </xsl:function>
 
+  <!-- LOS CAMPOS DE UNA REFERENCIA CON LAS REGLAS DE THOTH (CHECK DE SU
+       TABLA reference, v1.19.0). UN CAMPO QUE NO CUMPLE HARÍA RECHAZAR LA
+       REFERENCIA ENTERA: NO VA, Y «verificar» LO AVISA (gbt:descartes-ref).
+       CLAVES: LAS DE json::thoth; edition ES UN ENTERO > 0, EL ISBN UN
+       ISBN-13 VÁLIDO SIN GUIONES (THOTH LOS PONE), EL ISSN CON GUION,
+       LAS FECHAS COMPLETAS: SOLO EL AÑO → AAAA-01-01, COMO PIDE LA
+       DESCRIPCIÓN DE publicationDate («Day and month should be set to 01
+       when only the publication year is known») -->
+  <xsl:function name="gbt:campos-ref" as="map(xs:string, xs:string)">
+    <xsl:param name="e" as="element()?"/>
+    <xsl:variable name="c" select="if (exists($e)) then gbre:campos($e) else map {}"/>
+    <xsl:variable name="issn" select="upper-case(replace(($c?issn, '')[1], '\s', ''))"/>
+    <xsl:variable name="isbn" select="replace(($c?isbn, '')[1], '[\s\-]', '')"/>
+    <xsl:variable name="edicion" select="($c?edicion, '')[1]"/>
+    <!-- LA FECHA COMPLETA SI EXISTE (2019-02-30 NO); SI NO, EL AÑO SOLO -->
+    <xsl:variable name="completa" select="substring(concat(($c?fecha, '')[1], '-01-01'), 1, 10)"/>
+    <xsl:variable name="fecha" select="if (map:contains($c, 'fecha') and $completa castable as xs:date) then $completa
+        else if (map:contains($c, 'anio')) then concat($c?anio, '-01-01') else ''"/>
+    <xsl:variable name="url" select="($c?url, '')[1]"/>
+    <xsl:variable name="consulta" select="($c?fecha-consulta, '')[1]"/>
+    <xsl:variable name="pares" as="map(xs:string, xs:string)*">
+      <!-- LOS TEXTOS PASAN COMO ESTÁN: THOTH SOLO PIDE QUE NO ESTÉN VACÍOS -->
+      <xsl:variable name="textos" select="map {'autor': 'author', 'revista': 'journalTitle',
+          'titulo-articulo': 'articleTitle', 'titulo-volumen': 'volumeTitle', 'serie': 'seriesTitle',
+          'volumen': 'volume', 'numero': 'issue', 'primera-pagina': 'firstPage'}"/>
+      <xsl:for-each select="map:keys($textos)[map:contains($c, .)]">
+        <xsl:sequence select="map {$textos(.): $c(.)}"/>
+      </xsl:for-each>
+      <!-- reference_issn_check: \d{4}\-\d{3}(\d|X) -->
+      <xsl:if test="matches($issn, '^[0-9]{4}-?[0-9]{3}[0-9X]$')">
+        <xsl:sequence select="map {'issn': concat(substring($issn, 1, 4), '-', substring(replace($issn, '-', ''), 5))}"/>
+      </xsl:if>
+      <!-- reference_isbn_check E Isbn::from_str: SOLO ISBN-13 -->
+      <xsl:if test="$isbn != '' and gbt:isbn-valido($isbn)">
+        <xsl:sequence select="map {'isbn': $isbn}"/>
+      </xsl:if>
+      <!-- edition ES i32 Y reference_edition_check PIDE > 0 -->
+      <xsl:if test="$edicion castable as xs:integer">
+        <xsl:if test="xs:integer($edicion) gt 0 and xs:integer($edicion) le 2147483647">
+          <xsl:sequence select="map {'edition': string(xs:integer($edicion))}"/>
+        </xsl:if>
+      </xsl:if>
+      <xsl:if test="$fecha castable as xs:date">
+        <xsl:sequence select="map {'publicationDate': $fecha}"/>
+      </xsl:if>
+      <!-- reference_url_check: ESQUEMA://ANFITRIÓN.CON.PUNTO -->
+      <xsl:if test="matches($url, '^[^:]*://([^/:]*:[^/@]*@)?([^/:.]*\.)+[^:/]+', 'i')">
+        <xsl:sequence select="map {'url': $url}"/>
+      </xsl:if>
+      <xsl:if test="$consulta castable as xs:date">
+        <xsl:sequence select="map {'retrievalDate': $consulta}"/>
+      </xsl:if>
+    </xsl:variable>
+    <xsl:sequence select="map:merge($pares)"/>
+  </xsl:function>
+
+  <!-- LO QUE LA ENTRADA TRAE Y THOTH NO ACEPTARÍA: UNA FRASE POR CAMPO,
+       PARA LOS AVISOS DE «verificar» -->
+  <xsl:function name="gbt:descartes-ref" as="xs:string*">
+    <xsl:param name="e" as="element()"/>
+    <xsl:variable name="c" select="gbre:campos($e)"/>
+    <xsl:variable name="t" select="gbt:campos-ref($e)"/>
+    <xsl:if test="map:contains($c, 'issn') and not(map:contains($t, 'issn'))">
+      <xsl:sequence select="concat('el ISSN «', $c?issn, '» no tiene la forma NNNN-NNNN')"/>
+    </xsl:if>
+    <xsl:if test="map:contains($c, 'isbn') and not(map:contains($t, 'isbn'))">
+      <xsl:sequence select="concat('el ISBN «', $c?isbn, '» no es un ISBN-13 válido (Thoth no admite ISBN-10)')"/>
+    </xsl:if>
+    <xsl:if test="map:contains($c, 'edicion') and not(map:contains($t, 'edition'))">
+      <xsl:sequence select="concat('la edición «', $c?edicion, '» no es un número entero')"/>
+    </xsl:if>
+    <xsl:if test="map:contains($c, 'url') and not(map:contains($t, 'url'))">
+      <xsl:sequence select="concat('la URL «', $c?url, '» no es una dirección completa (esquema://anfitrión)')"/>
+    </xsl:if>
+    <xsl:if test="map:contains($c, 'fecha-consulta') and not(map:contains($t, 'retrievalDate'))">
+      <xsl:sequence select="concat('la fecha de consulta «', $c?fecha-consulta, '» no es una fecha completa AAAA-MM-DD')"/>
+    </xsl:if>
+  </xsl:function>
+
   <!-- LAS REFERENCIAS DE UNA OBRA: UNA POR ENTRADA DE citas.html, EN EL
        ORDEN DE biblatex. unstructuredCitation ES EL TEXTO DE LA ENTRADA SIN
        SU ETIQUETA [n]; EL DOI, EL DE SU biblioentry SI THOTH LO ACEPTA (UNO
        MAL FORMADO HARÍA FALLAR EL ALTA: VA SIN DOI, CON AVISO EN
-       «verificar»). LAS DEMÁS CLAVES DE json::thoth VAN null -->
+       «verificar»). LOS DEMÁS CAMPOS SALEN DEL biblioentry (gbt:campos-ref);
+       componentNumber Y LOS DE NORMAS (standard*) VAN null: EL .bib NO LOS
+       DISTINGUE. EL ORDEN DE LAS CLAVES ES EL DE json::thoth -->
   <xsl:function name="gbt:referencias" as="element(fn:map)*">
     <xsl:param name="marca" as="xs:string"/>
     <xsl:param name="fuente" as="element()"/>
     <xsl:for-each select="gbt:entradas($marca)">
       <xsl:variable name="clave" select="gbct:clave-entrada(.)"/>
-      <xsl:variable name="doi" select="gbt:doi-entrada(($fuente//db:biblioentry)[gbct:clave(@xml:id) = $clave][1])"/>
+      <xsl:variable name="e" select="($fuente//db:biblioentry)[gbct:clave(@xml:id) = $clave][1]"/>
+      <xsl:variable name="doi" select="gbt:doi-entrada($e)"/>
+      <xsl:variable name="r" select="gbt:campos-ref($e)"/>
       <fn:map>
         <fn:number key="referenceOrdinal"><xsl:value-of select="position()"/></fn:number>
         <xsl:sequence select="gbt:s('doi', if ($doi != '' and gbt:doi-valido($doi)) then concat('https://doi.org/', $doi) else '')"/>
         <xsl:sequence select="gbt:s('unstructuredCitation', gbt:texto-cita(.))"/>
-        <xsl:for-each select="('issn', 'isbn', 'journalTitle', 'articleTitle', 'seriesTitle', 'volumeTitle', 'edition',
-            'author', 'volume', 'issue', 'firstPage', 'componentNumber', 'standardDesignator', 'standardsBodyName',
-            'standardsBodyAcronym', 'publicationDate', 'retrievalDate')">
+        <xsl:for-each select="('issn', 'isbn', 'journalTitle', 'articleTitle', 'seriesTitle', 'volumeTitle')">
+          <xsl:sequence select="gbt:s(., $r(.))"/>
+        </xsl:for-each>
+        <xsl:sequence select="gbt:n('edition', $r?edition)"/>
+        <xsl:for-each select="('author', 'volume', 'issue', 'firstPage')">
+          <xsl:sequence select="gbt:s(., $r(.))"/>
+        </xsl:for-each>
+        <xsl:for-each select="('componentNumber', 'standardDesignator', 'standardsBodyName', 'standardsBodyAcronym')">
           <fn:null key="{.}"/>
+        </xsl:for-each>
+        <xsl:for-each select="('url', 'publicationDate', 'retrievalDate')">
+          <xsl:sequence select="gbt:s(., $r(.))"/>
         </xsl:for-each>
       </fn:map>
     </xsl:for-each>
   </xsl:function>
 
-  <!-- LOS CONTROLES DE LAS REFERENCIAS DE UN ÁMBITO: QUE HAYA PASADA DE
-       PANTALLA SI HAY CITAS, QUE LAS ENTRADAS IMPRESAS SEAN LAS CITADAS
-       (SI NO, citas.html ES ANTERIOR A UN CAMBIO DEL TEXTO) Y LOS DOI -->
   <xsl:function name="gbt:verificar-referencias" as="xs:string*">
     <xsl:param name="marca" as="xs:string"/>
     <xsl:param name="ambito" as="element()"/>
@@ -735,6 +846,11 @@
       <xsl:if test="$doi != '' and not(gbt:doi-valido($doi))">
         <xsl:sequence select="concat('aviso&#9;', $donde, ': el DOI de la referencia ', gbct:clave(@xml:id), ' (', $doi, ') no tiene la forma 10.NNNN/…: va solo con el texto')"/>
       </xsl:if>
+      <!-- UN CAMPO QUE THOTH RECHAZARÍA NO VA (LA REFERENCIA SÍ, CON EL RESTO) -->
+      <xsl:variable name="clave" select="gbct:clave(@xml:id)"/>
+      <xsl:for-each select="gbt:descartes-ref(.)">
+        <xsl:sequence select="concat('aviso&#9;', $donde, ': en la referencia ', $clave, ' ', ., ': va sin ese dato')"/>
+      </xsl:for-each>
     </xsl:for-each>
   </xsl:function>
 
@@ -833,7 +949,12 @@
           </xsl:if>
         </xsl:for-each>
         <xsl:if test="count($info/db:publisher) gt 1">
-          <xsl:sequence select="concat('aviso&#9;coedición: en Thoth la obra tiene un solo sello; va «', gbt:texto($info/db:publisher[1]/db:publishername), '»')"/>
+          <!-- TOBY, 16/12/2026: LAS DEMÁS EDITORIALES VAN EN LA NOTA GENERAL Y EN
+               EL TITULAR DEL COPYRIGHT, QUE SE CARGAN EN LA WEB (enviar_thoth.py
+               LOS CONSERVA EN EL REENVÍO: DE_LA_WEB Y DE_LA_WEB_LIBRO) -->
+          <xsl:sequence select="concat('aviso&#9;coedición: en Thoth la obra tiene un solo sello; va «', gbt:texto($info/db:publisher[1]/db:publishername),
+              '». Cargue «', string-join(subsequence($info/db:publisher, 2) ! gbt:texto(db:publishername), '», «'),
+              '» en la web de Thoth, en la nota general y en el titular del copyright: el reenvío los conserva')"/>
         </xsl:if>
         <xsl:for-each select="$info/db:biblioset[normalize-space(db:biblioid[@class = 'issn']) != '']">
           <xsl:sequence select="concat('aviso&#9;el ISSN de «', gbt:texto(db:title), '» va como impreso: gbpublisher guarda uno solo')"/>
@@ -1210,8 +1331,14 @@
     <xsl:for-each select="$info/db:author[db:orgname] | $info/db:authorgroup/db:collab">
       <xsl:sequence select="concat('aviso&#9;', $donde, ': «', gbt:texto(db:orgname), '» es un autor corporativo: va como contribución con el nombre entero en el apellido')"/>
     </xsl:for-each>
+    <!-- THOTH NO TIENE ESE ROL: VA EN LA DESCRIPCIÓN DE LA COLECCIÓN
+         (gbt:direccion-coleccion), SOLO SI gbpublisher LA CREA -->
+    <xsl:variable name="coleccion" select="gbt:coleccion-principal($info)"/>
     <xsl:for-each select="$info/db:othercredit[@otherclass = 'director-coleccion']">
-      <xsl:sequence select="concat('aviso&#9;', $donde, ': ', gbt:texto(db:personname), ' (dirección de colección) no va: Thoth no tiene ese rol')"/>
+      <xsl:sequence select="if (exists($coleccion))
+          then concat('aviso&#9;', $donde, ': ', gbt:texto(db:personname), ' (dirección de colección) va en la descripción de «', gbt:texto($coleccion/db:title),
+              '» si gbpublisher crea la colección en Thoth; si ya estaba, cárguelo en su descripción en la web de Thoth')
+          else concat('aviso&#9;', $donde, ': ', gbt:texto(db:personname), ' (dirección de colección) no va: Thoth no tiene ese rol y el libro no tiene colección')"/>
     </xsl:for-each>
     <xsl:if test="$info/db:author/db:personname/db:othername[@role = 'anonymous']">
       <xsl:sequence select="concat('aviso&#9;', $donde, ': autoría anónima: no va ninguna contribución por ella')"/>
@@ -1292,6 +1419,7 @@
                 <xsl:sequence select="gbt:s('issnPrint', normalize-space(db:biblioid[@class = 'issn'][1]))"/>
                 <fn:null key="issnDigital"/>
                 <fn:null key="seriesUrl"/>
+                <xsl:sequence select="gbt:s('seriesDescription', if (. is gbt:coleccion-principal($info)) then gbt:direccion-coleccion($info) else '')"/>
               </fn:map>
             </fn:map>
           </xsl:for-each>

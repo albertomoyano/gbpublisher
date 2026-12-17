@@ -48,7 +48,12 @@
     xmlns:jats="http://www.ncbi.nlm.nih.gov/JATS1"
     xmlns:ai="http://www.crossref.org/AccessIndicators.xsd"
     xmlns:fr="http://www.crossref.org/fundref.xsd"
-    exclude-result-prefixes="xs xlink db gbx">
+    xmlns:map="http://www.w3.org/2005/xpath-functions/map"
+    xmlns:gbre="urn:gbpublisher:referencia"
+    exclude-result-prefixes="xs xlink db gbx map gbre">
+
+  <!-- LA CORRESPONDENCIA biblioentry → CAMPOS, COMPARTIDA CON LA SALIDA THOTH -->
+  <xsl:include href="cita-estructurada-comun.xsl"/>
 
   <xsl:output method="xml" encoding="UTF-8" indent="yes"/>
   <xsl:output name="texto" method="text" encoding="UTF-8"/>
@@ -454,59 +459,60 @@
     </xsl:if>
   </xsl:template>
 
+  <!-- LOS CAMPOS SALEN DE gbre:campos (cita-estructurada-comun.xsl), LA
+       MISMA CORRESPONDENCIA QUE USA LA SALIDA THOTH (TARJETA DEL
+       17/12/2026). ACÁ SOLO SE ESCRIBEN CON LOS NOMBRES DE CROSSREF Y SE
+       APLICAN SUS REGLAS: LA EDICIÓN HASTA 15 CARACTERES, EL ISSN CON SU
+       FORMA (issn_t). EL ISSN DE LA REVISTA ES NUEVO: ANTES NO SE MANDABA -->
   <xsl:template name="cita">
-    <xsl:variable name="tipo" select="string(@pubwork)"/>
+    <xsl:variable name="c" select="gbre:campos(.)"/>
     <xsl:variable name="doi" select="gbx:doi(db:biblioid[@class = 'doi'][1])"/>
-    <xsl:variable name="autor" select="gbx:texto((db:author/db:personname/db:surname, db:author/db:orgname, db:editor/db:personname/db:surname)[1])"/>
-    <xsl:variable name="anio" select="replace(normalize-space(db:pubdate[1]), '^.*?([0-9]{4}).*$', '$1')"/>
-    <xsl:variable name="paginas" select="normalize-space(db:artpagenums[1])"/>
     <citation key="{@xml:id}">
       <xsl:if test="$doi != ''">
         <doi><xsl:value-of select="$doi"/></doi>
       </xsl:if>
-      <xsl:if test="$autor != ''">
-        <author><xsl:value-of select="$autor"/></author>
+      <xsl:if test="map:contains($c, 'autor')">
+        <author><xsl:value-of select="$c?autor"/></author>
       </xsl:if>
       <xsl:choose>
-        <xsl:when test="$tipo = 'article'">
-          <xsl:for-each select="db:citetitle[normalize-space()][1]">
-            <journal_title><xsl:value-of select="gbx:texto(.)"/></journal_title>
-          </xsl:for-each>
-          <xsl:for-each select="db:title[normalize-space()][1]">
-            <article_title><xsl:value-of select="gbx:texto(.)"/></article_title>
-          </xsl:for-each>
-          <xsl:for-each select="db:volumenum[normalize-space()][1]">
-            <volume><xsl:value-of select="normalize-space(.)"/></volume>
-          </xsl:for-each>
-          <xsl:for-each select="db:issuenum[normalize-space()][1]">
-            <issue><xsl:value-of select="normalize-space(.)"/></issue>
-          </xsl:for-each>
+        <xsl:when test="map:contains($c, 'articulo')">
+          <xsl:if test="map:contains($c, 'revista')">
+            <journal_title><xsl:value-of select="$c?revista"/></journal_title>
+          </xsl:if>
+          <xsl:if test="map:contains($c, 'titulo-articulo')">
+            <article_title><xsl:value-of select="$c?titulo-articulo"/></article_title>
+          </xsl:if>
+          <xsl:if test="map:contains($c, 'volumen')">
+            <volume><xsl:value-of select="$c?volumen"/></volume>
+          </xsl:if>
+          <xsl:if test="map:contains($c, 'numero')">
+            <issue><xsl:value-of select="$c?numero"/></issue>
+          </xsl:if>
+          <!-- issn_t DE CROSSREF: \d{4}-?\d{3}[\dX] -->
+          <xsl:if test="matches(($c?issn, '')[1], '^[0-9]{4}-?[0-9]{3}[0-9X]$')">
+            <issn><xsl:value-of select="$c?issn"/></issn>
+          </xsl:if>
         </xsl:when>
         <xsl:otherwise>
-          <!-- LIBRO, CAPÍTULO Y LO DEMÁS: EL TÍTULO DEL VOLUMEN ES citetitle
-               (O EL TÍTULO, EN UN LIBRO SIN citetitle); EL DEL CAPÍTULO,
-               article_title -->
-          <xsl:for-each select="(db:citetitle, db:title[not(../db:citetitle)])[normalize-space()][1]">
-            <volume_title><xsl:value-of select="gbx:texto(.)"/></volume_title>
-          </xsl:for-each>
-          <xsl:if test="db:citetitle">
-            <xsl:for-each select="db:title[normalize-space()][1]">
-              <article_title><xsl:value-of select="gbx:texto(.)"/></article_title>
-            </xsl:for-each>
+          <xsl:if test="map:contains($c, 'titulo-volumen')">
+            <volume_title><xsl:value-of select="$c?titulo-volumen"/></volume_title>
           </xsl:if>
-          <xsl:for-each select="db:edition[normalize-space()][string-length(normalize-space()) le 15][1]">
-            <edition_number><xsl:value-of select="normalize-space(.)"/></edition_number>
-          </xsl:for-each>
-          <xsl:for-each select="db:biblioid[@class = 'isbn'][normalize-space()][1]">
-            <isbn><xsl:value-of select="normalize-space(.)"/></isbn>
-          </xsl:for-each>
+          <xsl:if test="map:contains($c, 'titulo-articulo')">
+            <article_title><xsl:value-of select="$c?titulo-articulo"/></article_title>
+          </xsl:if>
+          <xsl:if test="string-length(($c?edicion, '')[1]) = (1 to 15)">
+            <edition_number><xsl:value-of select="$c?edicion"/></edition_number>
+          </xsl:if>
+          <xsl:if test="map:contains($c, 'isbn')">
+            <isbn><xsl:value-of select="$c?isbn"/></isbn>
+          </xsl:if>
         </xsl:otherwise>
       </xsl:choose>
-      <xsl:if test="$paginas != ''">
-        <first_page><xsl:value-of select="tokenize($paginas, '[-–]')[1]"/></first_page>
+      <xsl:if test="map:contains($c, 'primera-pagina')">
+        <first_page><xsl:value-of select="$c?primera-pagina"/></first_page>
       </xsl:if>
-      <xsl:if test="matches($anio, '^[0-9]{4}$')">
-        <cYear><xsl:value-of select="$anio"/></cYear>
+      <xsl:if test="map:contains($c, 'anio')">
+        <cYear><xsl:value-of select="$c?anio"/></cYear>
       </xsl:if>
     </citation>
   </xsl:template>
