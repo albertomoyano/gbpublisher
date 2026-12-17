@@ -647,7 +647,7 @@ Nota: `"\n"` SÍ produce un salto de línea real y `"\d"` NO compila. El código
 
 **Estado:** vigente · **Evidencia:** inferida
 
-Los archivos `.md` y `.tex` son siempre generados por Pandoc en Linux, por lo que llegan en UTF-8 sin BOM. La regla es preservar esa codificación en toda manipulación posterior.
+Los archivos `.md` y `.tex` son siempre generados por Pandoc en GNU/Linux, por lo que llegan en UTF-8 sin BOM. La regla es preservar esa codificación en toda manipulación posterior.
 
 - Gambas: usar `File.Load(ruta)` y `File.Save(ruta, contenido)`, que operan en UTF-8 nativamente. No pasar parámetros de codificación ni recodificar.
 - Para recorrer o cortar contenido, usar `String.Len()` y `String.Mid()`, NUNCA `Len()` / `Mid()`, porque las funciones sin prefijo operan en bytes y pueden cortar caracteres multibyte.
@@ -3079,7 +3079,7 @@ PERSONALES, SIN JUEGO DE LA CASA
 Cada usuario desarrolla sus patrones sobre sus propios textos. No viajan patrones en el paquete y no hay nada en la base.
 
 - Carpeta `~/.gbpublisher/regex/`. La crea vacía `m_InicioCierre.DirectorioOcultoApp()`. Es contenido del usuario, como los snippets (SC-21, SC-11).
-- La carpeta es de la cuenta de Linux, no de la máquina: dos usuarios de gbpublisher que entran con la misma cuenta comparten los patrones; dos cuentas, no. Entre cuentas o entre máquinas se pasan con Compartir e Importar.
+- La carpeta es de la cuenta de GNU/Linux, no de la máquina: dos usuarios de gbpublisher que entran con la misma cuenta comparten los patrones; dos cuentas, no. Entre cuentas o entre máquinas se pasan con Compartir e Importar.
 
 UN ARCHIVO POR PATRÓN
 
@@ -6991,6 +6991,7 @@ LO DECIDIDO
 - NORMAS EDITORIALES EN MySQL. Son de la editorial, no del usuario, y las comparte el equipo. No son el corpus de gbCorpus (reglas de código): cada norma tiene código, idioma, texto y estado (vigente, hipótesis, deprecada), con el modelo de estados de gbCorpus. El texto de una norma no se edita en el lugar: una sesión vieja se reconstruye con las normas que tenía. Llevan actualización de esquema propia.
   - CONSULTA. Un botón de la pestaña las muestra en solo lectura.
   - ALTA Y CAMBIOS. Solo el admin, desde FSysAdmin, con un script de contrato fijo (como SC-19 para gbCorpus): altas y cambios de estado en las tablas de normas, nada más. No se ejecuta SQL libre (SC-113: `app_user` puede escribir).
+  - EL CORPUS DE NORMAS ES LA PIEZA CLAVE (Alberto, 17/12/2026). Con un modelo local mediano, lo que le falta en calidad lo pone el corpus. Criterios de redacción: una regla por norma, verificable (no consejos generales del tipo «mejorar la fluidez», que un modelo chico aplica de más); cada norma con un ejemplo correcto y uno incorrecto; a cada envío viajan solo las normas de la tarea, no el corpus entero (en el local cada token de contexto cuesta tiempo de lectura y memoria); el banco de calibración mide por norma, para ver cuáles aplica bien cada modelo. El mismo corpus sirve al remoto y al local: cambia el motor, las normas quedan.
   - PROPUESTAS. El usuario puede pedirle al modelo que redacte el script de una norma nueva. El script viaja al admin como nota interna (SC-60); FSysAdmin lo valida contra el contrato antes de aplicarlo.
 - LA ÚLTIMA PALABRA ES DEL USUARIO. El modelo propone y la persona acepta o rechaza cada cambio. Es la práctica que exigen las políticas de la industria (responsabilidad humana sobre la versión final) y la condición para no repetir los casos de producción automatizada que borraron párrafos o rompieron la matemática.
 - DIFF POR PALABRA dentro del párrafo, no por línea.
@@ -7003,6 +7004,10 @@ LÍMITES DEL MODELO (consecuencia de lo decidido y de SC-16)
 - Aplicar un cambio aceptado busca el texto en el editor en ese momento, no usa posiciones guardadas (SC-48).
 
 EQUIPO DE REFERENCIA. La máquina de Alberto: 64 GB de RAM y disco NVMe de 2 TB, instalados; la placa con 16 GB de VRAM, todavía no (17/12/2026). Con esa memoria la clase razonable de modelo local es un MoE de unos 30B parámetros (unos 3B activos por token), con parte de los pesos en la RAM si no entra entero en la VRAM [fuente secundaria: mediciones publicadas con Ollama en placas de 16 GB; a medir en la máquina]. El trabajo de corrección es por lotes, no un chat: importa el tiempo por capítulo, no la fluidez de la respuesta.
+
+CON MENOS VRAM (17/12/2026). llama.cpp con `--n-cpu-moe` deja la atención en la placa y los expertos del MoE en la RAM. Medido por terceros: Qwen3.6-35B-A3B en Q4_K_M, RTX 3060 de 12 GB, 32 GB de RAM, 4 núcleos: unos 37 tok/s de generación y unos 400 tok/s de lectura del prompt; con la caché de expertos nueva unos 55 tok/s, con un ajustador que todavía se cae por falta de memoria [fuente secundaria: InsiderLLM, 25/11/2026]. En IQ3_XXS sobre otra 3060, unos 23 tok/s [fuente secundaria: blog de jeanfbrito]. Con 64 GB de RAM el modelo a 4 bits entra entero entre placa y RAM: el NVMe no interviene. Una placa de 12 GB y 64 GB de RAM pone el local al alcance de más editoriales; rápido no es lo mismo que bueno: la calidad en español y portugués la decide el banco.
+
+MAGNITUDE (17/12/2026, relevado a pedido de Alberto). Motor de inferencia en Rust, Apache 2.0, con endpoint compatible con OpenAI: reparte un MoE entre VRAM, RAM y SSD prediciendo y precargando expertos, ajusta los kernels a cada placa y usa decodificación especulativa. No se adopta por ahora: para un MoE de unos 35B con 64 GB de RAM el SSD no hace falta; sus propios números destacados son a 2 bits (su equipo admite que por debajo de 4 bits se degrada la coherencia); las pruebas independientes salieron mixtas (en una RTX 5070 Ti, llama.cpp 20 a 30 % más rápido); sin versión publicada. El ajuste de kernels por máquina y el borrador especulativo hacen sospechar salidas distintas entre equipos, a medir antes de pensarlo con SC-95 [sospecha, sin verificar]. Como el motor queda detrás del endpoint compatible, cambiarlo después no toca la pestaña. [fuentes secundarias: magnitude.dev, Launch HN, pickopensource, 12/2026]
 
 EN LINUX, NVIDIA (CUDA) es el camino con menos fricción para Ollama y llama.cpp; AMD con ROCm en Mint suele dar más trabajo [memoria, sin verificar para un modelo puntual].
 
@@ -7034,9 +7039,9 @@ PLAN DE TRABAJO (17/12/2026), remoto primero:
 
 7. FRAGMENTACIÓN. Un .md de libro (300 a 500 KB, unos 75 a 125 mil tokens) se trabaja por fragmentos (sección o grupo de párrafos); el contexto que viaja son las normas, las siglas del catálogo y las decisiones del libro, no el resto del texto. Con remoto la ventana es mayor, pero fragmentar sigue acotando costo y cambios no pedidos.
 
-8. VALIDACIÓN DEL EQUIPO (solo local). El mínimo de hardware: fijar los valores (VRAM y RAM; punto de partida, el equipo de referencia: 16 GB de VRAM y 64 GB de RAM) y cómo se leen en Mint (para NVIDIA, `nvidia-smi`; a verificar), y que el control de integridad (SC-95) lo informe. Encima del mínimo, un banco de calibración fijo en el paquete (unos 20 párrafos reales por idioma, con las propuestas esperadas y las prohibidas), corrido desde el menú de integridad con el modelo fijado. Mide JSON válido, respeto del marcado y tiempo. Resultado: habilitado, habilitado lento o no habilitado. Sirve también para comparar proveedores remotos.
+8. VALIDACIÓN DEL EQUIPO (solo local). El mínimo de hardware: fijar los valores (VRAM y RAM; candidato desde el 17/12/2026: 12 GB de VRAM y 64 GB de RAM, por las mediciones de terceros con una 3060 (ver CON MENOS VRAM en el cuerpo); a confirmar con el banco) y cómo se leen en Mint (para NVIDIA, `nvidia-smi`; a verificar), y que el control de integridad (SC-95) lo informe. Encima del mínimo, un banco de calibración fijo en el paquete (unos 20 párrafos reales por idioma, con las propuestas esperadas y las prohibidas), corrido desde el menú de integridad con el modelo fijado. Mide JSON válido, respeto del marcado y tiempo. Resultado: habilitado, habilitado lento o no habilitado. Sirve también para comparar proveedores remotos.
 
-9. MOTOR Y MODELO LOCAL FIJADOS. Ollama (fijar por huella) o llama-server de llama.cpp (GGUF verificable por suma de control, más cercano a SC-95). Temperatura 0 y semilla fija; medir la repetibilidad en GPU.
+9. MOTOR Y MODELO LOCAL FIJADOS. Ollama (fijar por huella) o llama-server de llama.cpp (GGUF verificable por suma de control, más cercano a SC-95). Temperatura 0 y semilla fija; medir la repetibilidad en GPU. Magnitude queda en observación (ver el cuerpo).
 
 10. DISTRIBUCIÓN DEL LOCAL. El modelo (15 a 20 GB) no entra en el .deb ni el motor es dependencia obligatoria: paso opcional de instalador.sh, con descarga verificada por suma de control.
 
@@ -7228,14 +7233,14 @@ INSTANCIA ÚNICA
 - `Lock` de Gambas sobre `/tmp/gbpublisher-USUARIO.lock` (GV-248). El kernel lo suelta cuando el proceso muere: no hay locks huérfanos que validar, y un PID reutilizado o un hijo vivo no lo retienen.
 - El `File` del lock vive en una variable de módulo (`$hLockInstancia`) toda la sesión. No se cierra al salir: lo suelta la muerte del proceso.
 - El archivo del lock no se lee ni se escribe nunca: leerlo desde el proceso dueño suelta el lock (GV-248). El PID y el usuario de la base van aparte, en `/tmp/gbpublisher-USUARIO.pid`: el PID al tomar el lock, el usuario al conectar en `FLogin`, y vacío al desconectar.
-- Un lock por usuario de Linux, sin la ruta del programa: la aplicación instalada y la del IDE comparten la base y `~/.gbpublisher`, así que tampoco conviven.
+- Un lock por usuario de GNU/Linux, sin la ruta del programa: la aplicación instalada y la del IDE comparten la base y `~/.gbpublisher`, así que tampoco conviven.
 - Si el lock está ocupado, reintenta 2 s (`Lock … Wait 2`): la otra instancia puede estar arrancando y no haber escrito su PID todavía.
 
 LA INSTANCIA COLGADA
 
 Un proceso vivo pero trabado retiene el lock igual que uno sano: es el único caso que `Lock` no resuelve. Si sigue ocupado:
 
-- Se lee el PID y se verifica antes de ofrecer nada: que `/proc/PID` exista, que su dueño sea el mismo usuario de Linux (`Stat().User`) y que su `cmdline` contenga «gbpublisher» o «gbPublisher». Con un PID que no pasa, avisa que ya se está ejecutando y sale: un archivo viejo o corrupto podría señalar un proceso ajeno.
+- Se lee el PID y se verifica antes de ofrecer nada: que `/proc/PID` exista, que su dueño sea el mismo usuario de GNU/Linux (`Stat().User`) y que su `cmdline` contenga «gbpublisher» o «gbPublisher». Con un PID que no pasa, avisa que ya se está ejecutando y sale: un archivo viejo o corrupto podría señalar un proceso ajeno.
 - Pregunta «Cerrar la anterior» o «Salir», y avisa que lo no guardado en esa ventana se pierde.
 - Cierra con `kill -TERM` y espera el lock 5 s; si no se libera, `kill -KILL` y 3 s más. Un proceso detenido no atiende SIGTERM; SIGKILL no se puede ignorar, y al morir el proceso el kernel suelta el lock.
 - Si lo logra, sigue el arranque y recuerda en `m_InicioCierre.UsuarioInstanciaCerrada` el usuario de la base que tenía la instancia cerrada.
@@ -9037,7 +9042,7 @@ El temporal va en la misma carpeta que el destino para que el reemplazo no cruce
 
 ### GV-40 — Pandoc lee RTF pero descarta los colores; LibreOffice sin interfaz los conserva
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Pandoc 3.1 / LibreOffice 24.2 / Linux · **Verificado:** 2026-09
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Pandoc 3.1 / LibreOffice 24.2 / GNU/Linux · **Verificado:** 2026-09
 
 Pandoc tiene lector de RTF desde la version 3.0, marcado como alpha. Lee bien texto, acentos, comillas curvas, italicas y negritas. Pero su modelo interno NO representa color de letra ni color de fondo, asi que los descarta sin aviso.
 
@@ -13424,7 +13429,7 @@ QUÉ SE SIGUE
 
 DÓNDE SE USA
 
-`m_InicioCierre.TomarInstanciaUnica` de gbpublisher (09/12/2026): un lock por usuario de Linux en `/tmp/gbpublisher-USUARIO.lock`, y el PID con el usuario de la base en `/tmp/gbpublisher-USUARIO.pid`. Si el lock está ocupado ofrece cerrar la instancia anterior (SIGTERM, 5 s, SIGKILL).
+`m_InicioCierre.TomarInstanciaUnica` de gbpublisher (09/12/2026): un lock por usuario de GNU/Linux en `/tmp/gbpublisher-USUARIO.lock`, y el PID con el usuario de la base en `/tmp/gbpublisher-USUARIO.pid`. Si el lock está ocupado ofrece cerrar la instancia anterior (SIGTERM, 5 s, SIGKILL).
 
 **Relaciones:** apoya:SC-121,vinculo:GV-17,vinculo:GV-246
 

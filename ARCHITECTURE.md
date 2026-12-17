@@ -32,11 +32,11 @@ Python forma parte del ecosistema de herramientas utilizadas por gbpublisher, es
 
 En esta arquitectura, Python cumple un rol complementario: procesa, mientras que la aplicación coordina y presenta.
 
-### Linux como decisión consciente
+### GNU/Linux como decisión consciente
 
 gbpublisher se desarrolla exclusivamente para Linux Mint con escritorio Cinnamon. Esta exclusividad no es una limitación sino una forma de simplificar la arquitectura, reducir ambigüedades y garantizar consistencia en el comportamiento del sistema.
 
-Linux ofrece integración nativa con herramientas científicas y editoriales, entornos reproducibles y auditables, y una tradición sólida de separación entre contenido, procesos y presentación. La plataforma soportada requiere servidor de pantalla X11: la aplicación no es compatible con Wayland.
+GNU/Linux ofrece integración nativa con herramientas científicas y editoriales, entornos reproducibles y auditables, y una tradición sólida de separación entre contenido, procesos y presentación. La plataforma soportada requiere servidor de pantalla X11: la aplicación no es compatible con Wayland.
 
 ---
 

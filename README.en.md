@@ -5,7 +5,7 @@
 
 **gbpublisher** is an editorial production system for academic books and scholarly journals. It takes the work from the manuscript to the final outputs —PDF, EPUB, HTML and the XML files required by indexing services— from a single canonical XML source: DocBook 5 for books and JATS 1.4 for journals.
 
-It is a desktop application for Linux with a client-server architecture. The editorial team works on a shared MySQL database, even when each person works from home. It is meant for the people who produce the book or the journal (editing, proofreading, layout and coordination); it is not designed for authors.
+It is a desktop application for GNU/Linux with a client-server architecture. The editorial team works on a shared MySQL database, even when each person works from home. It is meant for the people who produce the book or the journal (editing, proofreading, layout and coordination); it is not designed for authors.
 
 Texts are written in Markdown and normalized with Pandoc. Outputs are derived from the canonical XML through XSLT and typeset with LuaLaTeX. The PDF is the reference; the EPUB and HTML faithfully reproduce its structure. The critical tools in the process (Pandoc, Saxon-HE, xindy and the validators) are installed in fixed versions, so a title can be regenerated identically years later.
 
