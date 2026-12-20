@@ -1,0 +1,252 @@
+' Gambas class file
+
+' ============================================
+' Formulario : FCorpusEdicion
+' Propósito  : Consulta de solo lectura del corpus de edición: las normas de
+'              la casa en MySQL (SC-129). Tres zonas: buscador, lista y ficha.
+'              La ficha muestra primero los ejemplos, si la norma es mecánica
+'              o de criterio, y la regla efectiva para el libro abierto.
+'              La única escritura es PROPONER, que abre una nota interna
+'              (SC-60); las altas y los cambios los aplica FSysAdmin.
+' Estado     : MAQUETA DE DISEÑO (20/12/2026). No lee la base: las normas
+'              son ejemplos fijos para ver la ficha.
+' Uso        : FCorpusEdicion.Show() desde FMain.btnCorpus (no modal, arriba)
+' ============================================
+
+' COLUMNAS DE LAS GRILLAS (GV-58: CONTEO FIJO)
+Private Const COLUMNAS_NORMAS As Integer = 3
+Private Const COLUMNAS_LIBRO As Integer = 3
+Private Const COLUMNAS_HISTORIAL As Integer = 3
+
+' FICHA DE CADA NORMA DE EJEMPLO (MISMO ÍNDICE QUE gvNormas)
+Private $aFichas As New String[]
+Private $aEfectivas As New String[]
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Aplicar la configuración de botones del marco (SC-20)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Arma filtros, grillas y normas de ejemplo de la maqueta
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. FILTROS: EN LA VERSIÓN REAL SE FIJAN SOLOS POR EL PROYECTO ABIERTO ---
+  cmbFamiliaNorma.List = ["Todas las familias", "Ortotipografía", "Siglas", "Personas", "Citas y bibliografía", "Estilo"]
+  cmbFamiliaNorma.Index = 0
+  cmbNivelNorma.List = ["Todos los niveles", "General", "Editorial", "Esta obra"]
+  cmbNivelNorma.Index = 0
+
+  ' --- 2. GRILLAS ---
+  DisenarGrillas()
+
+  ' --- 3. NORMAS DE EJEMPLO ---
+  CargarEjemplos()
+  ' ARRANCA MOSTRANDO LA PRIMERA
+  MostrarFicha(0)
+
+  ' --- 4. LÍNEA DE ESTADO ---
+  lblEstadoCorpus.Text = "Maqueta de diseño: normas de ejemplo, sin conexión a la base"
+
+End
+
+' ============================================
+' Función   : gvNormas_Click
+' Propósito : Muestra la ficha de la norma elegida
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvNormas_Click()
+
+  MostrarFicha(gvNormas.Row)
+
+End
+
+' ============================================
+' Función   : btnProponerCambio_Click
+' Propósito : Abrirá una nota interna para el administrador con la norma
+'             elegida (SC-60). En la maqueta solo lo avisa
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnProponerCambio_Click()
+
+  lblEstadoCorpus.Text = "Abrirá una nota interna para el administrador con esta norma"
+
+End
+
+' ============================================
+' Función   : btnProponerNorma_Click
+' Propósito : Abrirá una nota interna para proponer una norma nueva (SC-60).
+'             En la maqueta solo lo avisa
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnProponerNorma_Click()
+
+  lblEstadoCorpus.Text = "Abrirá una nota interna para proponer una norma nueva"
+
+End
+
+' ============================================
+' Función   : btnCerrarCorpus_Click
+' Propósito : Cierra la consulta (FijarBotones quita el botón del marco)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCerrarCorpus_Click()
+
+  Me.Close()
+
+End
+
+' ============================================
+' Función   : DisenarGrillas
+' Propósito : Columnas, títulos y anchos de las tres grillas
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub DisenarGrillas()
+
+  ' --- 1. LISTA DE NORMAS ---
+  With gvNormas
+    .Header = GridView.Horizontal
+    .Columns.Count = COLUMNAS_NORMAS
+    .Columns[0].Title = "Norma"
+    .Columns[0].Width = 210
+    .Columns[1].Title = "Ejecutor"
+    .Columns[1].Width = 80
+    .Columns[2].Title = "Nivel"
+    .Columns[2].Width = 80
+  End With
+
+  ' --- 2. DECISIONES DE ESTE LIBRO ---
+  With gvNormasLibro
+    .Header = GridView.Horizontal
+    .Columns.Count = COLUMNAS_LIBRO
+    .Columns[0].Title = "Norma"
+    .Columns[0].Width = 160
+    .Columns[1].Title = "Decisión de la obra"
+    .Columns[1].Width = 290
+    .Columns[2].Title = "Fecha"
+    .Columns[2].Width = 90
+  End With
+
+  ' --- 3. HISTORIAL DE LA NORMA ---
+  With gvHistorialNorma
+    .Header = GridView.Horizontal
+    .Columns.Count = COLUMNAS_HISTORIAL
+    .Columns[0].Title = "Fecha"
+    .Columns[0].Width = 90
+    .Columns[1].Title = "Estado"
+    .Columns[1].Width = 90
+    .Columns[2].Title = "Cambio"
+    .Columns[2].Width = 360
+  End With
+
+End
+
+' ============================================
+' Función   : CargarEjemplos
+' Propósito : Cuatro normas de ejemplo, una decisión de la obra y un
+'             historial, para ver cómo se lee la ficha
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarEjemplos()
+
+  ' --- 1. LISTA DE NORMAS ---
+  gvNormas.Rows.Count = 4
+  gvNormas[0, 0].Text = "Espacio fijo: siglo y número"
+  gvNormas[0, 1].Text = "mecánica"
+  gvNormas[0, 2].Text = "editorial"
+  gvNormas[1, 0].Text = "Nombres de persona completos"
+  gvNormas[1, 1].Text = "criterio"
+  gvNormas[1, 2].Text = "editorial"
+  gvNormas[2, 0].Text = "Siglas: desarrollo en la primera mención"
+  gvNormas[2, 1].Text = "mecánica"
+  gvNormas[2, 2].Text = "editorial"
+  gvNormas[3, 0].Text = "Muletillas"
+  gvNormas[3, 1].Text = "criterio"
+  gvNormas[3, 2].Text = "general"
+
+  ' --- 2. FICHAS: PRIMERO LOS EJEMPLOS, DESPUÉS EL ENUNCIADO ---
+  $aFichas.Clear()
+  $aFichas.Add(Ficha("siglo¬XX · Felipe¬II · 20¬de¬mayo", "siglo XX (se puede cortar entre «siglo» y «XX»)", "El número que acompaña a un sustantivo no se separa de él en el fin de línea (SC-68).", "Citas textuales y títulos de obras."))
+  $aFichas.Add(Ficha("Edward Palmer Thompson … Thompson", "Edward P. Thompson", "Nunca la inicial del segundo nombre. Completo en la primera mención de cada capítulo y después solo el apellido; si en el libro hay otro con el mismo apellido, completo siempre.", "Citas textuales, referencias y títulos. El dato que falta sale de la bibliografía o del índice onomástico; si no hay fuente, llega a verificar."))
+  $aFichas.Add(Ficha("Organización Mundial de la Salud (OMS) … la OMS", "OMS … Organización Mundial de la Salud (OMS)", "La primera mención lleva el desarrollo; después, la sigla. Se reinicia en cada capítulo (SC-78).", "Títulos, epígrafes y citas en bloque."))
+  $aFichas.Add(Ficha("(lo decide el autor)", "«en este sentido» 41 veces en un capítulo", "Las repeticiones frecuentes se informan al autor; no se corrigen sin su decisión.", "Siglas y glosario."))
+  $aEfectivas.Clear()
+  $aEfectivas.Add("Para este libro: la norma de la editorial, sin excepciones")
+  $aEfectivas.Add("Para este libro: la norma de la editorial, con 1 excepción de la obra")
+  $aEfectivas.Add("Para este libro: la norma de la editorial, sin excepciones")
+  $aEfectivas.Add("Para este libro: informe pendiente de la decisión del autor")
+
+  ' --- 3. UNA DECISIÓN DE LA OBRA ---
+  gvNormasLibro.Rows.Count = 1
+  gvNormasLibro[0, 0].Text = "Nombres de persona"
+  gvNormasLibro[0, 1].Text = "«E. P. Thompson» queda así en el cap. 4: es cita textual"
+  gvNormasLibro[0, 2].Text = "20/12/2026"
+
+  ' --- 4. HISTORIAL ---
+  gvHistorialNorma.Rows.Count = 2
+  gvHistorialNorma[0, 0].Text = "20/12/2026"
+  gvHistorialNorma[0, 1].Text = "vigente"
+  gvHistorialNorma[0, 2].Text = "Se agrega: completo siempre si hay otro con el mismo apellido"
+  gvHistorialNorma[1, 0].Text = "01/03/2026"
+  gvHistorialNorma[1, 1].Text = "reemplazada"
+  gvHistorialNorma[1, 2].Text = "Primera versión"
+  txaRendimientoNorma.Text = "Cómo rinde: 37 aceptadas · 4 corregidas · 2 rechazadas"
+
+End
+
+' ============================================
+' Función   : Ficha
+' Propósito : Arma el HTML de una ficha: correcto, incorrecto, enunciado y
+'             dónde no se aplica
+' Parámetros: sCorrecto, sIncorrecto, sEnunciado, sNoAplica As String
+' Retorna   : String — HTML para txaFichaNorma
+' ============================================
+Private Function Ficha(sCorrecto As String, sIncorrecto As String, sEnunciado As String, sNoAplica As String) As String
+
+  Return "<p><span style='background-color:#d7f5d7'>&nbsp;Sí:&nbsp;</span> " & sCorrecto & "</p>" &
+    "<p><span style='background-color:#ffd7d7'>&nbsp;No:&nbsp;</span> " & sIncorrecto & "</p>" &
+    "<p>" & sEnunciado & "</p>" &
+    "<p><b>No se aplica en:</b> " & sNoAplica & "</p>"
+
+End
+
+' ============================================
+' Función   : MostrarFicha
+' Propósito : Llena la ficha con la norma de la fila elegida
+' Parámetros: iFila As Integer — fila de gvNormas
+' Retorna   : nada
+' ============================================
+Private Sub MostrarFicha(iFila As Integer)
+
+  ' --- 1. VALIDACIÓN: UNA FILA DE LA LISTA ---
+  If iFila < 0 Or iFila >= $aFichas.Count Then Return
+
+  ' --- 2. ENCABEZADO Y ETIQUETAS ---
+  lblTituloNorma.Text = gvNormas[iFila, 0].Text
+  lblEjecutorNorma.Text = gvNormas[iFila, 1].Text
+  lblNivelNorma.Text = gvNormas[iFila, 2].Text
+  lblEstadoNorma.Text = "vigente"
+  lblIdiomaNorma.Text = "es"
+
+  ' --- 3. EJEMPLOS, ENUNCIADO Y REGLA EFECTIVA PARA EL LIBRO ABIERTO ---
+  txaFichaNorma.RichText = $aFichas[iFila]
+  txaReglaEfectiva.Text = $aEfectivas[iFila]
+
+End

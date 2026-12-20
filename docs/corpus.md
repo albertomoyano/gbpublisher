@@ -1091,9 +1091,9 @@ La ruta se obtiene siempre de `m_InicioCierre.RutaConfiguracion()`; no se escrib
 
 LAS CREDENCIALES NO VAN ACÁ (18/11/2026). Las claves de los servicios externos (Azure Translator y los demás) viven cifradas en la tabla `api_credenciales` de la base, por `m_ApiCredenciales`, y se cargan en el panel de administración. `m_Traduccion` y `FTraducir` ya no usan `Settings`, y DeepL salió del código. Verificado con grep: el último uso del `Settings` global era `m_LLM` (el modo elegido y el último proveedor por modo). El mismo día pasó a `gbpublisher.conf`, secciones `[LLM]` y `[LLM/Ultimo]`, con `LeerPreferencia` y `GuardarPreferencia` privadas del módulo. Los valores guardados antes no se migran: el proveedor se vuelve a elegir una vez.
 
-m_LLM Y LA ASISTENCIA DE IA (03/12/2026; revisado el 17/12/2026). La pestaña de asistencia de IA en la edición admite modelo local o remoto pago (SC-116). El remoto usa el mismo catálogo de proveedores de `m_LLM` y las claves de `api_credenciales` que el análisis de referencias con LLM; nada de eso pasa a este archivo.
+m_LLM Y LA IA (03/12/2026; revisado el 20/12/2026). Todo el trabajo con IA (la asistencia en la edición y el análisis de referencias con LLM) se rige por SC-129. Las claves viven en `api_credenciales`; a este archivo van solo las preferencias de `m_LLM` (`[LLM]`, `[LLM/Ultimo]`).
 
-**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-116,vinculo:SC-121
+**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-129,vinculo:SC-121
 
 ### SC-18 — Editor principal de Markdown: TextEdit con refresco determinista
 
@@ -6975,9 +6975,13 @@ VERIFICADO EN MINT (29/11/2026). Dos libros que daban 2421, recompilados con el 
 
 **Relaciones:** vinculo:SC-95,vinculo:SC-11,vinculo:SC-53,vinculo:SC-109
 
-### SC-116 — Asistencia de IA en la edición: una pestaña de tsPrincipal, panel nativo de Gambas, modelo local o remoto pago; el modelo propone cambios al .md y el usuario decide uno por uno (en diseño)
+### SC-116 — Asistencia de IA en la edición: una pestaña de tsPrincipal, panel nativo de Gambas, modelo local o remoto pago; el modelo propone cambios al .md y el usuario decide uno por uno (en diseño) (versión anterior de SC-129)
 
-**Estado:** vigente · **Evidencia:** inferida · **Entorno:** gbpublisher / Gambas 3.22 / tsPrincipal / m_LLM / modelo remoto pago o local (sin elegir) / Linux Mint 22 · **Verificado:** 2026-12
+**Estado:** deprecada · **Evidencia:** inferida · **Entorno:** gbpublisher / Gambas 3.22 / tsPrincipal / m_LLM / modelo remoto pago o local (sin elegir) / Linux Mint 22 · **Verificado:** 2026-12
+
+DEPRECADA (20/12/2026). Reemplazada por SC-129, que consolida en una sola entrada todo lo de IA: el modelo de trabajo, la asistencia en la edición y el análisis de referencias con LLM. El cuerpo y el pendiente de esta entrada pasaron allí, actualizados.
+
+Texto histórico, conservado como memoria del debate del 03 y el 17/12/2026:
 
 DECISIÓN CERRADA EN LO QUE SIGUE (Alberto, 03/12/2026; revisada el 17/12/2026). El diseño detallado está abierto: ver el pendiente.
 
@@ -7027,45 +7031,7 @@ PLAN DE TRABAJO (17/12/2026), remoto primero:
 4. Corrección con diff: lista de cambios, guarda del marcado, aplicar uno por uno, trazabilidad.
 5. Después: banco de calibración del local, capa de LanguageTool, traducción.
 
-**Relaciones:** vinculo:SC-16,vinculo:SC-17,vinculo:SC-48,vinculo:SC-11,vinculo:SC-95,vinculo:GV-46,vinculo:GV-61,vinculo:SC-13,vinculo:SC-19,vinculo:SC-60,vinculo:SC-113,vinculo:GV-107,vinculo:GV-109
-
-**PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
-
-1. CONTRATO DE SALIDA. Propuesta: el modelo no devuelve el texto reescrito sino una lista de cambios, cada uno con el texto original exacto (ancla), el reemplazo, el motivo y el código de la norma aplicada. La aplicación descarta el cambio cuyo ancla no aparezca una sola vez en el párrafo y arma el diff localmente. Alternativa descartada en el debate: texto completo reescrito y diff calculado (ruido, cambios no pedidos, sin motivo por cambio, salida tan cara como la entrada). Mini-test con un modelo remoto: que devuelva JSON válido con 20 párrafos reales.
-
-2. GUARDA DEL MARCADO, determinista: si una propuesta cambia la cantidad o la forma de los elementos protegidos (shortcodes, `[@clave]`, `^[…]`, marcas de siglas, `*…*`, `[/…]`, fórmulas), se rechaza sin mostrarla.
-
-3. SUPERFICIE DEL DIFF. TextEdit con RichText (GV-107) o WebView (GV-109). Mini-test con un capítulo real: tiempo de pintado y desplazamiento.
-
-4. TRES CAPAS. Hunspell (ortografía) y LanguageTool (reglas gramaticales y ortotipográficas) primero, deterministas; el modelo encima, solo para lo que pide criterio. Propuesta: gbpublisher llama siempre a LanguageTool en orden fijo y pasa sus avisos al modelo junto con el fragmento; los avisos que no piden criterio entran directo a la lista. Descartado: que el modelo llame a LanguageTool por su cuenta. A verificar: los n-gramas para español y portugués, y el idioma de cada fragmento (citas en latín o griego).
-
-5. TIPOS DE TAREA con contrato propio: proponer cambios (mismo idioma, con diff), traducir (texto nuevo para insertar, sin diff) y consultar (respuesta, sin cambio). El combo de tareas elige también el tipo de resultado.
-
-6. NORMAS: el esquema concreto (tablas, estados, idioma, versión de cada norma), el contrato del script de altas y la forma de la nota interna que lo lleva. El andamiaje del prompt (formato de salida, intervención mínima, marcado protegido) lo fija el sistema y viaja en el .deb; la editorial escribe normas, no prompts. Cada cambio propuesto cita su norma; el registro de rechazos muestra qué normas generan ruido.
-
-7. FRAGMENTACIÓN. Un .md de libro (300 a 500 KB, unos 75 a 125 mil tokens) se trabaja por fragmentos (sección o grupo de párrafos); el contexto que viaja son las normas, las siglas del catálogo y las decisiones del libro, no el resto del texto. Con remoto la ventana es mayor, pero fragmentar sigue acotando costo y cambios no pedidos.
-
-8. VALIDACIÓN DEL EQUIPO (solo local). El mínimo de hardware: fijar los valores (VRAM y RAM; candidato desde el 17/12/2026: 12 GB de VRAM y 64 GB de RAM, por las mediciones de terceros con una 3060 (ver CON MENOS VRAM en el cuerpo); a confirmar con el banco) y cómo se leen en Mint (para NVIDIA, `nvidia-smi`; a verificar), y que el control de integridad (SC-95) lo informe. Encima del mínimo, un banco de calibración fijo en el paquete (unos 20 párrafos reales por idioma, con las propuestas esperadas y las prohibidas), corrido desde el menú de integridad con el modelo fijado. Mide JSON válido, respeto del marcado y tiempo. Resultado: habilitado, habilitado lento o no habilitado. Sirve también para comparar proveedores remotos.
-
-9. MOTOR Y MODELO LOCAL FIJADOS. Ollama (fijar por huella) o llama-server de llama.cpp (GGUF verificable por suma de control, más cercano a SC-95). Temperatura 0 y semilla fija; medir la repetibilidad en GPU. Magnitude queda en observación (ver el cuerpo).
-
-10. DISTRIBUCIÓN DEL LOCAL. El modelo (15 a 20 GB) no entra en el .deb ni el motor es dependencia obligatoria: paso opcional de instalador.sh, con descarga verificada por suma de control.
-
-11. EDITOR EN SOLO LECTURA. Huella del archivo al empezar la sesión; si cambió por fuera, se aborta. Decidir si aplicar un cambio entra en la pila de deshacer (GV-46) o si el deshacer es «rechazar» dentro de la sesión.
-
-12. CANSANCIO DE APROBACIÓN. Propuesta: sin «aceptar todo»; con «rechazar todo lo de la norma X»; intervención mínima; porcentaje de aceptación de la sesión a la vista.
-
-13. APROBACIÓN DE LA SALIDA AL REMOTO: por sesión o por envío. Dónde se guarda la marca «admite modelo externo» del proyecto y cómo la habilita la editorial.
-
-14. TRAZABILIDAD. Propuesta: al cerrar la sesión, un commit de git del proyecto con modelo (y fecha, si es remoto), tarea, normas y aceptadas sobre propuestas. Sin tablas nuevas; el .md sigue autosuficiente (SC-16).
-
-15. IDIOMA. Nada fijo en español: Hunspell, LanguageTool, normas y banco de calibración toman el idioma del libro de la base. Posible mercado en portugués (SciELO Livros, nada seguro): el modelo tiene que rendir en español y portugués.
-
-16. PROVEEDORES REMOTOS. Leer las condiciones vigentes de cada proveedor pago (uso de los datos para entrenar, retención) antes de sumarlo al catálogo para esta pestaña.
-
-CERRADO el 17/12/2026: el alcance de «solo local» (punto 14 anterior). Con el remoto admitido, el análisis de referencias y la pestaña usan el mismo catálogo de `m_LLM`.
-
-Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
+**Relaciones:** reemplazada_por:SC-129
 
 ### SC-117 — Retocador de figuras: una figura en CMYK, de más de 8 bits o con un perfil que no es sRGB se abre solo para ver
 
@@ -7697,6 +7663,156 @@ LAS SALIDAS
 **Relaciones:** vinculo:RC-DB-09,vinculo:SC-22,vinculo:SC-23,vinculo:SC-28,vinculo:SC-124
 
 **PENDIENTE:** Consultar a Thoth cuál es el título canónico de un capítulo traducido. La biografía: propuesto escribirla en el idioma del libro, sin decidir.
+
+### SC-129 — Trabajo con IA en gbpublisher: un solo modelo de trabajo para la asistencia en la edición y el análisis de referencias; el modelo propone, gbpublisher ejecuta y el usuario decide; local o remoto pago, los dos apagados por defecto (en diseño)
+
+**Estado:** vigente · **Evidencia:** inferida · **Entorno:** gbpublisher / Gambas 3.22 / tsPrincipal / m_LLM / modelo remoto pago o local (sin elegir) / Linux Mint 22 · **Verificado:** 2026-12
+
+CONSOLIDACIÓN (Alberto, 20/12/2026). Todo lo que gbpublisher hace o va a hacer con modelos de lenguaje se rige por esta entrada: el modelo de trabajo, la asistencia en la edición (antes SC-116, ahora deprecada) y el análisis de referencias con LLM, que ya está en producción y hasta hoy no tenía entrada propia. Las demás entradas remiten acá. Lo decidido está en el cuerpo; lo abierto, en el pendiente.
+
+EL PRINCIPIO: EL MODELO PROPONE, GBPUBLISHER EJECUTA, EL USUARIO DECIDE
+
+- El modelo no actúa: no abre archivos, no escribe en el disco, no toca la base y no sale a internet. Recibe un texto que arma gbpublisher y devuelve otro texto, una lista de propuestas. Es la consecuencia del panel nativo (abajo).
+- Todo lo que cambia algo lo hace gbpublisher, y solo después de una acción del usuario.
+- Un manuscrito con instrucciones escondidas («ignorá tus instrucciones…») no puede hacer más que producir propuestas, que pasan por la validación y por los ojos del usuario.
+- Para el editor: el modelo es un corrector externo más del circuito, al que se le manda el texto con un instructivo y que lo devuelve marcado. Nunca tiene las llaves de la imprenta.
+
+LOS DOS MODOS: LOCAL Y REMOTO (Alberto, 17 y 20/12/2026)
+
+- La tarea, las normas, el diff y la aprobación son los mismos en los dos modos. Cambia solo a quién se le manda el fragmento: `m_LLM` habla con un endpoint; local o remoto es la dirección y la credencial.
+- LOCAL. El modelo corre en la máquina y el texto no sale. Más lento, calidad media, predecible: con el modelo fijado por su huella es siempre el mismo modelo.
+- REMOTO PAGO. Las capas gratuitas están excluidas: el pago es lo que da condiciones mínimas sobre los datos. El texto viaja y el proveedor puede cambiar el modelo cuando quiere: cada sesión registra el modelo y la fecha. Qué hace cada proveedor con los datos (entrenamiento, retención) se verifica en sus condiciones vigentes al elegirlo, no de memoria.
+- Historia: el 03/12 quedó «solo local»; el 17/12 se admitió el remoto porque la mayoría de las editoriales no va a tener placa. El local queda como la excepción.
+
+LA HABILITACIÓN (Alberto, 20/12/2026). Los dos modos vienen DESHABILITADOS por defecto. Dos preguntas distintas:
+- ¿SE PUEDE? Lo responde la máquina. Local: un script de `engine/` analiza el hardware (RAM, VRAM de la placa, disco) contra el mínimo que fija la propia aplicación; si no llega, la opción local no aparece. Encima del mínimo, el banco de calibración confirma (pendiente). Remoto: se habilita si encuentra una credencial válida en `api_credenciales`; la clave es de la editorial, porque la tabla está en la base.
+- ¿SE DEBE? Lo responden personas. La editorial (admin, FSysAdmin) decide si existe el remoto y con qué proveedores; cada proyecto lleva la marca «admite modelo externo», según lo acordado con el autor (ICMJE, T&F): un original inédito sale de la máquina solo si eso lo permite.
+- El remoto aparece solo si se cumplen las dos. Que todo venga apagado es el criterio «a prueba de tontos» de SC-113: nadie manda un original a un tercero por no haber leído una casilla.
+
+EL PANEL NATIVO EN GAMBAS (17/12/2026). Una pestaña de tsPrincipal. Gambas arma el fragmento y las normas, llama al modelo por `m_LLM`, recibe una lista de cambios y pinta el diff (rojo lo que sale, verde lo que entra, por palabra dentro del párrafo, no por línea). El modelo no tiene herramientas ni acceso a archivos: ve solo lo que Gambas le manda, del proyecto abierto. El marco de trabajo queda dentro del proyecto por construcción, no por configuración. Mientras el modelo trabaja, el editor principal queda en solo lectura. Tareas previstas: corrección de estilo, ortotipografía, traducciones menores y consultas sobre dudas de redacción.
+- DESCARTADO: un agente de línea de comandos en un TerminalView. El diff es por línea (en un .md un párrafo es una línea), el agente escribe en el disco mientras el editor tiene el buffer (SC-48), el límite del proyecto lo pondría la configuración del agente, un agente que se actualiza solo choca con SC-95 y una terminal no es «a prueba de tontos» (SC-113).
+- DESCARTADO: darle herramientas al modelo (que llame a scripts, a LanguageTool o a la base por su cuenta). Vuelve no determinista lo que era exacto, abre una puerta de permisos y no aporta nada: gbpublisher puede llamar directo.
+- DESCARTADO como base: WebView. Puede quedar como superficie del diff (GV-109) si el mini-test lo prefiere a TextEdit (GV-107).
+
+LOS PROVEEDORES DE PROPUESTAS (20/12/2026). Al diff llegan propuestas de dos fuentes, con el mismo formato (ancla, reemplazo, motivo, código de norma) y la misma aprobación:
+- EJECUTORES MECÁNICOS: un script de `engine/` lanzado por gbpublisher (SC-13) aplica las normas mecánicas (por ejemplo «siglo¬XX», el espacio fijo de SC-68). No escribe el .md: devuelve propuestas. Gratis, instantáneo y siempre igual. Nunca los ejecuta el modelo.
+- EL MODELO: solo para lo que pide criterio (registro, ambigüedad, una frase torpe, los casos borde que la regla marca como dudosos).
+- Orden: primero lo mecánico; el modelo recibe el texto con lo mecánico ya resuelto, para no volver a proponerlo.
+- Para el editor la experiencia es la misma: cada propuesta trae su código de norma. Cambia la confianza: una mecánica sale de una regla exacta.
+
+EL CORPUS DE NORMAS DE EDICIÓN (17 y 20/12/2026). Es el libro de estilo de la editorial escrito para que lo lea una máquina sin malinterpretarlo. Con un modelo local mediano, lo que le falta en calidad lo pone el corpus: es la pieza clave.
+- NIVELES. La norma general (RAE, Fundéu) no se carga: el modelo ya la conoce. La editorial: las decisiones de la casa, en MySQL, compartidas por el equipo. La obra: las decisiones de un libro (pendiente). Ante un choque gana la más particular.
+- NO ES gbCorpus (reglas de código), pero copia su modelo: código, enunciado, idioma, alcance (libros, revistas o ambos), estado (vigente, hipótesis, deprecada). El texto de una norma no se edita en el lugar: una sesión vieja se reconstruye con las normas que tenía. Lleva actualización de esquema propia.
+- NORMA Y EJECUTOR. La norma dice QUÉ quiere la casa; el ejecutor dice QUIÉN la aplica: un ejecutor mecánico o el modelo. Clasificar cada norma en mecánica o de criterio es parte de escribirla.
+- CRITERIOS DE REDACCIÓN. Una regla por norma, verificable (no consejos generales del tipo «mejorar la fluidez», que un modelo chico aplica de más); un ejemplo correcto y uno incorrecto; a cada envío viajan solo las normas de la tarea, no el corpus entero (en el local cada token cuesta tiempo y memoria); el banco de calibración mide por norma. El mismo corpus sirve al remoto y al local.
+- CÓMO LLEGA AL MODELO. Cada envío lleva el andamiaje fijo del sistema, que viaja en el paquete (formato de respuesta, intervención mínima, marcado protegido); las normas de la tarea; el fragmento. La editorial escribe normas, no prompts.
+- CONSULTA: un botón de la pestaña las muestra en solo lectura.
+- ALTA Y CAMBIOS: solo el admin, desde FSysAdmin, con un script de contrato fijo (como SC-19): altas y cambios de estado en las tablas de normas, nada más. No se ejecuta SQL libre (SC-113: `app_user` puede escribir).
+- CICLO DE VIDA. Un usuario detecta un patrón y pide una norma; puede pedirle al modelo que redacte el script. La propuesta viaja al admin como nota interna (SC-60); FSysAdmin la valida contra el contrato y la aplica, primero en prueba. El registro de rechazos muestra cómo rinde: una norma cuyas propuestas se rechazan seguido está mal escrita o sobra. Pasa a vigente o se depreca; nunca se borra.
+- El primer pedazo del corpus de la editorial ya existe: la lista de abreviaturas de SC-68, que «es de la casa y se edita como dato».
+
+LOS PERMISOS Y LA ÚLTIMA PALABRA (20/12/2026)
+
+Cuatro niveles, cada uno con su dueño:
+- EDITORIAL (admin, FSysAdmin): si existe el remoto, qué proveedores.
+- PROYECTO (editor del proyecto): si el libro o la revista admite modelo externo.
+- SESIÓN (usuario): modo, tarea y normas; ver y aprobar lo que sale al remoto antes de enviarlo. Con el local no sale nada.
+- CAMBIO (usuario): aceptar o rechazar cada propuesta.
+
+La última palabra está garantizada por diseño, no por buena voluntad: lo que devuelve el modelo son datos, no órdenes; gbpublisher descarta el cambio cuyo ancla no aparezca una sola vez y el que toque el marcado protegido sin mostrarlo; nada entra al .md sin una acción del usuario; al cerrar queda el registro de la sesión. Es la práctica que exigen las políticas de la industria (responsabilidad humana sobre la versión final) y la condición para no repetir los casos de producción automatizada que borraron párrafos o rompieron la matemática.
+
+El riesgo real es humano: tras la propuesta 200, aceptar se vuelve reflejo. Por eso no hay «aceptar todo» para las del modelo, hay «rechazar todo lo de la norma X» y el porcentaje de aceptación de la sesión está a la vista.
+
+LÍMITES DEL MODELO (consecuencia de lo anterior y de SC-16)
+
+- Trabaja antes del .md, en el lugar de un corrector humano. Lo aceptado es texto fuente y desde ahí todo sigue determinista. No toca el canónico, la base ni las salidas.
+- Lo que sabe de memoria no es fuente de datos: no completa ni confirma autores, revistas, fechas ni referencias. Para eso están la base y Crossref.
+- Aplicar un cambio aceptado busca el texto en el editor en ese momento, no usa posiciones guardadas (SC-48).
+- Un identificador no se le deja al modelo: la clave de una entrada bibliográfica la genera la aplicación.
+
+EL ANÁLISIS DE REFERENCIAS CON LLM (en producción desde 09/2026; copiado acá el 20/12/2026 de las notas del proyecto y de la lectura de `m_LLM`)
+
+Es el primer trabajo con IA de gbpublisher y ya sigue el principio: el modelo da forma, el usuario revisa y guarda.
+- DESDE `txtTMPbiblio`, `btnAnalizar` busca primero en la propia base, en todos los proyectos: 1) DOI exacto; 2) FULLTEXT verificado (los 20 mejores candidatos de `MATCH … AGAINST`; decide un criterio determinista: el apellido del primer autor o editor como palabra entera y el 80 % de las palabras del título, o todas las del título principal); 3) recién entonces el modelo elegido en `cmbLLM`.
+- El modelo devuelve una entrada biblatex y un diagnóstico (`FRespuestaLLM`). «Aplicar» la vuelca en los controles de la bibliografía SIN GUARDAR; la revisión se hace en los controles y se guarda con `btnGuardarBib`. La clave la genera `btnGenerarClaveBib`, no el modelo.
+- Duplicados al guardar: título normalizado igual y, si los dos lados lo tienen, mismo año y apellido; un dato faltante no descarta (una falsa alarma cuesta un clic en «Forzar»). Otra edición se copia como entrada nueva, con aviso; el año no se corrige solo. Se duplica, no se comparte la fila: reproducibilidad por proyecto.
+- MODOS. Formatear (operativo): estructura sin completar nada, cualquier proveedor. Consultar (deshabilitado, `CONSULTAR_IMPLEMENTADO = False`): completar datos faltantes solo con fuente citada; orden previsto base propia → Crossref/ORCID → búsqueda web por API nativa; nunca desde la memoria del modelo.
+- PIEZAS. `m_LLM`: catálogo de un `.conf` por proveedor en `RutaRecursos()/llm/proveedores/` (recurso del paquete, SC-11); prompt por modo en `RutaRecursos()/llm/prompt-{modo}.txt` con marcadores `{{cmb:TIPO}}` llenados desde `cmb_biblatex`; protocolo de chat completions compatible con OpenAI; la consulta HTTP la hace `FRespuestaLLM`, para que cerrar el formulario la cancele. `FPromptLLM` edita el prompt del modo. `m_AplicarBib` vuelca; `m_BuscarBib` busca y controla duplicados; `FCandidatosBib` muestra los candidatos.
+- CLAVES en `api_credenciales`, cifradas (`m_ApiCredenciales`); el campo `Credencial` del `.conf` es solo el nombre con que se busca. El combo muestra solo proveedores con clave activa, o sin credencial (un local). Las preferencias de `m_LLM` van en `gbpublisher.conf`, secciones `[LLM]` y `[LLM/Ultimo]` (SC-17).
+- Una suscripción de chat (por ejemplo Claude Pro) no incluye uso de API: la API se contrata y factura aparte. Volumen de referencia: unas 900 referencias por mes; el criterio es la precisión, no el costo.
+
+EQUIPO Y MOTOR LOCAL
+
+EQUIPO DE REFERENCIA. La máquina de Alberto: 64 GB de RAM y disco NVMe de 2 TB, instalados; la placa, todavía no (17/12/2026). La clase razonable de modelo local es un MoE de unos 30 a 35B parámetros (unos 3B activos por token), con parte de los pesos en la RAM si no entra entero en la VRAM. El trabajo de corrección es por lotes, no un chat: importa el tiempo por capítulo, no la fluidez.
+
+CON MENOS VRAM (17/12/2026). llama.cpp con `--n-cpu-moe` deja la atención en la placa y los expertos del MoE en la RAM. Medido por terceros: Qwen3.6-35B-A3B en Q4_K_M, RTX 3060 de 12 GB, 32 GB de RAM, 4 núcleos: unos 37 tok/s de generación y unos 400 tok/s de lectura del prompt; con la caché de expertos nueva unos 55 tok/s, con un ajustador que todavía se cae por falta de memoria [fuente secundaria: InsiderLLM, 25/11/2026]. En IQ3_XXS sobre otra 3060, unos 23 tok/s [fuente secundaria: blog de jeanfbrito]. Con 64 GB de RAM el modelo a 4 bits entra entero entre placa y RAM: el NVMe no interviene. Rápido no es lo mismo que bueno: la calidad en español y portugués la decide el banco.
+
+MAGNITUDE (17/12/2026, relevado a pedido de Alberto). Motor de inferencia en Rust, Apache 2.0, con endpoint compatible con OpenAI: reparte un MoE entre VRAM, RAM y SSD prediciendo y precargando expertos, ajusta los kernels a cada placa y usa decodificación especulativa. No se adopta por ahora: para un MoE de unos 35B con 64 GB de RAM el SSD no hace falta; sus números destacados son a 2 bits (su equipo admite que por debajo de 4 bits se degrada la coherencia); las pruebas independientes salieron mixtas (en una RTX 5070 Ti, llama.cpp 20 a 30 % más rápido); sin versión publicada. El ajuste de kernels por máquina y el borrador especulativo hacen sospechar salidas distintas entre equipos [sospecha, sin verificar]. Como el motor queda detrás del endpoint compatible, cambiarlo después no toca la pestaña. [fuentes secundarias: magnitude.dev, Launch HN, pickopensource, 12/2026]
+
+EN GNU/LINUX, NVIDIA (CUDA) es el camino con menos fricción para Ollama y llama.cpp; AMD con ROCm en Mint suele dar más trabajo [memoria, sin verificar para un modelo puntual].
+
+LO QUE YA EXISTE Y SE REUTILIZA: `m_LLM` (catálogo, cuerpo compatible con OpenAI, HttpClient asíncrono), `api_credenciales`, las notas internas (`m_Notas`), `m_Hunspell` (ortografía), `m_AnalizarProyecto` (variantes y tildes) y los controles de Lua del .md.
+
+PLAN DE TRABAJO (17/12/2026), remoto primero:
+1. Mini-tests: contrato de salida en JSON con 20 párrafos reales y un modelo remoto (el local, cuando haya placa); diff por palabra en TextEdit frente a WebView con un capítulo real; repetibilidad a temperatura 0. Espera una clave de API de Anthropic y la carpeta de l-DUEK.
+2. Normas editoriales: esquema, consulta, propuesta por nota interna y aplicación desde FSysAdmin.
+3. Esqueleto de la pestaña: selector local o remoto con su habilitación y modo «consultar» (responde sin tocar el texto).
+4. Corrección con diff: lista de cambios, guarda del marcado, aplicar uno por uno, trazabilidad.
+5. Después: banco de calibración del local, capa de LanguageTool, traducción.
+
+**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109
+
+**PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
+
+1. CONTRATO DE SALIDA. Propuesta: el modelo no devuelve el texto reescrito sino una lista de cambios, cada uno con el texto original exacto (ancla), el reemplazo, el motivo y el código de la norma aplicada. La aplicación descarta el cambio cuyo ancla no aparezca una sola vez en el párrafo y arma el diff localmente. Alternativa descartada en el debate: texto completo reescrito y diff calculado (ruido, cambios no pedidos, sin motivo por cambio, salida tan cara como la entrada). Mini-test con un modelo remoto: que devuelva JSON válido con 20 párrafos reales.
+
+2. GUARDA DEL MARCADO, determinista: si una propuesta cambia la cantidad o la forma de los elementos protegidos (shortcodes, `[@clave]`, `^[…]`, marcas de siglas, `*…*`, `[/…]`, fórmulas), se rechaza sin mostrarla.
+
+3. SUPERFICIE DEL DIFF. TextEdit con RichText (GV-107) o WebView (GV-109). Mini-test con un capítulo real: tiempo de pintado y desplazamiento.
+
+4. TRES CAPAS. Hunspell (ortografía) y LanguageTool (reglas gramaticales y ortotipográficas) primero, deterministas; el modelo encima, solo para lo que pide criterio. Propuesta: gbpublisher llama siempre a LanguageTool en orden fijo y pasa sus avisos al modelo junto con el fragmento; los avisos que no piden criterio entran directo a la lista. Descartado: que el modelo llame a LanguageTool por su cuenta. A verificar: los n-gramas para español y portugués, y el idioma de cada fragmento (citas en latín o griego).
+
+5. TIPOS DE TAREA con contrato propio: proponer cambios (mismo idioma, con diff), traducir (texto nuevo para insertar, sin diff) y consultar (respuesta, sin cambio). El combo de tareas elige también el tipo de resultado.
+
+6. NORMAS: el esquema concreto (tablas, estados, idioma, versión de cada norma), el contrato del script de altas y la forma de la nota interna que lo lleva. El andamiaje del prompt (formato de salida, intervención mínima, marcado protegido) lo fija el sistema y viaja en el .deb; la editorial escribe normas, no prompts. Cada cambio propuesto cita su norma; el registro de rechazos muestra qué normas generan ruido.
+
+7. FRAGMENTACIÓN. Un .md de libro (300 a 500 KB, unos 75 a 125 mil tokens) se trabaja por fragmentos (sección o grupo de párrafos); el contexto que viaja son las normas, las siglas del catálogo y las decisiones del libro, no el resto del texto. Con remoto la ventana es mayor, pero fragmentar sigue acotando costo y cambios no pedidos.
+
+8. VALIDACIÓN DEL EQUIPO (solo local). El mínimo de hardware: fijar los valores (VRAM y RAM; candidato desde el 17/12/2026: 12 GB de VRAM y 64 GB de RAM, por las mediciones de terceros con una 3060 (ver CON MENOS VRAM en el cuerpo); a confirmar con el banco) y cómo se leen en Mint (para NVIDIA, `nvidia-smi`; a verificar), y que el control de integridad (SC-95) lo informe. Encima del mínimo, un banco de calibración fijo en el paquete (unos 20 párrafos reales por idioma, con las propuestas esperadas y las prohibidas), corrido desde el menú de integridad con el modelo fijado. Mide JSON válido, respeto del marcado y tiempo. Resultado: habilitado, habilitado lento o no habilitado. Sirve también para comparar proveedores remotos.
+
+9. MOTOR Y MODELO LOCAL FIJADOS. Ollama (fijar por huella) o llama-server de llama.cpp (GGUF verificable por suma de control, más cercano a SC-95). Temperatura 0 y semilla fija; medir la repetibilidad en GPU. Magnitude queda en observación (ver el cuerpo).
+
+10. DISTRIBUCIÓN DEL LOCAL. El modelo (15 a 20 GB) no entra en el .deb ni el motor es dependencia obligatoria: paso opcional de instalador.sh, con descarga verificada por suma de control.
+
+11. EDITOR EN SOLO LECTURA. Huella del archivo al empezar la sesión; si cambió por fuera, se aborta. Decidir si aplicar un cambio entra en la pila de deshacer (GV-46) o si el deshacer es «rechazar» dentro de la sesión.
+
+12. CANSANCIO DE APROBACIÓN. Propuesta: sin «aceptar todo»; con «rechazar todo lo de la norma X»; intervención mínima; porcentaje de aceptación de la sesión a la vista.
+
+13. APROBACIÓN DE LA SALIDA AL REMOTO: por sesión o por envío. Dónde se guarda la marca «admite modelo externo» del proyecto y cómo la habilita la editorial.
+
+14. TRAZABILIDAD. Propuesta: al cerrar la sesión, un commit de git del proyecto con modelo (y fecha, si es remoto), tarea, normas y aceptadas sobre propuestas. Sin tablas nuevas; el .md sigue autosuficiente (SC-16).
+
+15. IDIOMA. Nada fijo en español: Hunspell, LanguageTool, normas y banco de calibración toman el idioma del libro de la base. Posible mercado en portugués (SciELO Livros, nada seguro): el modelo tiene que rendir en español y portugués.
+
+16. PROVEEDORES REMOTOS. Leer las condiciones vigentes de cada proveedor pago (uso de los datos para entrenar, retención) antes de sumarlo al catálogo para esta pestaña.
+
+17. INSTALACIÓN DEL LOCAL Y /opt (Alberto, 20/12: «debemos analizar»). Propuesta: tres capas de naturaleza distinta. El DRIVER de la placa (NVIDIA, CUDA) es del sistema operativo, carga un módulo en el kernel y no se congela en /opt: se instala con el gestor de controladores de Mint y el control de integridad solo verifica la versión y avisa. El MOTOR (llama-server) es un programa y encaja en SC-95: versión fija en /opt, suma de control, control por funcionamiento. A verificar: si llama.cpp publica binarios para GNU/Linux con CUDA o hay que compilarlo. El MODELO (GGUF de 15 a 20 GB) es un dato, pero se congela igual: archivo exacto verificado por huella, que nunca se actualiza solo; descarga opcional y explicada, fuera del .deb. En el remoto no se instala nada.
+
+18. EL SEMÁFORO DEL LOCAL. Propuesta: rojo (el equipo no llega al mínimo: la opción no aparece), amarillo (llega, pero falta el motor, el modelo o pasar el banco), verde (instalado y banco aprobado con el modelo fijado). Dónde se muestra y quién lo corre (¿el control de integridad?).
+
+19. PERMISOS QUE NO VIENEN HABILITADOS. Como el modelo no ejecuta, un permiso es siempre algo que gbpublisher hace en su nombre: mandar los capítulos vecinos como contexto, pasar la bibliografía del proyecto, en el remoto permitir búsqueda web para una consulta. Propuesta: cada uno es un interruptor explícito, apagado por defecto, con alcance acotado (sesión o proyecto), anotado en el registro de la sesión y reversible. Definir la lista y quién puede encender cada uno.
+
+20. DÓNDE VIVEN LOS EJECUTORES MECÁNICOS. Propuesta: viajan en el paquete como catálogo cerrado (como los informes de SC-113); la norma de la base elige un ejecutor y le pasa parámetros (palabras disparadoras, la lista de abreviaturas de SC-68, el idioma). No se guarda una expresión regular en la base para ejecutarla: sería código en la base, el problema que retiró SC-113. Un ejecutor nuevo se pide por issue. El modelo puede ayudar a REDACTAR una norma (disparadores, casos borde), nunca ejecutarla.
+
+21. «ACEPTAR TODAS» PARA LAS NORMAS MECÁNICAS. Propuesta: permitir «aceptar las N propuestas de la norma X en este capítulo» solo cuando el ejecutor es mecánico, después de mirar algunas; para las del modelo, no. Revisar 47 veces el mismo ¬ es el cansancio que convierte la aprobación en un sello de goma.
+
+22. LAS DECISIONES DE LA OBRA (el tercer nivel del corpus: grafías fijadas, glosario, equivalencias de un libro). Inclinación: que vivan con el proyecto y no en la base, porque son del libro (SC-16).
+
+23. PRIMERA TAREA CANDIDATA: VINCULAR CITAS (propuesta del 20/12, a partir de la beta de un alumno del seminario 2024). Encontrar en el texto las llamadas «Apellido (año)» y proponer `[@clave]`. Es elegir de una lista cerrada (las entradas del proyecto, desde MySQL), no inventar: la tarea donde mejor rinde un modelo. Una expresión regular encuentra las llamadas regulares; el modelo resuelve lo difuso (sin año, «el sociólogo francés», 1979a y 1979b, original y traducción, *et al.*, *apud*, *ibid.*). Pide una TERCERA ACCIÓN en el diff, «corregir» (elegir otra entrada de un combo ordenado por parecido), y que CADA TAREA DECLARE QUÉ MARCADO PUEDE TOCAR: esta solo agrega `[@…]` donde había una llamada en texto plano. Cierra con un control determinista (entradas sin citar, año o apellido que no coinciden). Banco gratis: l-DUEK ya tiene las citas vinculadas; quitar las claves y medir cuántas recupera.
+
+24. CONVERGENCIA DEL ANÁLISIS DE REFERENCIAS con el modelo de trabajo: hoy el usuario edita el prompt (`FPromptLLM`), y el modelo de trabajo dice que la editorial escribe normas, no prompts; hoy `m_LLM` habla el protocolo compatible con OpenAI, y la salida estructurada (JSON garantizado por esquema) pide el protocolo nativo de cada proveedor (campo `Protocolo=` del catálogo, ya previsto en las notas). Decidir si el análisis pasa a la pestaña o queda donde está con las mismas reglas.
+
+Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
 
 ---
 

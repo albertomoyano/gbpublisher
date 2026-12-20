@@ -101,6 +101,8 @@ Public Sub Form_Open()
   Dim bMint As Boolean
   Dim bCinnamon As Boolean
   Dim bX11 As Boolean
+  Dim sCodename As String
+  Dim sNombreSistema As String
   Dim sConfigPath As String
   Dim sIPSpath As String
   Dim hSettings As Settings
@@ -136,11 +138,14 @@ Public Sub Form_Open()
   sSesion = LCase(Trim(Env["XDG_SESSION_TYPE"]))
   sDesktop = LCase(Trim(Env["XDG_CURRENT_DESKTOP"]))
   sDistro = ""
+  sCodename = ""
+  sNombreSistema = ""
 
-  ' LEER NOMBRE DE LA DISTRIBUCIÓN DESDE /etc/os-release
+  ' LEER NOMBRE, BASE DE UBUNTU Y NOMBRE COMPLETO DESDE /etc/os-release
   If Exist("/etc/os-release") Then
     sOsRelease = File.Load("/etc/os-release")
     aLineas = Split(sOsRelease, Chr(10))
+    ' SIN Break: LAS TRES CLAVES NO TIENEN UN ORDEN FIJO EN EL ARCHIVO
     For Each sL In aLineas
       If sL Begins "NAME=" Then
         ' String.Mid Y String.LCase OPERAN EN CARACTERES, NO EN BYTES (SC-02 / RC-GM-12).
@@ -150,7 +155,13 @@ Public Sub Form_Open()
         ' Replace SE DEJA GLOBAL: String.Replace NO EXISTE, Y EL REEMPLAZO DE SUBSTRING
         ' ES SEGURO EN UTF-8 VÁLIDO CON AGUJAS ASCII.
         sDistro = String.LCase(Replace(Replace(String.Mid(sL, 6, String.Len(sL) - 5), Chr(34), ""), "'", ""))
-        Break
+      Else If sL Begins "UBUNTU_CODENAME=" Then
+        ' LA BASE DE UBUNTU DICE SI ES LA SERIE PROBADA: noble ES MINT 22 (SC-107,
+        ' EL MISMO CONTROL DEL INSTALADOR). EL NÚMERO DE MINT NO SIRVE: SALTA DE 22.3 A 27
+        sCodename = String.LCase(Replace(Replace(String.Mid(sL, 17, String.Len(sL) - 16), Chr(34), ""), "'", ""))
+      Else If sL Begins "PRETTY_NAME=" Then
+        ' SOLO PARA NOMBRAR EL SISTEMA EN EL AVISO (EJ.: «Linux Mint 22.3»)
+        sNombreSistema = Replace(Replace(String.Mid(sL, 13, String.Len(sL) - 12), Chr(34), ""), "'", "")
       Endif
     Next
   Endif
@@ -169,6 +180,19 @@ Public Sub Form_Open()
     m_Sonido.sonar("Warning")
     Message.Warning(sMensaje)
     ' NO HACE Quit — PERMITE CONTINUAR BAJO RESPONSABILIDAD DEL USUARIO
+  Endif
+
+  ' MINT CON OTRA BASE QUE noble: UNA VERSIÓN DE MINT TODAVÍA NO PROBADA, CASI
+  ' SIEMPRE PORQUE SE ACTUALIZÓ EL SISTEMA CON gbpublisher YA INSTALADO. EL
+  ' INSTALADOR NO LO VE (SOLO CORRE AL INSTALAR): POR ESO SE AVISA AL ARRANCAR.
+  ' AL MIGRAR, ESTE noble CAMBIA A MANO JUNTO CON EL DEL INSTALADOR (SC-107)
+  If bMint And sCodename <> "noble" Then
+    sMensaje = "gbpublisher todavía no fue probado en " & If(sNombreSistema <> "", sNombreSistema, "esta versión de Linux Mint") & "." & Chr(10) & Chr(10)
+    sMensaje &= "Está probado en Linux Mint 22 (se recomienda la 22.3), que tiene soporte hasta abril de 2029. La migración a la versión nueva de Linux Mint se hará más adelante, cuando esté probada." & Chr(10) & Chr(10)
+    sMensaje &= "Si actualizó el sistema con gbpublisher instalado, la instalación puede no funcionar bien. No hay soporte en esta versión."
+    m_Sonido.sonar("Warning")
+    Message.Warning(sMensaje)
+    ' NO HACE Quit, COMO EL AVISO ANTERIOR
   Endif
 
   ' --- 6. Asegurar que el archivo de configuración existe ---
@@ -415,6 +439,9 @@ Private Sub CargarTextoLegal()
     "<p>Esta aplicación está diseñada, desarrollada y probada exclusivamente para " &
     "<strong>Linux Mint con escritorio Cinnamon</strong>. Su correcto funcionamiento está " &
     "garantizado únicamente en esta plataforma.<br>" &
+    "Está probada en <strong>Linux Mint 22</strong> (se recomienda la 22.3, con soporte hasta abril " &
+    "de 2029). Las versiones más nuevas de Linux Mint todavía no fueron probadas: actualizar el " &
+    "sistema puede romper la instalación. La migración se hará más adelante, cuando esté probada.<br>" &
     "El desarrollo y las pruebas no contemplan otros escritorios de Linux ni distribuciones " &
     "derivadas. Si bien el software podría funcionar en sistemas similares, esto no está " &
     "garantizado ni soportado oficialmente.<br>" &

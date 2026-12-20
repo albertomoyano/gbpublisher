@@ -1,0 +1,167 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_PestanaIA
+' ------------------------------------------------------------------------------
+' DUEÑO DE LA PESTAÑA «IA» DE tsPrincipal (ÍNDICE 5). LOS HANDLERS DE FMain
+' SOLO DELEGAN ACÁ (PATRÓN MÓDULO-DUEÑO, COMO m_Notas).
+'
+' ESTADO: MAQUETA DE DISEÑO (20/12/2026). NO HABLA CON NINGÚN MODELO, NO LEE
+' LA BASE Y NO TOCA EL .md. LAS FILAS DE LA GRILLA SON EJEMPLOS FIJOS PARA VER
+' CÓMO SE LEE UNA PROPUESTA. EL DISEÑO Y LO PENDIENTE VIVEN EN SC-129.
+'
+' PRINCIPIO (SC-129): EL MODELO PROPONE, GBPUBLISHER EJECUTA, EL USUARIO
+' DECIDE. TRES TIPOS DE RESULTADO, UNO POR SOLAPA:
+'   Cambios  — PROPUESTAS CON DIFF POR PALABRA (SCRIPT O MODELO)
+'   Informe  — LO QUE DECIDE EL AUTOR (MULETILLAS, ESTRUCTURA, BIBLIOGRAFÍA)
+'   Consulta — UNA RESPUESTA EN TEXTO QUE NO CAMBIA NADA
+' ==============================================================================
+
+' COLUMNAS DE LA GRILLA DE PROPUESTAS (GV-58: CONTEO FIJO)
+Private Const COLUMNAS As Integer = 5
+Private Const COL_ESTADO As Integer = 0
+Private Const COL_NORMA As Integer = 1
+Private Const COL_ORIGEN As Integer = 2
+Private Const COL_TEXTO As Integer = 3
+Private Const COL_PROPUESTA As Integer = 4
+
+' MOTIVO DE CADA FILA DE EJEMPLO (MISMO ÍNDICE QUE LA GRILLA)
+Private $aMotivos As New String[]
+
+' ============================================
+' Función   : InicializarTab
+' Propósito : Arma la pestaña «IA» en su estado de maqueta: semáforo apagado,
+'             tareas y alcances de ejemplo, grilla con tres propuestas de
+'             muestra y textos de ejemplo en Informe y Consulta
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub InicializarTab()
+
+  ' --- 1. SEMÁFORO: LO QUE SE PUEDE Y LO QUE SE DEBE, LOS DOS APAGADOS (SC-129) ---
+  FMain.lblSemaforoIA.Text = "IA apagada: sin hardware local ni credenciales"
+  FMain.lblPermisoProyectoIA.Text = "Proyecto: no admite modelo externo"
+
+  ' --- 2. TAREAS Y ALCANCES DE EJEMPLO ---
+  ' CADA TAREA DECLARA SU PROMPT, SUS NORMAS, LO QUE PUEDE TOCAR Y SUS ZONAS PROHIBIDAS
+  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Normalizar siglas", "Nombres de persona", "Normas mecánicas (espacio fijo, abreviaturas)", "Muletillas y ecos (informe)", "Triaje de ortografía y estilo"]
+  FMain.cmbTareaIA.Index = 0
+  FMain.cmbAlcanceIA.List = ["Selección", "Archivo abierto", "Todo el libro"]
+  FMain.cmbAlcanceIA.Index = 1
+
+  ' --- 3. LO QUE SALE: SE MUESTRA ANTES DE EJECUTAR (SALIDAS APROBADAS) ---
+  FMain.lblSalidaIA.Text = " Sale: nada (sin modelo elegido)"
+
+  ' --- 4. GRILLA DE PROPUESTAS CON TRES FILAS DE MUESTRA ---
+  DisenarGrid()
+  CargarEjemplos()
+
+  ' --- 5. INFORME Y CONSULTA DE MUESTRA ---
+  FMain.txaInformeIA.RichText = "<b>Informe para el autor (ejemplo)</b><br><br>" &
+    "<b>Muletillas</b>: «en este sentido» aparece 41 veces (12 en el cap. 3).<br>" &
+    "<b>Bibliografía faltante</b>: Pérez (2019) no está en la lista; hay un Pérez (2018).<br><br>" &
+    "<i>El autor decide; lo que decida pasa a ser decisión de la obra.</i>"
+  FMain.txaRespuestaIA.RichText = "<i>Acá llega la respuesta del modelo. No cambia nada del .md.</i>"
+
+  ' --- 6. LÍNEA DE ESTADO ---
+  FMain.lblEstadoIA.Text = "Maqueta de diseño: los botones todavía no hacen nada"
+
+End
+
+' ============================================
+' Función   : MostrarPropuesta
+' Propósito : Muestra en el visor el diff por palabra de la propuesta elegida
+'             y su motivo (la norma que la justifica)
+' Parámetros: iFila As Integer — fila de gvPropuestasIA
+' Retorna   : nada
+' ============================================
+Public Sub MostrarPropuesta(iFila As Integer)
+
+  Dim sAntes As String
+  Dim sDespues As String
+
+  ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA ---
+  If iFila < 0 Or iFila >= FMain.gvPropuestasIA.Rows.Count Then Return
+
+  ' --- 2. DIFF POR PALABRA: ROJO TACHADO LO QUE SALE, VERDE LO QUE ENTRA ---
+  ' EL COLOR VA POR HTML (RichText), COMO EN EL VISOR XML (SC-15)
+  sAntes = FMain.gvPropuestasIA[iFila, COL_TEXTO].Text
+  sDespues = FMain.gvPropuestasIA[iFila, COL_PROPUESTA].Text
+  FMain.txaDiffIA.RichText = "…según el texto del capítulo, " &
+    "<span style='background-color:#ffd7d7; text-decoration:line-through'>" & sAntes & "</span> " &
+    "<span style='background-color:#d7f5d7'>" & sDespues & "</span>" &
+    " y el resto del párrafo…"
+
+  ' --- 3. MOTIVO: LA NORMA QUE LO JUSTIFICA ---
+  FMain.lblMotivoIA.Text = " " & $aMotivos[iFila]
+
+  ' --- 4. «TODA LA NORMA» SOLO PARA NORMAS MECÁNICAS (SC-129) ---
+  FMain.btnAceptarNormaIA.Enabled = (FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = "script")
+
+End
+
+' ============================================
+' Función   : DisenarGrid
+' Propósito : Columnas, títulos y anchos de gvPropuestasIA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub DisenarGrid()
+
+  With FMain.gvPropuestasIA
+    .Header = GridView.Horizontal
+    .Grid = True
+    .Columns.Count = COLUMNAS
+    .Columns[COL_ESTADO].Title = "Estado"
+    .Columns[COL_ESTADO].Width = 80
+    .Columns[COL_NORMA].Title = "Norma"
+    .Columns[COL_NORMA].Width = 150
+    .Columns[COL_ORIGEN].Title = "Origen"
+    .Columns[COL_ORIGEN].Width = 60
+    .Columns[COL_TEXTO].Title = "Texto"
+    .Columns[COL_TEXTO].Width = 140
+    .Columns[COL_PROPUESTA].Title = "Propuesta"
+    .Columns[COL_PROPUESTA].Width = 180
+  End With
+
+End
+
+' ============================================
+' Función   : CargarEjemplos
+' Propósito : Tres propuestas de muestra: una mecánica (script), una de
+'             criterio con dato a verificar y un vínculo con la bibliografía
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarEjemplos()
+
+  ' --- 1. FILAS (EJEMPLOS FIJOS DE LA MAQUETA) ---
+  FMain.gvPropuestasIA.Rows.Count = 3
+  CargarFila(0, "pendiente", "Espacio fijo (SC-68)", "script", "siglo XX", "siglo¬XX")
+  CargarFila(1, "pendiente", "Nombres de persona", "modelo", "Edward P. Thompson", "Edward Palmer Thompson [verificar]")
+  CargarFila(2, "pendiente", "Vincular cita", "modelo", "Thompson (1963)", "[@thompson1963]")
+
+  ' --- 2. MOTIVOS ---
+  $aMotivos.Clear()
+  $aMotivos.Add("Norma mecánica: el siglo va unido a su número. La aplicó un script, no el modelo.")
+  $aMotivos.Add("Norma de la casa: nunca la inicial. El dato «Palmer» no tiene fuente en la obra: llega a verificar.")
+  $aMotivos.Add("Única entrada de la bibliografía con Thompson y 1963.")
+
+End
+
+' ============================================
+' Función   : CargarFila
+' Propósito : Escribe una fila de gvPropuestasIA
+' Parámetros: iFila As Integer — fila; sEstado, sNorma, sOrigen, sTexto,
+'             sPropuesta As String — una celda cada uno
+' Retorna   : nada
+' ============================================
+Private Sub CargarFila(iFila As Integer, sEstado As String, sNorma As String, sOrigen As String, sTexto As String, sPropuesta As String)
+
+  FMain.gvPropuestasIA[iFila, COL_ESTADO].Text = sEstado
+  FMain.gvPropuestasIA[iFila, COL_NORMA].Text = sNorma
+  FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = sOrigen
+  FMain.gvPropuestasIA[iFila, COL_TEXTO].Text = sTexto
+  FMain.gvPropuestasIA[iFila, COL_PROPUESTA].Text = sPropuesta
+
+End
