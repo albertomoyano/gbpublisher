@@ -3,6 +3,9 @@
 > [!IMPORTANT]
 > If you are considering installing gbpublisher on your computer, first read **[LEER-INSTALADOR.md](LEER-INSTALADOR.md)** (in Spanish).
 
+> [!WARNING]
+> **gbpublisher has not been tested on Linux Mint 27 yet.** Do not upgrade your system: moving to Mint 27 may break the installation. Linux Mint 22.3 is supported until April 2029, so there is no rush: the migration will come later, once it has been tested, and it will be announced here.
+
 **gbpublisher** is an editorial production system for academic books and scholarly journals. It takes the work from the manuscript to the final outputs —PDF, EPUB, HTML and the XML files required by indexing services— from a single canonical XML source: DocBook 5 for books and JATS 1.4 for journals.
 
 It is a desktop application for GNU/Linux with a client-server architecture. The editorial team works on a shared MySQL database, even when each person works from home. It is meant for the people who produce the book or the journal (editing, proofreading, layout and coordination); it is not designed for authors.
@@ -73,7 +76,7 @@ This approach ensures reproducibility, traceability and full portability of the 
 
 ## System requirements
 
-- **Linux Mint with the Cinnamon desktop** (the only supported platform)
+- **Linux Mint 22 with the Cinnamon desktop** (the only supported platform; 22.3 recommended). Linux Mint 27 has not been tested yet.
 - **X11 display server**
 - Gambas 3.22 with Qt 6 (installed by the `.deb` package)
 - MySQL 8

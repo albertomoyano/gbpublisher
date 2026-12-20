@@ -17,7 +17,7 @@ Este documento explica:
 
 Necesita:
 
-- **Linux Mint 22 con escritorio Cinnamon.** Es la única plataforma soportada. Linux Mint 23 todavía no fue probado: si su computadora tiene Mint 23, el instalador se detiene y se lo dice.
+- **Linux Mint 22 con escritorio Cinnamon.** Es la única plataforma soportada. Linux Mint 27 todavía no fue probado: si su computadora tiene Mint 27, el instalador se detiene y se lo dice. Si ya tiene Mint 22, no actualice a Mint 27: puede romper la instalación de gbpublisher. Linux Mint 22.3 tiene soporte hasta abril de 2029; la migración se hará más adelante, cuando esté probada.
 - **Conexión a internet sin límite de datos.** Se descargan varios gigabytes: el instalador incluye TeX Live completo, el sistema de composición tipográfica. No lo haga con los datos del celular.
 - **Tiempo.** Según su conexión, la instalación puede llevar más de una hora. No hace falta mirarla, pero no cierre la ventana ni apague la computadora mientras trabaja.
 - **Espacio en disco.** El instalador controla el espacio libre antes de empezar y le dice cuánto falta, si falta.

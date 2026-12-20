@@ -6279,7 +6279,7 @@ La generación de la contraseña y la escritura del archivo pasan a dos funcione
 
 ### SC-107 — El instalador: instalador.sh versionado contra el .deb, sin sudo y con pkexec, para usuarios sin formación técnica que instalan solos
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Linux Mint 22 (Ubuntu 24.04) y 23 (Ubuntu 26.04) / openSUSE Build Service home:gambas:stable / MySQL 8.0 y 8.4 / pkexec · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Linux Mint 22 (Ubuntu 24.04) y 27 (Ubuntu 26.04) / openSUSE Build Service home:gambas:stable / MySQL 8.0 y 8.4 / pkexec · **Verificado:** 2026-11
 
 DECISIONES CERRADAS (Alberto, del 20/11 al 25/11/2026), después de discutir las fricciones. Falta implementarlo.
 
@@ -6307,7 +6307,7 @@ CÓMO LLEGA Y CÓMO SE EJECUTA
 LO QUE HACE
 
 1. **Controles previos, sin tocar nada:**
-   - sistema (Mint 22; Mint 23 cuando esté probado);
+   - sistema (Mint 22; Mint 27 cuando esté probado);
    - espacio en disco;
    - conexión y respuesta de cada sitio de descarga;
    - MariaDB, que frena (GV-209).
@@ -6338,9 +6338,15 @@ REGISTRO Y SOPORTE
 - **Soporte:** un formulario de issues en GitHub (`.github/ISSUE_TEMPLATE`). Tener cuenta de GitHub es condición (decisión de Alberto). Ante un error, el instalador da el enlace al formulario ya cargado (versión, sistema y paso) y pide adjuntar el registro.
 - **Cómo crear la cuenta y reportar** lo explica un artículo del blog de Estudio 2A, al que remite `LEER-INSTALADOR.md`.
 
-MINT 23
+MINT 27
 
-Sale en diciembre de 2026, sobre Ubuntu 26.04.
+Salió el 19/12/2026, sobre Ubuntu 26.04. La numeración salta de 22.3 a 27: no hubo Mint 23. Por eso el control es la base de Ubuntu (`UBUNTU_CODENAME=noble`) y no el número de Mint.
+
+DECIDIDO (Alberto, 20/12/2026): no se migra todavía. Linux Mint 22.3 tiene soporte hasta abril de 2029 y los cambios de Mint 27 afectan poco a gbpublisher: se migra a su debido tiempo, después de la tanda de pruebas. Mientras tanto se avisa en tres lugares:
+- `README.md` y `README.en.md`: un aviso arriba (no actualizar a Mint 27, porque 22.3 tiene soporte hasta 2029) y la versión en los requisitos.
+- `LEER-INSTALADOR.md`: Mint 27 sin probar y el pedido de no actualizar.
+- La aplicación: `FAvisoLegal.Form_Open` (apartado 5) lee `UBUNTU_CODENAME` y `PRETTY_NAME` de `/etc/os-release` y, si es Mint con otra base que `noble`, muestra un aviso que no bloquea. Cubre a quien actualiza el sistema con gbpublisher instalado, que el instalador no ve. El texto de alcance del aviso legal nombra Mint 22.
+Al migrar, el `noble` del instalador y el de `FAvisoLegal` cambian juntos, a mano: la migración es una decisión explícita.
 
 - **MySQL 8.4:** Ubuntu 26.04 trae la serie 8.4 (`mysql-server` 8.4.8 en la base).
   - Medido en el contenedor: `app_user` ya usa `caching_sha2_password`, el método que la 8.4 usa por defecto.
@@ -6525,7 +6531,7 @@ Otras dos instalaciones de esa mañana, en máquinas que ya tenían TeX Live y G
 
 MINIMO_GB_NUEVA = 14 está en la plantilla: llega a los usuarios con la próxima versión o con publicar.sh --revision 1.
 
-Después: el artículo del blog sobre la cuenta de GitHub, cuyo enlace reemplaza @ENLACE_ARTICULO_GITHUB@ en LEER-INSTALADOR.md; la etiqueta «instalador» en el repositorio; la tanda de Mint 23; la instalación con servidor, documentada aparte (Eduvim).
+Después: el artículo del blog sobre la cuenta de GitHub, cuyo enlace reemplaza @ENLACE_ARTICULO_GITHUB@ en LEER-INSTALADOR.md; la etiqueta «instalador» en el repositorio; la tanda de Mint 27; la instalación con servidor, documentada aparte (Eduvim).
 
 ### SC-108 — Crossref para libros: el XML de depósito desde el canónico y la base, con el DOI del libro obligatorio y el registro manual del depósito
 
