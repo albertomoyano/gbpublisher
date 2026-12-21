@@ -21,7 +21,7 @@
 --               QUE NO ES eq- CON LETRAS, CIFRAS O GUIONES, CLASES EN EL
 --               CORCHETE, O ALGO DISTINTO DE UNA SOLA FÓRMULA EN BLOQUE.
 --               LAS MISMAS REGLAS QUE formula.lua EN EL LIBRO.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : EN LA CADENA DE REVISTAS, DESPUÉS DE espacio-fijo Y ANTES
 --               DE TODO FILTRO QUE SERIALICE (cite-to-xref, cuadro-armar).
 -- ============================================================

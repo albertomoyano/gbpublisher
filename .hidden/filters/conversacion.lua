@@ -38,7 +38,7 @@
 --               QUE NO ESTÁ EN LA TABLA, O NINGUNO, DA P. Y R.
 --               EL LIBRO NO LA NECESITA: SIN quien NO HAY <label> Y LA
 --               HOJA PONE LA ETIQUETA (defaultlabel="qanda").
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : REVISTA, DESPUÉS DE unwrap-structural-divs.lua Y DE
 --               recuadros.lua, ANTES DE cite-to-xref.lua. LIBRO, ANTES
 --               DE fenced-divs-to-elements-db.lua. ODT, EN CUALQUIER

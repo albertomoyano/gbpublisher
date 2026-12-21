@@ -70,7 +70,7 @@
       gbCodigo \gbPieCodigo (contrato 11) — programlisting y el
                       listado, coloreados por colorear_codigo.sh (SC-42)
       \index (imakeidx) \gbIndNota \gbIndPrincipal (contrato 18)
-      \gbextranjero, \gbSiglasInicio, \gbSiglaMedir y gbsiglas (contrato 19)
+      \gbextranjero (contrato 19), gbsiglas y \gbSiglaSep (contrato 25)
       gbglosario, \gbGlosarioLetra, \gbGlosarioAncla, \gbGlosarioTermino,
       \gbGlosarioSep, \gbGlosarioVease y \gbGlosarioRemite (contrato 20) —
                       índices onomástico y de conceptos (SC-77)
@@ -622,27 +622,19 @@
     <xsl:text>}</xsl:text>
   </xsl:template>
 
-  <!-- LA LISTA DE SIGLAS DEL LIBRO (1.18.0, CONTRATO 19). LA ESCRIBE  -->
+  <!-- LA LISTA DE SIGLAS DEL LIBRO (1.18.0, CONTRATO 25). LA ESCRIBE  -->
   <!-- generar_canonicos_capitulos.sh (procesar_lista_siglas) EN LA    -->
   <!-- PIEZA lista_abreviaturas: UN <glossentry> POR SIGLA, EN ORDEN.   -->
-  <!-- DOS COLUMNAS ALINEADAS (DECISIÓN DE ALBERTO, 31/10): LA PRIMERA  -->
-  <!-- MIDE LO QUE LA SIGLA MÁS ANCHA, QUE SE MIDE EN LaTeX CON          -->
-  <!-- \gbSiglaMedir ANTES DE ABRIR EL ENTORNO: CONTAR LETRAS NO SIRVE  -->
-  <!-- (MMM Y III NO MIDEN LO MISMO).                                   -->
+  <!-- PÁRRAFO FRANCÉS CON RAYA, COMO EL GLOSARIO (DECISIÓN DE ALBERTO, -->
+  <!-- 21/12/2026): «SET – Sindicato de Empleados del Tabaco». LA SIGLA -->
+  <!-- VA COMO SE ESCRIBIÓ, SIN NEGRITA NI VERSALITAS.                   -->
   <xsl:template match="glosslist[@role = 'siglas']">
-    <xsl:text>&#10;\gbSiglasInicio&#10;</xsl:text>
+    <xsl:text>&#10;\begin{gbsiglas}&#10;</xsl:text>
     <xsl:for-each select="glossentry">
-      <xsl:text>\gbSiglaMedir{</xsl:text>
+      <!-- \item[] VACÍO: LA SIGLA ABRE EL PÁRRAFO, NO ES UNA ETIQUETA -->
+      <xsl:text>\item[]</xsl:text>
       <xsl:apply-templates select="glossterm/node()"/>
-      <xsl:text>}&#10;</xsl:text>
-    </xsl:for-each>
-    <xsl:text>\begin{gbsiglas}&#10;</xsl:text>
-    <xsl:for-each select="glossentry">
-      <!-- LA SIGLA NO TIENE [ NI ] (m_Siglas.AvisoEntrada): EL ARGUMENTO -->
-      <!-- OPCIONAL DE \item NO SE CORTA                                -->
-      <xsl:text>\item[</xsl:text>
-      <xsl:apply-templates select="glossterm/node()"/>
-      <xsl:text>] </xsl:text>
+      <xsl:text>\gbSiglaSep </xsl:text>
       <xsl:apply-templates select="glossdef/para/node()"/>
       <xsl:text>&#10;</xsl:text>
     </xsl:for-each>

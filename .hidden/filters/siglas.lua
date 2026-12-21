@@ -24,8 +24,11 @@
 --               PRIMER USO:
 --                 Organización Mundial de la Salud
 --                 (<acronym xlink:title="Organización Mundial de la Salud">OMS</acronym>)
---               CON idioma, EL DESARROLLO VA EN
+--               CON UN idioma DISTINTO DEL DE LA PIEZA (-M gb-idioma-pieza),
+--               EL DESARROLLO VA EN
 --                 <foreignphrase xml:lang="en">…</foreignphrase>
+--               UNA SIGLA DEL CATÁLOGO CON «es» EN UNA PIEZA EN CASTELLANO
+--               NO ES EXTRANJERA: VA EN REDONDA (21/12/2026)
 --               (LAS HOJAS DE SALIDA LO PONEN EN CURSIVA; LA SIGLA, NUNCA).
 --               USOS SIGUIENTES: SOLO EL <acronym>.
 --               AL FINAL DE LA PIEZA, UNA HUELLA POR SIGLA USADA:
@@ -34,7 +37,7 @@
 --               EL CATÁLOGO, vigencia_canonico (engine/comun.sh) DA EL
 --               CANÓNICO POR DESACTUALIZADO (SC-75). LA FORMA —clave PRIMERO,
 --               sha1 DESPUÉS, COMILLAS DOBLES— ES LA QUE ESA FUNCIÓN ESPERA.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : SOLO EN LA CADENA DEL LIBRO (LAS REVISTAS NO TIENEN SIGLAS),
 --               DESPUÉS DE indice.lua Y ANTES DE cite-to-biblioref-db.lua,
 --               QUE SERIALIZA LAS NOTAS CON pandoc.write: UNA MARCA QUE
@@ -98,6 +101,9 @@ local tPorClave = {}
 local tClavesDeSigla = {}
 local bDatosLeidos = false
 local sRutaLeida = ''
+-- EL IDIOMA DE LA PIEZA (-M gb-idioma-pieza); VACÍO SI NO LLEGÓ: ENTONCES
+-- TODA SIGLA CON IDIOMA SE TRATA COMO EXTRANJERA, COMO ANTES
+local sIdiomaPieza = ''
 
 -- LAS YA USADAS EN ESTA PIEZA (PRIMER USO) Y EL ORDEN, PARA LAS HUELLAS
 local tUsadas = {}
@@ -152,6 +158,26 @@ local function xml(s)
 end
 
 -- ============================================
+-- Función   : extranjera
+-- Propósito : Responde si el desarrollo de una sigla va como extranjero:
+--             tiene idioma y su lengua no es la de la pieza. Se compara la
+--             lengua (la primera subetiqueta, sin mayúsculas): «es» y
+--             «es-AR» son la misma. LA MISMA REGLA EN
+--             generar_canonicos_capitulos.sh (sigla_extranjera)
+-- Parámetros: sIdioma As String — el idioma de la sigla; vacío si no tiene
+-- Retorna   : Boolean
+-- ============================================
+local function extranjera(sIdioma)
+  local sLengua, sLenguaPieza
+
+  if sIdioma == '' then return false end
+  if sIdiomaPieza == '' then return true end
+  sLengua = sIdioma:lower():match('^[^-]+')
+  sLenguaPieza = sIdiomaPieza:lower():match('^[^-]+')
+  return sLengua ~= sLenguaPieza
+end
+
+-- ============================================
 -- Función   : campos
 -- Propósito : Parte una línea del .tsv en sus campos, conservando los vacíos
 -- Parámetros: sLinea As String
@@ -193,6 +219,7 @@ local function leer_datos(meta)
     fallar('Falta -M gb-proyecto: sin él no se encuentran las siglas del libro.', true)
   end
   sRutaLeida = sProyecto:gsub('/+$', '') .. '/' .. RUTA_SIGLAS
+  sIdiomaPieza = meta['gb-idioma-pieza'] and pandoc.utils.stringify(meta['gb-idioma-pieza']) or ''
 
   -- --- 2. EL ARCHIVO ---
   hArchivo = io.open(sRutaLeida, 'r')
@@ -454,14 +481,14 @@ local function primer_uso(oSpan, oSigla, aLista, iPos)
   -- CON IDIOMA YA SALE EN CURSIVA: UNA CURSIVA QUE LO ENVUELVE ENTERO SE
   -- INVERTIRÍA (\emph DENTRO DE \emph). LA CONTROLA TAMBIÉN
   -- m_Siglas.AvisoIdioma AL GRABAR; ACÁ, LO GRABADO ANTES
-  if oSigla.idioma ~= '' and sDesarrollo:match('^%*[^*]+%*$') then
+  if extranjera(oSigla.idioma) and sDesarrollo:match('^%*[^*]+%*$') then
     fallar('«' .. oSigla.sigla .. '» tiene idioma y el desarrollo entre ' ..
            'asteriscos: con idioma ya sale en cursiva y así saldría en ' ..
            'redonda. Sacá los asteriscos en Siglas, en el catálogo.', true)
   end
   aDesarrollo = desarrollo_inlines(sDesarrollo)
   aSalida = pandoc.Inlines({})
-  if oSigla.idioma ~= '' then
+  if extranjera(oSigla.idioma) then
     aSalida:insert(pandoc.RawInline('docbook',
       '<foreignphrase xml:lang="' .. xml(oSigla.idioma) .. '">'))
     aSalida:extend(aDesarrollo)

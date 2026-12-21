@@ -431,16 +431,19 @@
     </abbr>
   </xsl:template>
   <!-- LA LISTA DE SIGLAS DEL LIBRO (1.18.0): LA ESCRIBE
-       generar_canonicos_capitulos.sh EN LA PIEZA lista_abreviaturas. UNA
-       LISTA DE DEFINICIONES EN DOS COLUMNAS (gbpublisher-epub-libro.css,
-       dl.siglas). -->
+       generar_canonicos_capitulos.sh EN LA PIEZA lista_abreviaturas.
+       PÁRRAFO FRANCÉS CON RAYA, COMO EL PDF Y EL GLOSARIO (DECISIÓN DE
+       ALBERTO, 21/12/2026; gbpublisher-epub-libro.css, .siglas-entrada): «SET – Sindicato
+       de Empleados del Tabaco». EL SEPARADOR ES EL DEL GLOSARIO: SEMIRRAYA
+       ENTRE ESPACIOS, EL PRIMERO DURO -->
   <xsl:template match="db:glosslist[@role = 'siglas'] | glosslist[@role = 'siglas']">
-    <dl class="siglas">
+    <div class="siglas">
       <xsl:for-each select="db:glossentry | glossentry">
-        <dt><xsl:apply-templates select="db:glossterm/node() | glossterm/node()"/></dt>
-        <dd><xsl:apply-templates select="db:glossdef/db:para/node() | glossdef/para/node()"/></dd>
+        <p class="siglas-entrada"><xsl:apply-templates select="db:glossterm/node() | glossterm/node()"/>
+          <xsl:text>&#160;– </xsl:text>
+          <xsl:apply-templates select="db:glossdef/db:para/node() | glossdef/para/node()"/></p>
       </xsl:for-each>
-    </dl>
+    </div>
   </xsl:template>
   <!-- EL GLOSARIO DEL LIBRO (1.18.0). LO ARMA glosario.lua: UNA
        <glossdiv> POR LETRA, CON SUS <glossentry> ORDENADAS. PÁRRAFO

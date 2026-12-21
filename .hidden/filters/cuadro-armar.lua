@@ -23,7 +23,7 @@
 --               (orient="land", orientation="landscape"). LAS CELDAS UNIDAS:
 --               namest/nameend/morerows (CALS), colspan/rowspan (JATS). LA COLUMNA DE CIFRAS VA ALINEADA POR EL
 --               PUNTO (align="char" char=".").
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : DESPUÉS DE LOS FILTROS QUE TRADUCEN EL CONTENIDO (cifras,
 --               volada, LAS CITAS). LIBRO: JUSTO ANTES DE
 --               fenced-divs-to-elements-db.lua, QUE SERIALIZA LOS BLOQUES

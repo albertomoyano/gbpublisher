@@ -12,7 +12,7 @@
 --               [/recuadro]: # ()         [/recuadrob]: # ()
 --               :::                       :::
 --               EN REVISTAS, CON .fullwidth: ::: {.recuadro .fullwidth}
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : DESPUÉS DE dos-partes.lua (QUE PARTE EL recuadrob) Y,
 --               EN REVISTA, DESPUÉS DE unwrap-structural-divs.lua.
 --               ANTES DE cite-to-xref.lua Y fenced-divs-to-elements-db.lua.

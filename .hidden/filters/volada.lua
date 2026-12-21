@@ -14,7 +14,7 @@
 --               \es@orddot): EL CANÓNICO DICE LO MISMO QUE EL PDF.
 --               docbook-to-latex.xsl Y jats-to-latex.xsl LO VUELVEN A
 --               \sptext{o} (SC-62).
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : ANTES DE TODO FILTRO QUE SERIALICE CON pandoc.write: LIBRO,
 --               SEGUNDO, DESPUÉS DE guillemets Y ANTES DE cite-to-biblioref-db
 --               (SERIALIZA LAS NOTAS); REVISTA, DESPUÉS DE alinear.lua Y ANTES

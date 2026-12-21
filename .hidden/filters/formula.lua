@@ -26,7 +26,7 @@
 -- ALCANCE     : TODA Math, TAMBIÉN EN NOTAS Y CUADROS. EL VIEJO BLOQUE
 --               ::: {.formula #eq-…} FRENA CON UN MENSAJE: CORTABA EL
 --               PÁRRAFO Y SU <equation> NO TENÍA EL TeX.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : EN LA CADENA DEL LIBRO, DESPUÉS DE cuadro-leer (QUE TRAE
 --               EL TEXTO DEL CUADRO) Y ANTES DE TODO FILTRO QUE
 --               SERIALICE: cite-to-biblioref-db ESCRIBE LAS NOTAS CON

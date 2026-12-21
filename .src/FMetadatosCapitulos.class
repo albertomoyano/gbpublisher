@@ -17,6 +17,8 @@
 '    iAutorCreditActual    id del autor activo para taxonomia_credit (futuro)
 '    $bCargandoRol         True MIENTRAS EL CÓDIGO PONE EL ROL EN cmbRolAutor:
 '                          EL _Click NO LO TOMA COMO UNA ELECCIÓN DEL USUARIO
+'    $aTiposCombo          array paralelo al ComboBox tipo_capitulo: el valor
+'                          del ENUM de cada etiqueta que se ve
 
 Private bCierrePermitido As Boolean
 Private iCapituloActual As Integer = 0
@@ -25,6 +27,12 @@ Private aIdsParte As New Integer[]
 Private aIdsAutores As New Integer[]
 Private iAutorCreditActual As Integer = 0
 Private $bCargandoRol As Boolean
+Private $aTiposCombo As New String[]
+
+' LA AYUDA DEL NOMBRE CUANDO LA PIEZA TIENE .md (LA DEL .form)
+Private Const AYUDA_NOMBRE_CON_MD As String = "Nombre del archivo .md sin extensión"
+Private Const AYUDA_NOMBRE_SIGLAS As String = "Sin .md: escribí el nombre, por ejemplo fm-04-SIGLAS"
+Private Const AYUDA_NOMBRE_SIN_MD As String = "Sin .md: escribí el nombre, por ejemplo bm-NN-NOMBRE"
 
 ' ============================================
 ' Función   : Form_Show
@@ -125,23 +133,19 @@ End
 ' ════════════════════════════════════════════════════════════════════════════
 Private Sub CargarComboBoxes()
 
-  ' --- 1. TIPO DE CAPÍTULO (27 VALORES DEL ENUM) ---
-  ' "conclusiones" UBICADO DESPUÉS DE "capitulo" Y ANTES DE "epilogo":
-  ' ORDEN NATURAL DE APARICIÓN EN UN LIBRO ACADÉMICO.
-  ' LOS TRES ÍNDICES: onomastico Y concepto LOS CARGA EL EDITOR CON
-  ' \index[nombre]{}; autores LO LLENA biblatex CON indexing=true.
+  Dim sTipo As String
+
+  ' --- 1. TIPO DE CAPÍTULO: SE VE LA ETIQUETA, SE GUARDA EL VALOR ---
+  ' LOS VALORES Y SU ORDEN SON DE m_PiezasLibro.TiposDePieza; LO QUE VE EL
+  ' EDITOR, DE EtiquetaDeTipo («Lista de siglas» Y NO «lista_abreviaturas»).
+  ' EL VALOR DE CADA FILA QUEDA EN $aTiposCombo
   tipo_capitulo.Clear()
-  ' LAS TRES PRIMERAS VAN DELANTE: PORTADILLA, PORTADA Y CRÉDITOS (SC-25)
-  tipo_capitulo.List = ["portadilla", "portada", "creditos",
-    "prologo", "prefacio", "presentacion", "palabras_preliminares",
-    "introduccion", "dedicatoria", "agradecimientos", "nota_traductor",
-    "nota_editor", "lista_figuras", "lista_tablas", "lista_abreviaturas",
-    "capitulo", "conclusiones", "epilogo", "posfacio", "post_scriptum",
-    "apendice", "glosario", "bibliografia", "sobre_autores",
-    "cronologia", "indice_onomastico", "indice_concepto", "indice_autores",
-    "colofon", "otro"]
+  $aTiposCombo = m_PiezasLibro.TiposDePieza()
+  For Each sTipo In $aTiposCombo
+    tipo_capitulo.Add(m_PiezasLibro.EtiquetaDeTipo(sTipo))
+  Next
   tipo_capitulo.ReadOnly = True
-  tipo_capitulo.Text = "capitulo"
+  ElegirTipo("capitulo")
 
   ' --- 2. (EL DEPÓSITO EN CROSSREF ES DEL LIBRO: FMetadatosLibro, 2.3.0) ---
 
@@ -589,7 +593,7 @@ Private Sub LimpiarFormulario()
 
   ' --- TÍTULOS ---
   nombre_archivo.Clear()
-  tipo_capitulo.Text = "capitulo"
+  ElegirTipo("capitulo")
   tipo_capitulo_otro.Clear()
   titulo_capitulo.Clear()
   subtitulo.Clear()
@@ -793,6 +797,104 @@ Public Sub SeleccionarPartePorId(iId As Integer)
   Next
   ' SI NO SE ENCONTRÓ, "(sin parte)" ES EL DEFAULT
   id_parte.Index = 0
+
+End
+
+' ============================================
+' Función   : ElegirTipo
+' Propósito : Poner el ComboBox tipo_capitulo en la etiqueta del valor del
+'             ENUM recibido y acomodar la ficha a ese tipo
+' Parámetros: sTipo As String — capitulos.tipo_capitulo
+' Retorna   : nada
+' ============================================
+Public Sub ElegirTipo(sTipo As String)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iPos As Integer
+  Dim sValor As String
+
+  ' --- 2. SIN VALOR, EL DEFAULT DE LA COLUMNA ---
+  sValor = Trim(sTipo)
+  If sValor = "" Then sValor = "capitulo"
+
+  ' --- 3. BUSCAR EL VALOR ENTRE LOS DEL COMBO ---
+  iPos = $aTiposCombo.Find(sValor)
+
+  ' --- 4. UN VALOR QUE LA LISTA NO TIENE SE AGREGA COMO ESTÁ ---
+  ' ASÍ SE GUARDA IGUAL QUE VINO, EN LUGAR DE CAMBIARSE EN SILENCIO POR EL
+  ' PRIMERO DE LA LISTA
+  If iPos < 0 Then
+    $aTiposCombo.Add(sValor)
+    tipo_capitulo.Add(m_PiezasLibro.EtiquetaDeTipo(sValor))
+    iPos = $aTiposCombo.Max
+  Endif
+
+  ' --- 5. ELEGIR Y ACOMODAR LA FICHA ---
+  tipo_capitulo.Index = iPos
+  AjustarSegunTipo()
+
+End
+
+' ============================================
+' Función   : TipoElegido
+' Propósito : El valor del ENUM que corresponde a la etiqueta elegida en
+'             el ComboBox tipo_capitulo. Es lo que se guarda en la base
+' Parámetros: ninguno
+' Retorna   : String — el valor; vacío si no hay nada elegido
+' ============================================
+Public Function TipoElegido() As String
+
+  ' EL ÍNDICE DEL COMBO Y EL DEL ARRAY PARALELO SON EL MISMO
+  If tipo_capitulo.Index < 0 Then Return ""
+  If tipo_capitulo.Index >= $aTiposCombo.Count Then Return ""
+  Return $aTiposCombo[tipo_capitulo.Index]
+
+End
+
+' ============================================
+' Función   : tipo_capitulo_Click
+' Propósito : Acomodar la ficha cuando el editor elige otro tipo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub tipo_capitulo_Click()
+
+  AjustarSegunTipo()
+
+End
+
+' ============================================
+' Función   : AjustarSegunTipo
+' Propósito : Acomodar la ficha al tipo elegido. Una pieza sin .md —las
+'             sin cuerpo y la lista de siglas— es una página lógica: el
+'             botón para elegir el archivo se apaga y la ayuda del nombre
+'             dice cómo escribirlo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub AjustarSegunTipo()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTipo As String
+  Dim bLlevaMD As Boolean
+
+  sTipo = TipoElegido()
+  bLlevaMD = m_PiezasLibro.LlevaMD(sTipo)
+
+  ' --- 2. EL BOTÓN DEL .md, SOLO SI LA PIEZA TIENE UNO ---
+  ' UNA PÁGINA LÓGICA NO TIENE ARCHIVO QUE ELEGIR: EL NOMBRE SE ESCRIBE Y LA
+  ' CAJA LA ACOMODA nombre_archivo_KeyRelease (SC-104)
+  btnSeleccionArchivo.Enabled = bLlevaMD
+
+  ' --- 3. LA AYUDA DEL NOMBRE ---
+  If bLlevaMD Then
+    nombre_archivo.Placeholder = AYUDA_NOMBRE_CON_MD
+  Else If sTipo = m_Siglas.TIPO_LISTA Then
+    ' LA LISTA DE SIGLAS VA DONDE DICE SU PREFIJO: fm- O bm- (SC-78)
+    nombre_archivo.Placeholder = AYUDA_NOMBRE_SIGLAS
+  Else
+    nombre_archivo.Placeholder = AYUDA_NOMBRE_SIN_MD
+  Endif
 
 End
 

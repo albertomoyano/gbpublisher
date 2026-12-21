@@ -19,7 +19,7 @@
 --                 recuadrob  .recuadro-barra (UN Para)
 --                            .recuadro-texto (UNO O MÁS Para)
 --               LOS FILTROS DE CADA SALIDA LEEN ESA FORMA.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : DESPUÉS DE LOS FILTROS DE COMILLAS Y ANTES DE
 --               cite-to-xref.lua (REVISTA), fenced-divs-to-elements-db.lua
 --               (LIBRO) Y epigrafe-odt.lua (ODT).

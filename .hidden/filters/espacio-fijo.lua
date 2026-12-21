@@ -19,8 +19,8 @@
 --               SUFIJO Y EL PREFIJO DE UNA CITA TAMBIÉN SE TRADUCEN.
 -- COMPAÑERO   : LAS ABREVIATURAS (pág. 22, cap. 3, n.º 5) NO LLEVAN
 --               MARCA: LAS RESUELVE EL LECTOR CON --abbreviations=
---               ~/.gbpublisher/filters/abreviaturas-espacio-fijo.txt
--- UBICACIÓN   : ~/.gbpublisher/filters/
+--               filters/abreviaturas-espacio-fijo.txt DE LOS RECURSOS
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : EN TODAS LAS CADENAS QUE PRODUCEN UNA SALIDA, DESPUÉS DE
 --               cuadro-leer.lua (QUE INSERTA EL CUADRO, CON SU TEXTO) Y
 --               ANTES DE CUALQUIER FILTRO QUE SERIALICE (cite-to-xref,

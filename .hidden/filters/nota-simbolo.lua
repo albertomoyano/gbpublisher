@@ -15,7 +15,7 @@
 --               …el texto…]]. cite-to-biblioref-db.lua, QUE SERIALIZA LAS
 --               NOTAS, LEE LA MARCA Y ESCRIBE <footnote label="ast">
 --               (DocBook 5.2: label ES NMTOKEN, Y «*» NO VALIDA, GV-191).
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : EN LA CADENA DEL LIBRO, DESPUÉS DE volada.lua Y ANTES DE
 --               corte-titulo.lua: UNA \\ DEL TEXTO DE LA NOTA NO ES UN
 --               CORTE DEL TÍTULO. ANTES DE cite-to-biblioref-db.lua, QUE

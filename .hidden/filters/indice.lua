@@ -22,7 +22,7 @@
 --               Y <seealso>. CLAVE DE ORDEN: @sortas DEL NIVEL.
 --               CADA indexterm LLEVA SU xml:id AUNQUE HOY NADA LO USE:
 --               DEJA ABIERTO UN ÍNDICE CON ENLACES EN EPUB Y HTML (SC-77).
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : SOLO EN LA CADENA DEL LIBRO (LAS REVISTAS NO USAN ÍNDICES,
 --               SC-77), DESPUÉS DE cifras.lua Y ANTES DE
 --               cite-to-biblioref-db.lua, QUE SERIALIZA LAS NOTAS CON

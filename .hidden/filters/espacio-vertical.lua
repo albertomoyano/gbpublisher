@@ -15,7 +15,7 @@
 --               LA FICHA LA TRADUCEN SOLO docbook-to-latex.xsl Y
 --               jats-to-latex.xsl. LAS HOJAS DE HTML Y EPUB NO
 --               ESCRIBEN NADA PARA UNA INSTRUCCIÓN DE PROCESAMIENTO.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : REVISTA, DESPUÉS DE unwrap-structural-divs.lua (LAS
 --               SECCIONES ESTRUCTURALES YA NO SON Div) Y ANTES DE
 --               cite-to-xref.lua. LIBRO, ANTES DE

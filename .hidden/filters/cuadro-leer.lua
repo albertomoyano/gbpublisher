@@ -19,7 +19,7 @@
 --               UNA CIFRA SOLA EN UNA CELDA DE UNA COLUMNA DE CIFRAS PASA A
 --               \num{…}, QUE TRADUCE DESPUÉS cifras.lua (SC-65).
 --               EL Div LO ESCRIBE EN XML cuadro-armar.lua.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : PRIMERO EN LAS TRES CADENAS: ASÍ EL CONTENIDO DEL CUADRO
 --               PASA POR TODOS LOS FILTROS (COMILLAS, VOLADA, CIFRAS, CITAS)
 --               COMO EL RESTO DEL TEXTO.

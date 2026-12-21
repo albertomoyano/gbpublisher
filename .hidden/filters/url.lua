@@ -26,7 +26,7 @@
 --               pandoc 3.1.3: «\url{https://a.org/a%20b} sigue.» PIERDE
 --               «sigue.»). ESE CASO FRENA ACÁ Y EN controles_md.lua. ADENTRO
 --               SE ADMITEN \% \# \& \_ \~, QUE PASAN A % # & _ ~.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : DESPUÉS DE LAS COMILLAS (UNA DIRECCIÓN ENTRE « » QUEDA
 --               ADENTRO DEL Quoted) Y ANTES DE TODO FILTRO QUE SERIALICE
 --               CON pandoc.write: LIBRO, DESPUÉS DE guillemets Y ANTES DE

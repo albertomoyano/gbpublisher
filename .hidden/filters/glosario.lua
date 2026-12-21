@@ -33,7 +33,7 @@
 -- ORDEN       : ALFABÉTICO, SIN DISTINGUIR MAYÚSCULAS NI TILDES; LA ñ VA
 --               DESPUÉS DE LA n. LOS SIGNOS DEL COMIENZO (« ¿ ¡ " ' ( *) NO
 --               CUENTAN. LAS CIFRAS VAN ANTES QUE LAS LETRAS, EN «0–9».
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : AL FINAL DE LA CADENA DEL LIBRO, DESPUÉS DE
 --               fenced-divs-to-elements-db.lua: LAS DEFINICIONES SE
 --               SERIALIZAN CON pandoc.write, Y LO QUE LLEVAN ADENTRO (CITAS,

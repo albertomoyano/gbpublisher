@@ -5,7 +5,7 @@
 --                SIN ESTE FILTRO, PANDOC --to jats LOS CONVIERTE
 --                EN <boxed-text>, CUANDO EL ELEMENTO JATS CORRECTO
 --                ES <sec> (O SIMPLEMENTE <p> SUELTOS EN BODY).
--- UBICACIÓN    : ~/.gbpublisher/filters/
+-- UBICACIÓN    : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER  : ANTES QUE LOS DEMÁS FILTROS EN GenerarBodyXML()
 -- ============================================================
 

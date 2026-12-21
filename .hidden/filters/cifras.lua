@@ -16,7 +16,7 @@
 --               SC-64: PUNTO DECIMAL, GRUPOS DE A TRES DESDE CINCO DÍGITOS,
 --               «× 10ⁿ», SIGNO MENOS, LA UNIDAD SEPARADA (SALVO EL GRADO) Y
 --               LA BARRA PARA \per. EL ESPACIO ES U+202F: NO CORTA LA LÍNEA.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : EN LAS TRES CADENAS, DESPUÉS DE corte-titulo.lua Y ANTES DE
 --               LOS FILTROS QUE SERIALIZAN (cite-to-biblioref-db.lua EN
 --               LIBRO, cite-to-xref.lua EN REVISTA).

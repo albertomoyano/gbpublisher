@@ -308,6 +308,23 @@ ensamblar_pieza() {
 }
 
 # ============================================================================
+# Función   : sigla_extranjera
+# Propósito : Responde si el desarrollo de una sigla va como extranjero: tiene
+#             idioma y su lengua no es la de la pieza (se compara la primera
+#             subetiqueta, sin mayúsculas: «es» y «es-AR» son la misma). LA
+#             MISMA REGLA QUE filters/siglas.lua (extranjera)
+# Parámetros: $1 el idioma de la sigla (vacío si no tiene)
+#             $2 el idioma de la pieza (vacío: toda sigla con idioma lo es)
+# Retorna   : 0 si es extranjera; 1 si no
+# ============================================================================
+sigla_extranjera() {
+    local lengua="${1,,}" lengua_pieza="${2,,}"
+    [[ -n "$lengua" ]] || return 1
+    [[ -n "$lengua_pieza" ]] || return 0
+    [[ "${lengua%%-*}" != "${lengua_pieza%%-*}" ]]
+}
+
+# ============================================================================
 # Función   : xml_desarrollo
 # Propósito : Un desarrollo del .tsv de siglas como contenido DocBook: escapa
 #             & < > y pasa la cursiva *…* a <emphasis>. Lo mismo que hace
@@ -406,12 +423,13 @@ procesar_lista_siglas() {
 
         # CON IDIOMA YA SALE EN CURSIVA: ENTRE ASTERISCOS SALDRÍA EN REDONDA
         # (LO CONTROLA m_Siglas.AvisoIdioma AL GRABAR; ACÁ, LO GRABADO ANTES)
-        if [[ -n "$idioma_sigla" && "$desarrollo" =~ ^\*[^*]+\*$ ]]; then
+        if sigla_extranjera "$idioma_sigla" "$idioma" && [[ "$desarrollo" =~ ^\*[^*]+\*$ ]]; then
             fallo "la sigla $clave tiene idioma y el desarrollo entre asteriscos: con idioma ya va en cursiva. Sacá los asteriscos en Siglas, en el catálogo"
             return 1
         fi
         contenido="$(xml_desarrollo "$desarrollo")"
-        if [[ -n "$idioma_sigla" ]]; then
+        # EN LA LENGUA DE LA LISTA NO ES EXTRANJERA: VA EN REDONDA (21/12/2026)
+        if sigla_extranjera "$idioma_sigla" "$idioma"; then
             if [[ ! "$idioma_sigla" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]+)*$ ]]; then
                 fallo "la sigla $clave tiene un idioma ilegible: «$idioma_sigla»"
                 return 1

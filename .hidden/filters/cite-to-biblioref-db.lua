@@ -1,4 +1,4 @@
--- ~/.gbpublisher/filters/cite-to-biblioref-db.lua
+-- filters/cite-to-biblioref-db.lua (RECURSOS, SC-11)
 -- =====================================================
 -- FILTRO LUA PARA PANDOC - CONVERSIÓN DE CITAS A DOCBOOK 5.2
 -- =====================================================

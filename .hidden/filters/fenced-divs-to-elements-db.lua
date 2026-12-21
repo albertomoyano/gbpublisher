@@ -1,4 +1,4 @@
--- ~/.gbpublisher/filters/fenced-divs-to-elements-db.lua
+-- filters/fenced-divs-to-elements-db.lua (RECURSOS, SC-11)
 -- =====================================================
 -- FILTRO LUA PARA PANDOC - FENCED DIVS A DOCBOOK 5.2
 -- =====================================================
@@ -403,11 +403,23 @@ function Div(el)
   -- DE SEPARACIÓN, Y EL TEXTO HACE QUE UN LECTOR SIN NUESTRAS HOJAS IGUAL
   -- MUESTRE EL CORTE. UN BLOQUE CON CONTENIDO DETIENE LA CONVERSIÓN: LO
   -- QUE ESTÉ ADENTRO SE PERDERÍA.
+  -- UN Plain SIN NADA NO ES CONTENIDO: PANDOC 3.1.3 LO DEJA EN UN Div VACÍO
+  -- CUANDO UN FILTRO ANTERIOR LEYÓ SU CONTENIDO (siglas.lua, EN TODA PIEZA
+  -- CON UNA MARCA {.sigla}). NO SE LO CUENTA (GV-255)
   if el.classes:includes('froufrou') then
-    if #el.content > 0 then
+    local aContenido = el.content:filter(function(b)
+      return not (b.t == 'Plain' and #b.content == 0)
+    end)
+    if #aContenido > 0 then
+      -- LO QUE NO TIENE TEXTO (UN COMENTARIO, UN COMANDO CRUDO) SE NOMBRA
+      -- POR SU TIPO: UN «Contenido:» VACÍO NO LE DICE NADA AL EDITOR
+      local sMuestra = pandoc.utils.stringify(aContenido)
+      if sMuestra:match('^%s*$') then
+        sMuestra = 'un bloque sin texto visible (' .. aContenido[1].t .. ')'
+      end
       error('\n[froufrou] El separador no lleva contenido: entre ::: froufrou ' ..
             'y el cierre solo va el ancla [/froufrou]: # (). Contenido: ' ..
-            pandoc.utils.stringify(el):sub(1, 60), 0)
+            sMuestra:sub(1, 60), 0)
     end
     return pandoc.RawBlock('docbook', '<para role="froufrou">* * *</para>')
   end

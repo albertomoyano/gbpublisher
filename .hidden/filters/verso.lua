@@ -31,7 +31,7 @@
 --               ODT: UN Para POR ESTROFA, CON LineBreak ENTRE VERSOS Y
 --               LA SANGRÍA COMO ESPACIOS (1,5 em POR NIVEL, EL \vgap
 --               DEL PDF).
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : DESPUÉS DE dos-partes.lua (QUE MARCA EL VERSO DE UN
 --               EPÍGRAFE) Y ANTES DE cite-to-xref.lua,
 --               fenced-divs-to-elements-db.lua Y epigrafe-odt.lua.

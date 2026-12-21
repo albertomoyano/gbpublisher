@@ -1,4 +1,4 @@
--- ~/.gbpublisher/filters/cite-to-xref.lua
+-- filters/cite-to-xref.lua (RECURSOS, SC-11)
 -- =====================================================
 -- FILTRO LUA PARA PANDOC - CONVERSIONES JATS
 -- =====================================================

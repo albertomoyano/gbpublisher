@@ -37,7 +37,7 @@
 --               RESUELTAS.
 --               ODT: EL BLOQUE QUEDA COMO CodeBlock (PANDOC LO RESALTA
 --               CON SU ESTILO, EN CLARO); EL LISTADO, EL BLOQUE Y EL PIE.
--- UBICACIÓN   : ~/.gbpublisher/filters/
+-- UBICACIÓN   : filters/ DE LOS RECURSOS, LEÍDO EN SU LUGAR (SC-11)
 -- DEBE CORRER : EN REVISTA, DESPUÉS DE unwrap-structural-divs.lua Y
 --               recuadros.lua, Y ANTES DE cite-to-xref.lua. EN LIBRO,
 --               DESPUÉS DE recuadros.lua Y ANTES DE
