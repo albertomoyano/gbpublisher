@@ -36,6 +36,20 @@ Public Const ARCHIVO_CONEXION As String = ".gbpublisher/conexion.conf"
 ' LOCAL NO LO TIENE Y EL INSTALADOR NO LO CONOCE
 Public Const PREFIJO_CONEXION_SERVIDOR As String = ".gbpublisher/conexion-"
 
+' --- PLAZOS DE UNA CONEXIÓN POR RED, EN SEGUNDOS ---
+' SIN PLAZO DE LECTURA, UNA CONSULTA CON LA RED CORTADA CONGELA LA VENTANA
+' HASTA QUE VUELVA (GV-110; VISTO EN MINT, 22/12/2026: MÁS DE 5 MINUTOS)
+Public Const PLAZO_APERTURA As Integer = 5
+Public Const PLAZO_CONSULTA As Integer = 10
+
+' --- PLAZO PARA SABER SI EL SERVIDOR RESPONDE ANTES DE CERRAR ALGO ---
+Private Const PLAZO_CIERRE As Integer = 3
+
+' CUÁNDO FALLÓ POR ÚLTIMA VEZ AsegurarConexion (Timer; 0 = NUNCA). CERRAR LA
+' APLICACIÓN PREGUNTA VARIAS VECES SEGUIDAS: SIN RED, SE ESPERA UNA SOLA
+Private $fUltimaFalla As Float
+Private Const VIGENCIA_FALLA As Integer = 10
+
 ' ============================================
 ' Función   : RutaConexion
 ' Propósito : La ruta del archivo con la credencial para un servidor. Si ese
@@ -60,6 +74,21 @@ Public Function RutaConexion(sHost As String) As String
 
   ' --- 3. EL DE SIEMPRE ---
   Return User.Home &/ ARCHIVO_CONEXION
+
+End
+
+' ============================================
+' Función   : EsLocal
+' Propósito : Si una dirección es la de este mismo equipo
+' Parámetros: sHost As String — el servidor elegido al iniciar sesión
+' Retorna   : Boolean — True para localhost, 127.x.x.x y ::1
+' ============================================
+Public Function EsLocal(sHost As String) As Boolean
+
+  Dim sDireccion As String
+
+  sDireccion = LCase(Trim(sHost))
+  Return sDireccion = "localhost" Or sDireccion = "::1" Or sDireccion Begins "127."
 
 End
 
@@ -131,6 +160,19 @@ Public Function PrepararConexion(hConn As Connection, sHost As String) As Boolea
   hConn.Name = "gbpublisher"
   hConn.User = sUsuario
   hConn.Password = sClave
+
+  ' --- 5. PLAZOS, SOLO POR RED ---
+  ' LA BASE LOCAL NO TIENE CORTES: SIGUE SIN PLAZO, COMO SIEMPRE. LAS OPCIONES
+  ' SE LEEN AL ABRIR, Y UNA CLAVE MAL ESCRITA SE IGNORA SIN AVISO (GV-110).
+  ' RECONNECT EN False: EL DRIVER LO ACTIVA SOLO, Y DESPUÉS DE UN CORTE DENTRO
+  ' DE UNA TRANSACCIÓN DEJA GRABAR FUERA DE ELLA (MEDIDO, 22/12/2026)
+  If Not EsLocal(sHost) Then
+    hConn.Timeout = PLAZO_APERTURA
+    hConn.Options["READ_TIMEOUT"] = PLAZO_CONSULTA
+    hConn.Options["WRITE_TIMEOUT"] = PLAZO_CONSULTA
+    hConn.Options["RECONNECT"] = False
+  Endif
+
   Return True
 
 End
@@ -202,7 +244,12 @@ Public Function ConexionAbierta(ip As String, usuario As String, claveEncriptada
     Return 0
   Endif
 
-  mConn.Exec("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+  Try mConn.Exec("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("Error al configurar la conexión: " & Error.Text)
+    Return 0
+  Endif
 
   ' CONSTRUCCIÓN DEL SQL DE VALIDACIÓN — PARAMETRIZADA (ANTI-INYECCIÓN)
   ' EL DRIVER ESCAPA usuario Y claveEncriptada; NO SE CONCATENAN CRUDOS.
@@ -210,7 +257,7 @@ Public Function ConexionAbierta(ip As String, usuario As String, claveEncriptada
   sSQL = "SELECT * FROM usuarios WHERE usuario = &1 AND clave = &2"
 
   ' EJECUTAR CONSULTA PARAMETRIZADA
-  hResultado = mConn.Exec(sSQL, usuario, claveEncriptada)
+  Try hResultado = mConn.Exec(sSQL, usuario, claveEncriptada)
 
   If Error Then
     m_Sonido.sonar("Error")
@@ -299,9 +346,10 @@ Public Sub ConexionCerrada()
 
   If mConn Then
     If mConn.Opened Then
-      ' MARCAR USUARIO COMO DESCONECTADO ANTES DE CERRAR
+      ' MARCAR USUARIO COMO DESCONECTADO ANTES DE CERRAR. SIN RED NO SE INTENTA:
+      ' CERRAR NO DEPENDE DE LA BASE
       If usuarioActual <> "" Then
-        Try mConn.Exec("UPDATE usuarios SET en_linea = 0 WHERE usuario = '" & usuarioActual & "'")
+        If AsegurarConexion() Then Try mConn.Exec("UPDATE usuarios SET en_linea = 0 WHERE usuario = '" & usuarioActual & "'")
       Endif
       Try mConn.Close
       ' --- N. DETENER SEMÁFORO DE CONEXIÓN ---
@@ -606,6 +654,71 @@ Public Function SondearEstadoConexion() As Boolean
 
   ' --- 5. RETORNO ---
   Return bViva
+
+End
+
+' ============================================
+' Función   : AsegurarConexion
+' Propósito : Deja mConn en condiciones de usarse, o dice que no hay red. La
+'             llaman los cierres (formularios, proyecto, sesión y aplicación):
+'             cerrar no puede quedar esperando a la base.
+'             Prueba primero con una conexión nueva y un plazo corto: si el
+'             servidor no responde, no se toca mConn, que podría esperar el
+'             plazo entero. Si responde pero mConn murió en un corte, la
+'             conexión nueva pasa a ser mConn
+' Parámetros: (ninguno)
+' Retorna   : Boolean — True si mConn responde; False si no hay sesión o no
+'             hay red
+' Nota      : EN LOCAL NO HAY CORTES: DEVUELVE SI mConn ESTÁ ABIERTA, SIN SONDEAR
+' ============================================
+Public Function AsegurarConexion() As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hNueva As Connection
+
+  ' --- 2. SIN SESIÓN, O EN LOCAL ---
+  ' If ANIDADOS: And NO CORTA, Y .Opened SOBRE Null FALLA (RC-GM-17)
+  If mConn = Null Then Return False
+  If Not mConn.Opened Then Return False
+  If ipServidorActual = "" Then Return True
+  If EsLocal(ipServidorActual) Then Return True
+
+  ' --- 3. UNA FALLA RECIENTE NO SE VUELVE A ESPERAR ---
+  If $fUltimaFalla > 0 Then
+    If Timer - $fUltimaFalla < VIGENCIA_FALLA Then Return False
+  Endif
+
+  ' --- 4. ¿RESPONDE EL SERVIDOR? ---
+  hNueva = New Connection
+  If Not PrepararConexion(hNueva, ipServidorActual) Then Return False
+  hNueva.Timeout = PLAZO_CIERRE
+  hNueva.Options["READ_TIMEOUT"] = PLAZO_CIERRE
+  Try hNueva.Open
+  If Error Then
+    $fUltimaFalla = Timer
+    Return False
+  Endif
+  $fUltimaFalla = 0
+
+  ' --- 5. ¿RESPONDE mConn? ---
+  Try mConn.Exec("SELECT 1")
+  If Not Error Then
+    Try hNueva.Close
+    Return True
+  Endif
+
+  ' --- 6. mConn MURIÓ: LA REEMPLAZA UNA NUEVA, CON LOS PLAZOS DE TRABAJO ---
+  Try hNueva.Close
+  hNueva = New Connection
+  If Not PrepararConexion(hNueva, ipServidorActual) Then Return False
+  Try hNueva.Open
+  If Error Then Return False
+  ' EL MISMO AISLAMIENTO QUE PONE ConexionAbierta: ES DE CADA SESIÓN DE MySQL
+  Try hNueva.Exec("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+  If Error Then Return False
+  Try mConn.Close
+  mConn = hNueva
+  Return True
 
 End
 

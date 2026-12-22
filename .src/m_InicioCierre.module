@@ -417,42 +417,56 @@ End
 ' ============================================
 Public Sub CerrarProyecto()
 
+  ' --- 0. INICIALIZACIÓN ---
+  Dim bConexion As Boolean
+
   ' --- 1. SIN PROYECTO ABIERTO: NADA QUE HACER ---
   ' EL ID ES LO ÚNICO QUE EXISTE EN LOS DOS MODOS: EN MODO PARCIAL HAY
   ' PROYECTO PERO NO HAY ARCHIVOS, ASÍ QUE RutaProyectoEnCurso ESTÁ VACÍA Y
   ' NO SIRVE PARA PREGUNTAR SI HAY PROYECTO
   If IdProyectoEnCurso = 0 Then Return
 
-  ' --- 2. LIBERAR EL PROYECTO EN BD ---
-  ' SC-07: LIBERAR POR usuario_propietario, NO POR EL id QUE DIGA LA UI.
-  ' SI FMain.id_proyecto.Value SE RESETEÓ POR UN EVENTO (RC-GM-16), UN
-  ' WHERE id = <ese valor> LIBERARÍA EL PROYECTO EQUIVOCADO O NINGUNO. FILTRAR
-  ' POR EL DUEÑO LIBERA LO QUE ESTE USUARIO TIENE OCUPADO, HAYA DESYNC O NO.
-  Try m_ConexionBD.mConn.Exec(
-    "UPDATE proyectos SET usuario_propietario = NULL, ocupado = 0 WHERE usuario_propietario = &1 AND ocupado = 1",
-    UsuarioEnCurso)
-  If Error Then
+  ' --- 2. SIN RED, EL CIERRE SIGUE Y NO SE INTENTA ESCRIBIR ---
+  bConexion = m_ConexionBD.AsegurarConexion()
+  If Not bConexion Then
     m_Sonido.sonar("Warning")
-    Message.Warning("No se pudo liberar el proyecto en la base de datos:" & gb.NewLine &
-      Error.Text & gb.NewLine & gb.NewLine &
-      "El cierre continúa, pero el proyecto puede quedar marcado como ocupado.")
-  Else
-    Try m_ConexionBD.mConn.Commit
+    Message.Warning("No hay conexión con el servidor. El proyecto se cierra igual, pero en la base puede quedar marcado como ocupado.")
   Endif
 
-  ' --- 2.B. LIMPIAR EL PROYECTO ACTUAL DEL USUARIO ---
-  ' SENTENCIA APARTE E INCONDICIONAL: LA LIBERACIÓN DE proyectos (APARTADO 2) SOLO
-  ' MATCHEA EN MODO COMPLETO (DONDE EL USUARIO ES usuario_propietario). EN PARCIAL
-  ' NO HAY LOCK, PERO id_proyecto_actual SÍ QUEDÓ ESCRITO Y HAY QUE BORRARLO IGUAL.
-  ' FILTRA POR usuario (SC-07). CUBRE CIERRE-DE-PROYECTO Y LOGOUT (QUE LLAMA A ESTA).
-  Try m_ConexionBD.mConn.Exec(
-    "UPDATE usuarios SET id_proyecto_actual = NULL WHERE usuario = &1",
-    UsuarioEnCurso)
-  If Error Then
-    m_Sonido.sonar("Warning")
-    Message.Warning("No se pudo limpiar el proyecto actual del usuario en la base de datos:" & gb.NewLine & Error.Text)
-  Else
-    Try m_ConexionBD.mConn.Commit
+  If bConexion Then
+
+    ' --- 2.A. LIBERAR EL PROYECTO EN BD ---
+    ' SC-07: LIBERAR POR usuario_propietario, NO POR EL id QUE DIGA LA UI.
+    ' SI FMain.id_proyecto.Value SE RESETEÓ POR UN EVENTO (RC-GM-16), UN
+    ' WHERE id = <ese valor> LIBERARÍA EL PROYECTO EQUIVOCADO O NINGUNO. FILTRAR
+    ' POR EL DUEÑO LIBERA LO QUE ESTE USUARIO TIENE OCUPADO, HAYA DESYNC O NO.
+    Try m_ConexionBD.mConn.Exec(
+      "UPDATE proyectos SET usuario_propietario = NULL, ocupado = 0 WHERE usuario_propietario = &1 AND ocupado = 1",
+      UsuarioEnCurso)
+    If Error Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("No se pudo liberar el proyecto en la base de datos:" & gb.NewLine &
+        Error.Text & gb.NewLine & gb.NewLine &
+        "El cierre continúa, pero el proyecto puede quedar marcado como ocupado.")
+    Else
+      Try m_ConexionBD.mConn.Commit
+    Endif
+
+    ' --- 2.B. LIMPIAR EL PROYECTO ACTUAL DEL USUARIO ---
+    ' SENTENCIA APARTE E INCONDICIONAL: LA LIBERACIÓN DE proyectos (APARTADO 2) SOLO
+    ' MATCHEA EN MODO COMPLETO (DONDE EL USUARIO ES usuario_propietario). EN PARCIAL
+    ' NO HAY LOCK, PERO id_proyecto_actual SÍ QUEDÓ ESCRITO Y HAY QUE BORRARLO IGUAL.
+    ' FILTRA POR usuario (SC-07). CUBRE CIERRE-DE-PROYECTO Y LOGOUT (QUE LLAMA A ESTA).
+    Try m_ConexionBD.mConn.Exec(
+      "UPDATE usuarios SET id_proyecto_actual = NULL WHERE usuario = &1",
+      UsuarioEnCurso)
+    If Error Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("No se pudo limpiar el proyecto actual del usuario en la base de datos:" & gb.NewLine & Error.Text)
+    Else
+      Try m_ConexionBD.mConn.Commit
+    Endif
+
   Endif
 
   ' --- 3. DETENER TIMERS Y CONTADORES ---
@@ -524,40 +538,55 @@ End
 ' ============================================
 Public Sub CerrarTodoMySQL()
 
+  ' --- 0. INICIALIZACIÓN ---
+  Dim bConexion As Boolean
+
   ' --- 1. CONFIRMACIÓN DE SALIDA ---
   m_Sonido.sonar("Question")
   If Message.Question("¿Está seguro que desea salir de la aplicación?", "Sí", "No") <> 1 Then Return
-
-  Try m_ConexionBD.mConn.Exec(
-    "UPDATE proyectos SET usuario_propietario = NULL, ocupado = 0 WHERE usuario_propietario = &1 AND ocupado = 1",
-    UsuarioEnCurso)
-  If Error Then
-    m_Sonido.sonar("Warning")
-    Message.Warning("No se pudo liberar el proyecto en la base de datos:" & gb.NewLine & Error.Text)
-  Endif
 
   ' --- 1b. GUARD DE LA BIBLIOGRAFÍA SIN GUARDAR (SC-06) ---
   ' VA ANTES DE TOCAR LA BASE: SI SE PREGUNTA DESPUÉS, «CANCELAR» NO CANCELA
   ' NADA PORQUE EL PROYECTO YA SE LIBERÓ Y EL USUARIO YA FIGURA DESCONECTADO
   If Not m_EditorHTML.ConfirmarDescartarCambios() Then Return
 
-  ' --- 2b. LIBERAR AL USUARIO EN BD (en_linea = 0) ---
-  ' ESTA ERA LA LIBERACIÓN QUE EL DOCSTRING PROMETÍA Y EL CUERPO NO HACÍA:
-  ' EL SEGUNDO UPDATE ERA UN COPY-PASTE DEL PRIMERO Y APUNTABA A proyectos,
-  ' NO A usuarios. SC-07: FILTRAR POR usuario (STRING ESTABLE DE SESIÓN), NO
-  ' POR IdUsuarioEnCurso, PARA NO DEPENDER DE QUE EL CACHÉ SIGA INTACTO AL
-  ' CIERRE. VA ANTES DE CERRAR LA CONEXIÓN (APARTADO 6) Y ANTES DE VACIAR
-  ' UsuarioEnCurso (APARTADO 7), CUANDO EL STRING TODAVÍA ESTÁ POBLADO.
-  Try m_ConexionBD.mConn.Exec(
-    "UPDATE usuarios SET en_linea = 0, id_proyecto_actual = NULL WHERE usuario = &1",
-    UsuarioEnCurso)
-  If Error Then
+  ' --- 2. SIN RED, LA APLICACIÓN SE CIERRA IGUAL Y NO INTENTA ESCRIBIR ---
+  bConexion = m_ConexionBD.AsegurarConexion()
+  If Not bConexion And UsuarioEnCurso <> "" Then
     m_Sonido.sonar("Warning")
-    Message.Warning("No se pudo marcar al usuario como desconectado en la base de datos:" & gb.NewLine & Error.Text)
+    Message.Warning("No hay conexión con el servidor. gbpublisher se cierra igual, pero en la base su usuario queda en línea y el proyecto, ocupado." & gb.NewLine & gb.NewLine &
+      "Se liberan desde el formulario de administración, eligiendo el servidor " & m_ConexionBD.ipServidorActual & ".")
   Endif
 
-  ' --- 2c. CONFIRMAR AMBAS LIBERACIONES EN UNA SOLA TRANSACCIÓN ---
-  Try m_ConexionBD.mConn.Commit
+  If bConexion Then
+
+    ' --- 2a. LIBERAR EL PROYECTO (SC-07) ---
+    Try m_ConexionBD.mConn.Exec(
+      "UPDATE proyectos SET usuario_propietario = NULL, ocupado = 0 WHERE usuario_propietario = &1 AND ocupado = 1",
+      UsuarioEnCurso)
+    If Error Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("No se pudo liberar el proyecto en la base de datos:" & gb.NewLine & Error.Text)
+    Endif
+
+    ' --- 2b. LIBERAR AL USUARIO EN BD (en_linea = 0) ---
+    ' ESTA ERA LA LIBERACIÓN QUE EL DOCSTRING PROMETÍA Y EL CUERPO NO HACÍA:
+    ' EL SEGUNDO UPDATE ERA UN COPY-PASTE DEL PRIMERO Y APUNTABA A proyectos,
+    ' NO A usuarios. SC-07: FILTRAR POR usuario (STRING ESTABLE DE SESIÓN), NO
+    ' POR IdUsuarioEnCurso, PARA NO DEPENDER DE QUE EL CACHÉ SIGA INTACTO AL
+    ' CIERRE. VA ANTES DE CERRAR LA CONEXIÓN (APARTADO 6) Y ANTES DE VACIAR
+    ' UsuarioEnCurso (APARTADO 7), CUANDO EL STRING TODAVÍA ESTÁ POBLADO.
+    Try m_ConexionBD.mConn.Exec(
+      "UPDATE usuarios SET en_linea = 0, id_proyecto_actual = NULL WHERE usuario = &1",
+      UsuarioEnCurso)
+    If Error Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("No se pudo marcar al usuario como desconectado en la base de datos:" & gb.NewLine & Error.Text)
+    Endif
+
+    ' --- 2c. CONFIRMAR AMBAS LIBERACIONES EN UNA SOLA TRANSACCIÓN ---
+    Try m_ConexionBD.mConn.Commit
+  Endif
 
   ' --- 3. DETENER TIMERS Y CONTADORES ---
   m_Timer.DetenerContador()

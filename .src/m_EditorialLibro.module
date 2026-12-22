@@ -93,10 +93,13 @@ Public Function Guardar(iIdLibro As Integer, aIds As Integer[]) As Boolean
   ' --- 2. TRANSACCIÓN ---
   ' REEMPLAZO ENTERO (SC-73): EL DELETE Y LOS INSERT VAN JUNTOS. COMO SE
   ' BORRA TODO ANTES, REORDENAR NO CHOCA CON EL UNIQUE (id_libro, orden)
-  m_ConexionBD.mConn.Begin()
-
-  Try m_ConexionBD.mConn.Exec("DELETE FROM libro_editorial WHERE id_libro = &1", iIdLibro)
+  Try m_ConexionBD.mConn.Begin()
   If Error Then sError = Error.Text
+
+  If sError = "" Then
+    Try m_ConexionBD.mConn.Exec("DELETE FROM libro_editorial WHERE id_libro = &1", iIdLibro)
+    If Error Then sError = Error.Text
+  Endif
 
   ' EL ORDEN EMPIEZA EN 1: EL CHECK chk_libro_editorial_orden NO ADMITE 0
   For i = 0 To aIds.Max
@@ -108,13 +111,20 @@ Public Function Guardar(iIdLibro As Integer, aIds As Integer[]) As Boolean
   ' --- 3. CONFIRMACIÓN, O NADA A MEDIAS ---
   ' EL TEXTO DEL ERROR SE GUARDA ANTES: Rollback PUEDE PISAR Error
   If sError <> "" Then
-    m_ConexionBD.mConn.Rollback()
+    Try m_ConexionBD.mConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron guardar las editoriales del libro:" & gb.NewLine & sError)
     Return False
   Endif
 
-  m_ConexionBD.mConn.Commit()
+  Try m_ConexionBD.mConn.Commit()
+  If Error Then
+    sError = Error.Text
+    Try m_ConexionBD.mConn.Rollback()
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron guardar las editoriales del libro:" & gb.NewLine & sError)
+    Return False
+  Endif
   Return True
 
 End

@@ -1393,19 +1393,19 @@ Public Function PublicarArticulo(iIdArticulo As Integer) As Boolean
     "LEFT JOIN editorial e ON e.id_editorial = r.id_editorial " &
     "WHERE a.id_articulo = &1 FOR UPDATE", iIdArticulo)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo leer el artículo para publicarlo:" & gb.NewLine & Error.Text)
     Return False
   Endif
   If Not rArticulo.Available Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Warning")
     Message.Warning("El artículo ya no existe.")
     Return False
   Endif
   If rArticulo!estado = "publicado" Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Warning")
     Message.Warning("El artículo ya está publicado.")
     Return False
@@ -1417,7 +1417,7 @@ Public Function PublicarArticulo(iIdArticulo As Integer) As Boolean
   ' UN AUTOR, PERSONA O COLECTIVO; LA AUTORÍA ANÓNIMA OCULTA LA FIRMA, NO LA QUITA
   Try rCuenta = hConn.Exec("SELECT COUNT(*) AS n FROM articulo_contribuyente WHERE id_articulo = &1 AND rol = 'autor'", iIdArticulo)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron contar los autores:" & gb.NewLine & Error.Text)
     Return False
@@ -1428,7 +1428,7 @@ Public Function PublicarArticulo(iIdArticulo As Integer) As Boolean
   Try rCuenta = hConn.Exec("SELECT COUNT(*) AS n FROM articulo_texto t WHERE t.id_articulo = &1 AND t.tipo = 'resumen' AND t.idioma = &2 " &
     "AND (t.texto <> '' OR EXISTS (SELECT 1 FROM articulo_resumen_seccion s WHERE s.id_texto = t.id_texto))", iIdArticulo, rArticulo!idioma_principal)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo leer el resumen:" & gb.NewLine & Error.Text)
     Return False
@@ -1465,7 +1465,7 @@ Public Function PublicarArticulo(iIdArticulo As Integer) As Boolean
     If vUltima > dFecha Then aFaltan.Add("una fecha de publicación posterior a la de " & Format(vUltima, "dd/mm/yyyy"))
   Endif
   If aFaltan.Count > 0 Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Warning")
     Message.Warning("No se puede publicar. Falta:" & gb.NewLine & "– " & aFaltan.Join(gb.NewLine & "– "))
     Return False
@@ -1482,7 +1482,7 @@ Public Function PublicarArticulo(iIdArticulo As Integer) As Boolean
     "anio_copyright = CASE WHEN COALESCE(titular_copyright, &5) IS NULL THEN anio_copyright ELSE COALESCE(anio_copyright, &7) END WHERE id_articulo = &1",
     iIdArticulo, dFecha, rArticulo!licencia_defecto, rArticulo!url_licencia_defecto, rArticulo!titular_copyright_defecto, rArticulo!tipo_acceso_defecto, Year(dFecha))
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo publicar el artículo:" & gb.NewLine & Error.Text)
     Return False
@@ -1501,7 +1501,7 @@ Public Function PublicarArticulo(iIdArticulo As Integer) As Boolean
   If Not Error Then Try rCredit = hConn.Exec("SELECT cc.id_contribuyente, cc.rol_credit FROM contribuyente_credit cc " &
     "JOIN articulo_contribuyente ac ON ac.id_contribuyente = cc.id_contribuyente WHERE ac.id_articulo = &1", iIdArticulo)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron congelar la licencia y los roles:" & gb.NewLine & Error.Text)
     Return False
@@ -1514,7 +1514,7 @@ Public Function PublicarArticulo(iIdArticulo As Integer) As Boolean
       m_CreditRoles.NombreRol(rCredit!rol_credit, sIdioma, hConn),
       m_Revistas.NuloSiVacio(m_CreditRoles.UriRol(rCredit!rol_credit, hConn)))
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo congelar el rol «" & rCredit!rol_credit & "»:" & gb.NewLine & Error.Text)
       Return False
@@ -1525,7 +1525,7 @@ Public Function PublicarArticulo(iIdArticulo As Integer) As Boolean
   ' --- 6. CONFIRMACIÓN ---
   Try hConn.Commit()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo confirmar la publicación:" & gb.NewLine & Error.Text)
     Return False
@@ -1625,19 +1625,19 @@ Public Function ReabrirArticulo(hConn As Connection, iIdArticulo As Integer, sUs
   ' --- 3. SIGUE PUBLICADO (OTRO PUESTO PUDO REABRIRLO ANTES) ---
   Try rEstado = hConn.Exec("SELECT estado FROM articulo WHERE id_articulo = &1 FOR UPDATE", iIdArticulo)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo leer el estado del artículo:" & gb.NewLine & Error.Text)
     Return False
   Endif
   If Not rEstado.Available Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Warning")
     Message.Warning("El artículo ya no existe.")
     Return False
   Endif
   If rEstado!estado <> "publicado" Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Warning")
     Message.Warning("El artículo ya no está publicado.")
     Return False
@@ -1646,14 +1646,14 @@ Public Function ReabrirArticulo(hConn As Connection, iIdArticulo As Integer, sUs
   ' --- 4. ESTADO Y REGISTRO ---
   Try hConn.Exec("UPDATE articulo SET estado = 'en_produccion' WHERE id_articulo = &1", iIdArticulo)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo reabrir el artículo:" & gb.NewLine & Error.Text)
     Return False
   Endif
   Try hConn.Exec("INSERT INTO articulo_reapertura (id_articulo, usuario, motivo) VALUES (&1, &2, &3)", iIdArticulo, Trim(sUsuario), Trim(sMotivo))
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo registrar la reapertura:" & gb.NewLine & Error.Text)
     Return False
@@ -1662,7 +1662,7 @@ Public Function ReabrirArticulo(hConn As Connection, iIdArticulo As Integer, sUs
   ' --- 5. CONFIRMACIÓN ---
   Try hConn.Commit()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo confirmar la reapertura:" & gb.NewLine & Error.Text)
     Return False
@@ -1848,7 +1848,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     Try rArticulo = hConn.Edit("articulo", "id_articulo = &1", iIdArticulo)
   Endif
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo abrir el artículo para grabarlo:" & gb.NewLine & Error.Text)
     Return 0
@@ -1886,7 +1886,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
 
   Try rArticulo.Update()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo grabar el artículo:" & gb.NewLine & Error.Text)
     Return 0
@@ -1902,7 +1902,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' SOLO titulo Y subtitulo: LOS RESÚMENES DE LA MISMA TABLA NO SE TOCAN
   Try hConn.Exec("DELETE FROM articulo_texto WHERE id_articulo = &1 AND tipo IN ('titulo', 'subtitulo')", iId)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar los títulos traducidos:" & gb.NewLine & Error.Text)
     Return 0
@@ -1914,7 +1914,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     If sIdioma = cDatos["idioma_principal"] Then Continue
     Try hConn.Exec("INSERT INTO articulo_texto (id_articulo, tipo, idioma, texto) VALUES (&1, 'titulo', &2, &3)", iId, sIdioma, sTexto)
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar el título en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -1925,7 +1925,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     If sIdioma = cDatos["idioma_principal"] Then Continue
     Try hConn.Exec("INSERT INTO articulo_texto (id_articulo, tipo, idioma, texto) VALUES (&1, 'subtitulo', &2, &3)", iId, sIdioma, sTexto)
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar el subtítulo en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -1937,7 +1937,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' articulo_contribuyente (VERIFICADO EN information_schema, 28/10)
   Try hConn.Exec("DELETE FROM articulo_contribuyente WHERE id_articulo = &1", iId)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar los contribuyentes:" & gb.NewLine & Error.Text)
     Return 0
@@ -1955,7 +1955,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     Try hConn.Exec("INSERT INTO articulo_contribuyente (id_articulo, id_autor, nombre_colectivo, orden, rol, correspondencia, email, notas) VALUES (&1, &2, &3, &4, &5, &6, &7, &8)",
       iId, vAutor, vColectivo, i + 1, oContribuyente.sRol, If(oContribuyente.bCorrespondencia, 1, 0), NuloSiVacio(oContribuyente.sEmail), NuloSiVacio(oContribuyente.sNotas))
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar el contribuyente «" & oContribuyente.sNombre & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -1967,7 +1967,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
       Try hConn.Exec("INSERT INTO contribuyente_afiliacion (id_contribuyente, orden, institucion, departamento, ciudad, pais, pais_codigo, ror) VALUES (&1, &2, &3, &4, &5, &6, &7, &8)",
         iIdContribuyente, j + 1, NuloSiVacio(oContribuyente.aInstituciones[j]), NuloSiVacio(oContribuyente.aDepartamentos[j]), NuloSiVacio(oContribuyente.aCiudades[j]), NuloSiVacio(oContribuyente.aPaises[j]), NuloSiVacio(oContribuyente.aPaisesCodigo[j]), NuloSiVacio(oContribuyente.aRors[j]))
       If Error Then
-        hConn.Rollback()
+        Try hConn.Rollback()
         m_Sonido.sonar("Error")
         Message.Error("No se pudo grabar una afiliación de «" & oContribuyente.sNombre & "»:" & gb.NewLine & Error.Text)
         Return 0
@@ -1981,7 +1981,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
       If sRolCredit = "" Then Continue
       Try hConn.Exec("INSERT INTO contribuyente_credit (id_contribuyente, rol_credit) VALUES (&1, &2)", iIdContribuyente, sRolCredit)
       If Error Then
-        hConn.Rollback()
+        Try hConn.Rollback()
         m_Sonido.sonar("Error")
         Message.Error("No se pudo grabar el rol CRediT «" & sRolCredit & "» de «" & oContribuyente.sNombre & "»:" & gb.NewLine & Error.Text)
         Return 0
@@ -1994,7 +1994,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' VALIDACIÓN YA GARANTIZÓ QUE LO QUE SE ESCRIBE CORRESPONDE A LA PLANTILLA
   Try hConn.Exec("DELETE FROM articulo_texto WHERE id_articulo = &1 AND tipo = 'resumen'", iId)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar los resúmenes:" & gb.NewLine & Error.Text)
     Return 0
@@ -2003,7 +2003,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     sIdioma = oTextos.cResumenes.Key
     Try hConn.Exec("INSERT INTO articulo_texto (id_articulo, tipo, idioma, texto) VALUES (&1, 'resumen', &2, &3)", iId, sIdioma, sTexto)
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar el resumen en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -2015,7 +2015,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     sIdioma = oTextos.cSecciones.Key
     Try hConn.Exec("INSERT INTO articulo_texto (id_articulo, tipo, idioma, texto) VALUES (&1, 'resumen', &2, NULL)", iId, sIdioma)
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar el resumen estructurado en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -2024,7 +2024,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     For j = 0 To oTextos.aCodigosPlantilla.Count - 1
       Try hConn.Exec("INSERT INTO articulo_resumen_seccion (id_texto, codigo, orden, texto) VALUES (&1, &2, &3, &4)", iIdTexto, oTextos.aCodigosPlantilla[j], j + 1, cDelIdioma[oTextos.aCodigosPlantilla[j]])
       If Error Then
-        hConn.Rollback()
+        Try hConn.Rollback()
         m_Sonido.sonar("Error")
         Message.Error("No se pudo grabar la sección «" & oTextos.aCodigosPlantilla[j] & "» del resumen en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
         Return 0
@@ -2035,7 +2035,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' --- 3.5 PALABRAS CLAVE: SE REEMPLAZAN ENTERAS, EN EL ORDEN DE LAS LÍNEAS ---
   Try hConn.Exec("DELETE FROM articulo_palabra_clave WHERE id_articulo = &1", iId)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar las palabras clave:" & gb.NewLine & Error.Text)
     Return 0
@@ -2047,7 +2047,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     For j = 0 To aTerminos.Count - 1
       Try hConn.Exec("INSERT INTO articulo_palabra_clave (id_articulo, idioma, vocabulario, orden, termino) VALUES (&1, &2, NULL, &3, &4)", iId, sIdioma, j + 1, aTerminos[j])
       If Error Then
-        hConn.Rollback()
+        Try hConn.Rollback()
         m_Sonido.sonar("Error")
         Message.Error("No se pudo grabar la palabra clave «" & aTerminos[j] & "» en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
         Return 0
@@ -2061,7 +2061,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     aIdsTerminos = oTextos.IdsControlados(sIdioma)
     For j = 0 To aTerminos.Count - 1
       If Not m_Vocabularios.AgregarSiFalta(hConn, oTextos.cVocabularios[sIdioma], sIdioma, aTerminos[j], aIdsTerminos[j]) Then
-        hConn.Rollback()
+        Try hConn.Rollback()
         m_Sonido.sonar("Error")
         Message.Error("No se pudo agregar «" & aTerminos[j] & "» al catálogo de " & oTextos.cVocabularios[sIdioma] & ":" & gb.NewLine & Error.Text)
         Return 0
@@ -2069,7 +2069,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
       Try hConn.Exec("INSERT INTO articulo_palabra_clave (id_articulo, idioma, vocabulario, orden, termino, identificador) VALUES (&1, &2, &3, &4, &5, &6)",
         iId, sIdioma, oTextos.cVocabularios[sIdioma], j + 1, aTerminos[j], NuloSiVacio(aIdsTerminos[j]))
       If Error Then
-        hConn.Rollback()
+        Try hConn.Rollback()
         m_Sonido.sonar("Error")
         Message.Error("No se pudo grabar la palabra clave «" & aTerminos[j] & "» en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
         Return 0
@@ -2080,7 +2080,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' --- 3.6 FINANCIAMIENTO: SE REEMPLAZA ENTERO, EN ORDEN (ENTREGA D2) ---
   Try hConn.Exec("DELETE FROM articulo_financiamiento WHERE id_articulo = &1", iId)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo reemplazar el financiamiento:" & gb.NewLine & Error.Text)
     Return 0
@@ -2090,7 +2090,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     Try hConn.Exec("INSERT INTO articulo_financiamiento (id_articulo, orden, financiador, id_financiador, tipo_id, numero_proyecto) VALUES (&1, &2, &3, &4, &5, &6)",
       iId, j + 1, Trim(oFin.aFinanciadores[j]), NuloSiVacio(oFin.aIdsFinanciador[j]), NuloSiVacio(oFin.aTiposId[j]), NuloSiVacio(oFin.aProyectos[j]))
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar el financiador «" & oFin.aFinanciadores[j] & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -2102,7 +2102,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' TOCAN (SC-73)
   Try hConn.Exec("DELETE FROM articulo_declaracion WHERE id_articulo = &1 AND tipo IN (SELECT codigo FROM tipo_declaracion WHERE bloque IS NULL)", iId)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar las declaraciones:" & gb.NewLine & Error.Text)
     Return 0
@@ -2111,7 +2111,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
     aClave = Split(oFin.cDeclaraciones.Key, "|")
     Try hConn.Exec("INSERT INTO articulo_declaracion (id_articulo, tipo, idioma, texto) VALUES (&1, &2, &3, &4)", iId, aClave[0], aClave[1], sTexto)
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar la declaración «" & aClave[0] & "» en «" & aClave[1] & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -2121,7 +2121,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' --- 3.8 RELACIONES: SE REEMPLAZAN ENTERAS, EN ORDEN (ENTREGA D3) ---
   Try hConn.Exec("DELETE FROM articulo_relacion WHERE id_articulo = &1", iId)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar las relaciones:" & gb.NewLine & Error.Text)
     Return 0
@@ -2135,7 +2135,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
         iId, oRelacion.sTipo, NuloSiVacio(oRelacion.sDoi), NuloSiVacio(oRelacion.sRevista), NuloSiVacio(oRelacion.sAnio), NuloSiVacio(oRelacion.sVolumen), NuloSiVacio(oRelacion.sNumero), NuloSiVacio(oRelacion.sFpage), NuloSiVacio(oRelacion.sLpage))
     Endif
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar una relación «" & oRelacion.sTipo & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -2145,7 +2145,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' --- 3.9 UBICACIONES: SE REEMPLAZAN ENTERAS ---
   Try hConn.Exec("DELETE FROM articulo_ubicacion WHERE id_articulo = &1", iId)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar las ubicaciones:" & gb.NewLine & Error.Text)
     Return 0
@@ -2153,7 +2153,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   For Each sTexto In oRel.cUbicaciones
     Try hConn.Exec("INSERT INTO articulo_ubicacion (id_articulo, tipo, url) VALUES (&1, &2, &3)", iId, oRel.cUbicaciones.Key, sTexto)
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar la URL «" & oRel.cUbicaciones.Key & "»:" & gb.NewLine & Error.Text)
       Return 0
@@ -2163,7 +2163,7 @@ Public Function GuardarArticulo(iIdArticulo As Integer, iIdNumero As Integer, sA
   ' --- 3.10 CONFIRMACIÓN ---
   Try hConn.Commit()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron confirmar los cambios del artículo:" & gb.NewLine & Error.Text)
     Return 0

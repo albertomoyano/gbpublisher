@@ -614,7 +614,14 @@ Public Sub btnNuevo_Click()
 
   ' OBTENER EL SIGUIENTE ID PARA SUGERIR
   Dim resultado As Result
-  resultado = m_ConexionBD.mConn.Exec("SELECT MAX(id_autor) FROM autores LIMIT 1")
+  Try resultado = m_ConexionBD.mConn.Exec("SELECT MAX(id_autor) FROM autores LIMIT 1")
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo preparar el autor nuevo:" & gb.NewLine & Error.Text)
+    btnNuevo.Visible = True
+    btnGuardar.Visible = False
+    Return
+  Endif
 
   Dim Idn As Integer
   If resultado["MAX(id_autor)"] = Null Then
@@ -987,7 +994,12 @@ Public Sub gbAutores_Click()
   idSeleccionado = ContenidoAutor!id_autor
 
   ' CARGAR DATOS COMPLETOS DE LA BD (CON TODOS LOS CAMPOS)
-  rAutor = m_ConexionBD.mConn.Exec("SELECT * FROM autores WHERE id_autor = &1", idSeleccionado)
+  Try rAutor = m_ConexionBD.mConn.Exec("SELECT * FROM autores WHERE id_autor = &1", idSeleccionado)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron leer los datos del autor:" & gb.NewLine & Error.Text)
+    Return
+  Endif
 
   If Not rAutor.Available Then Return
 
@@ -1188,7 +1200,12 @@ End
 ' --------------------------------------------------------------------------------
 Public Sub CargarAutores()
 
-  ContenidoAutor = m_ConexionBD.mConn.Exec("SELECT * FROM autores ORDER BY id_autor DESC")
+  Try ContenidoAutor = m_ConexionBD.mConn.Exec("SELECT * FROM autores ORDER BY id_autor DESC")
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer la lista de autores:" & gb.NewLine & Error.Text)
+    Return
+  Endif
 
   ' Asigna el número de filas de la grilla al número de resultados
   gbAutores.Rows.Count = ContenidoAutor.Count
@@ -1203,7 +1220,12 @@ End
 ' --------------------------------------------------------------------------------
 Public Sub CargarDatos(Consulta As String, Grid As GridView)
 
-  ContenidoAutor = m_ConexionBD.mConn.Exec(Consulta)
+  Try ContenidoAutor = m_ConexionBD.mConn.Exec(Consulta)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer la lista de autores:" & gb.NewLine & Error.Text)
+    Return
+  Endif
   If ContenidoAutor.Count = 0 Then
     m_Sonido.sonar("Info")
     Message.Info("No se ha encontrado ningún resultado.")
@@ -1251,7 +1273,12 @@ Public Sub btnBuscar_Click()
   Consulta = "SELECT * FROM autores WHERE apellidos LIKE '%" & texto & "%' OR nombre LIKE '%" & texto & "%'"
 
   ' Ejecutar la consulta y verificar si hay resultados
-  ContenidoAutor = m_ConexionBD.mConn.Exec(Consulta)
+  Try ContenidoAutor = m_ConexionBD.mConn.Exec(Consulta)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo hacer la búsqueda:" & gb.NewLine & Error.Text)
+    Return
+  Endif
 
   If ContenidoAutor.Count = 0 Then
     ' No hay resultados
@@ -1607,15 +1634,23 @@ Private Function VerificarORCIDDuplicado(orcidText As String) As Boolean
   Dim rResultado As Result
 
   If btnGuardar.Visible Then
-    rResultado = m_ConexionBD.mConn.Exec("SELECT id_autor FROM autores WHERE orcid = &1", orcidText)
-    Return (rResultado.Count > 0)
+    Try rResultado = m_ConexionBD.mConn.Exec("SELECT id_autor FROM autores WHERE orcid = &1", orcidText)
   Else If btnGuardarMod.Visible Then
-    rResultado = m_ConexionBD.mConn.Exec("SELECT id_autor FROM autores WHERE orcid = &1 AND id_autor <> &2",
+    Try rResultado = m_ConexionBD.mConn.Exec("SELECT id_autor FROM autores WHERE orcid = &1 AND id_autor <> &2",
       orcidText, id_autor.Value)
-    Return (rResultado.Count > 0)
+  Else
+    Return False
   Endif
 
-  Return False
+  ' SIN RESPUESTA NO SE SABE SI ESTÁ REPETIDO: SE AVISA Y NO SE ACUSA UN
+  ' DUPLICADO QUE NO CONSTA
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo controlar si el ORCID está repetido:" & gb.NewLine & Error.Text)
+    Return False
+  Endif
+
+  Return (rResultado.Count > 0)
 
 End
 

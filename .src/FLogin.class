@@ -149,9 +149,9 @@ Public Sub btnConectarServer_Click()
         ' LIBERAR AL USUARIO — PATRÓN IDÉNTICO A btnDesconectarServer_Click
         ' EL Commit ES OBLIGATORIO: SIN ÉL MYSQL HACE ROLLBACK AL CERRAR
         ' Y en_linea VUELVE A 1 DEJANDO AL USUARIO BLOQUEADO
-        m_ConexionBD.mConn.Exec(
+        Try m_ConexionBD.mConn.Exec(
           "UPDATE usuarios SET en_linea = 0 WHERE usuario = &1", usuario)
-        m_ConexionBD.mConn.Commit
+        Try m_ConexionBD.mConn.Commit
         Try m_ConexionBD.mConn.Close()
         Return
       Endif
@@ -182,9 +182,9 @@ Public Sub btnConectarServer_Click()
           IIf(Error, Error.Text, "Usuario no encontrado en la BD") & Chr(10) & Chr(10) &
           "Se desconectará la sesión para evitar inconsistencias.")
         ' LIBERAR AL USUARIO Y CERRAR CONEXIÓN — MISMO PATRÓN QUE EN ESQUEMA INVÁLIDO
-        m_ConexionBD.mConn.Exec(
+        Try m_ConexionBD.mConn.Exec(
           "UPDATE usuarios SET en_linea = 0 WHERE usuario = &1", usuario)
-        m_ConexionBD.mConn.Commit
+        Try m_ConexionBD.mConn.Commit
         Try m_ConexionBD.mConn.Close()
         m_InicioCierre.UsuarioEnCurso = ""
         m_InicioCierre.IdUsuarioEnCurso = 0
@@ -321,12 +321,19 @@ Public Sub btnDesconectarServer_Click()
   If sUsuarioEnCurso <> "" Then
     ' RC-GM-02: NO TRAGARSE EL FALLO. SI EL UPDATE NO ENTRA, EL USUARIO
     ' QUEDARÍA MARCADO EN LÍNEA Y NO PODRÍA VOLVER A CONECTARSE
-    Try m_ConexionBD.mConn.Exec("UPDATE usuarios SET en_linea = 0 WHERE usuario = &1", sUsuarioEnCurso)
-    If Error Then
+    ' SIN RED NO SE INTENTA: DESCONECTARSE NO DEPENDE DE LA BASE
+    If m_ConexionBD.AsegurarConexion() Then
+      Try m_ConexionBD.mConn.Exec("UPDATE usuarios SET en_linea = 0 WHERE usuario = &1", sUsuarioEnCurso)
+      If Error Then
+        m_Sonido.sonar("Warning")
+        Message.Warning("No se pudo marcar al usuario como desconectado en la base de datos:" & gb.NewLine & Error.Text)
+      Endif
+      Try m_ConexionBD.mConn.Commit
+    Else
       m_Sonido.sonar("Warning")
-      Message.Warning("No se pudo marcar al usuario como desconectado en la base de datos:" & gb.NewLine & Error.Text)
+      Message.Warning("No hay conexión con el servidor. La sesión se cierra igual, pero en la base su usuario queda en línea." & gb.NewLine & gb.NewLine &
+        "Se libera desde el formulario de administración, eligiendo el servidor " & m_ConexionBD.ipServidorActual & ".")
     Endif
-    Try m_ConexionBD.mConn.Commit
   Endif
 
   ' --- 5. CERRAR LA CONEXIÓN ---

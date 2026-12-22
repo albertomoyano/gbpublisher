@@ -306,10 +306,13 @@ Private Function Guardar(sTabla As String, sDueno As String, iId As Integer, oFi
   ' --- 2. TRANSACCIÓN ---
   ' Begin Y Commit EN PAR (COMO m_MateriaLibro). LA CADENA VACÍA ESCRIBE NULL
   ' (GV-74): tipo_id E id_financiador VAN JUNTOS POR EL CHECK
-  m_ConexionBD.mConn.Begin()
-
-  Try m_ConexionBD.mConn.Exec("DELETE FROM " & sTabla & " WHERE " & sDueno & " = &1", iId)
+  Try m_ConexionBD.mConn.Begin()
   If Error Then sError = Error.Text
+
+  If sError = "" Then
+    Try m_ConexionBD.mConn.Exec("DELETE FROM " & sTabla & " WHERE " & sDueno & " = &1", iId)
+    If Error Then sError = Error.Text
+  Endif
 
   For i = 0 To oFin.aFinanciadores.Count - 1
     If sError <> "" Then Break
@@ -323,13 +326,20 @@ Private Function Guardar(sTabla As String, sDueno As String, iId As Integer, oFi
   ' --- 3. CONFIRMACIÓN, O NADA A MEDIAS ---
   ' EL TEXTO DEL ERROR SE GUARDA ANTES: Rollback PUEDE PISAR Error
   If sError <> "" Then
-    m_ConexionBD.mConn.Rollback()
+    Try m_ConexionBD.mConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo guardar el financiamiento:" & gb.NewLine & sError)
     Return False
   Endif
 
-  m_ConexionBD.mConn.Commit()
+  Try m_ConexionBD.mConn.Commit()
+  If Error Then
+    sError = Error.Text
+    Try m_ConexionBD.mConn.Rollback()
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo guardar el financiamiento:" & gb.NewLine & sError)
+    Return False
+  Endif
   Return True
 
 End

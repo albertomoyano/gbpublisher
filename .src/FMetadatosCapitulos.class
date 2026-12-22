@@ -482,7 +482,12 @@ Public Sub btnCapituloNuevo_Click()
   Endif
 
   ' --- 3. RECUPERAR EL ID GENERADO ---
-  iIdNuevo = m_ConexionBD.mConn.Exec("SELECT LAST_INSERT_ID() AS ult")["ult"]
+  Try iIdNuevo = m_ConexionBD.mConn.Exec("SELECT LAST_INSERT_ID() AS ult")["ult"]
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("El capítulo se creó, pero no se pudo volver a leer:" & Chr(10) & Error.Text)
+    Return
+  Endif
 
   ' --- 4. REFRESCAR EL GRID ---
   RefrescarGbCapitulos()
@@ -1375,6 +1380,17 @@ Public Sub btnCerrar_Click()
   Dim sProblema As String
 
   ' --- 2. FRENO: EL ORDEN DEL LIBRO ---
+  ' SIN RED NO SE CONSULTA: CERRAR NO DEPENDE DE LA BASE. EL CONTROL NO SE
+  ' PIERDE, LO REPITE EL GENERADOR DEL PDF (m_GenerarPDFLibro, SC-55)
+  If Not m_ConexionBD.AsegurarConexion() Then
+    m_Sonido.sonar("Warning")
+    If Message.Warning("No hay conexión con el servidor. Si cierra ahora, se pierde lo que no haya guardado en este formulario." & gb.NewLine & gb.NewLine &
+      "Tampoco se puede revisar el orden de las piezas: se revisa al generar el PDF del libro.",
+      "Cerrar igual", "Seguir acá") <> 1 Then Return
+    bCierrePermitido = True
+    Me.Close()
+    Return
+  Endif
   ' ES EL ÚNICO CAMINO DE CIERRE: LA X LA BLOQUEA Form_Close. AL GUARDAR SOLO
   ' SE AVISA, PORQUE AL RENUMERAR HAY ESTADOS INTERMEDIOS INVÁLIDOS; ACÁ YA
   ' NO HAY INTERMEDIO (SC-55)

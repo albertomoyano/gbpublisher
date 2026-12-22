@@ -431,19 +431,19 @@ Public Function BorrarRevista(hConn As Connection, iIdRevista As Integer) As Boo
   Try rDatos = hConn.Exec("SELECT (SELECT COUNT(*) FROM numero WHERE id_revista = &1) AS numeros, " &
     "(SELECT COUNT(*) FROM articulo a JOIN revista_seccion s ON s.id_seccion = a.id_seccion WHERE s.id_revista = &1) AS articulos", iIdRevista)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo revisar lo que depende de la revista:" & gb.NewLine & Error.Text)
     Return False
   Endif
   If rDatos!numeros > 0 Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Warning")
     Message.Warning("La revista tiene números: no se puede borrar.")
     Return False
   Endif
   If rDatos!articulos > 0 Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Warning")
     Message.Warning("Hay artículos que usan secciones de esta revista: no se puede borrar.")
     Return False
@@ -464,7 +464,7 @@ Public Function BorrarRevista(hConn As Connection, iIdRevista As Integer) As Boo
   For Each sSentencia In aSentencias
     Try hConn.Exec(sSentencia, iIdRevista)
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo borrar la revista:" & gb.NewLine & Error.Text)
       Return False
@@ -474,7 +474,7 @@ Public Function BorrarRevista(hConn As Connection, iIdRevista As Integer) As Boo
   ' --- 4. CONFIRMACIÓN ---
   Try hConn.Commit()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo confirmar el borrado:" & gb.NewLine & Error.Text)
     Return False
@@ -846,7 +846,7 @@ Public Function GuardarSeccion(hConn As Connection, iIdSeccion As Integer, iIdRe
   ' --- 3.1 LA SECCIÓN, CON Edit + Update (RC-GM-15) ---
   Try rSeccion = hConn.Edit("revista_seccion", "id_seccion = &1", iIdSeccion)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo abrir la sección para editarla:" & gb.NewLine & Error.Text)
     Return False
@@ -861,7 +861,7 @@ Public Function GuardarSeccion(hConn As Connection, iIdSeccion As Integer, iIdRe
   End With
   Try rSeccion.Update()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo guardar la sección:" & gb.NewLine & Error.Text)
     Return False
@@ -872,7 +872,7 @@ Public Function GuardarSeccion(hConn As Connection, iIdSeccion As Integer, iIdRe
   ' DESAPARECE, Y UNO DE UN IDIOMA QUE LA REVISTA YA NO PUBLICA NO SE REESCRIBE
   Try hConn.Exec("DELETE FROM revista_seccion_titulo WHERE id_seccion = &1", iIdSeccion)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar los títulos de la sección:" & gb.NewLine & Error.Text)
     Return False
@@ -883,7 +883,7 @@ Public Function GuardarSeccion(hConn As Connection, iIdSeccion As Integer, iIdRe
       If sTitulo <> "" Then
         Try hConn.Exec("INSERT INTO revista_seccion_titulo (id_seccion, idioma, titulo) VALUES (&1, &2, &3)", iIdSeccion, sIdioma, sTitulo)
         If Error Then
-          hConn.Rollback()
+          Try hConn.Rollback()
           m_Sonido.sonar("Error")
           Message.Error("No se pudo guardar el título en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
           Return False
@@ -895,7 +895,7 @@ Public Function GuardarSeccion(hConn As Connection, iIdSeccion As Integer, iIdRe
   ' --- 3.3 CONFIRMACIÓN ---
   Try hConn.Commit()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron confirmar los cambios de la sección:" & gb.NewLine & Error.Text)
     Return False
@@ -1173,7 +1173,7 @@ Public Function GuardarPlantilla(hConn As Connection, iIdPlantilla As Integer, i
   ' --- 2.1 LA PLANTILLA ---
   Try hConn.Exec("UPDATE revista_plantilla_resumen SET nombre = &1, activa = &2 WHERE id_plantilla = &3", sNombre, If(bActiva, 1, 0), iIdPlantilla)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo grabar la plantilla:" & gb.NewLine & Error.Text)
     Return False
@@ -1185,7 +1185,7 @@ Public Function GuardarPlantilla(hConn As Connection, iIdPlantilla As Integer, i
   Try hConn.Exec("DELETE FROM revista_plantilla_resumen_titulo WHERE id_plantilla = &1", iIdPlantilla)
   If Not Error Then Try hConn.Exec("DELETE FROM revista_plantilla_resumen_seccion WHERE id_plantilla = &1", iIdPlantilla)
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron reemplazar las secciones de la plantilla:" & gb.NewLine & Error.Text)
     Return False
@@ -1193,7 +1193,7 @@ Public Function GuardarPlantilla(hConn As Connection, iIdPlantilla As Integer, i
   For i = 0 To aCodigos.Count - 1
     Try hConn.Exec("INSERT INTO revista_plantilla_resumen_seccion (id_plantilla, codigo, orden) VALUES (&1, &2, &3)", iIdPlantilla, aCodigos[i], i + 1)
     If Error Then
-      hConn.Rollback()
+      Try hConn.Rollback()
       m_Sonido.sonar("Error")
       Message.Error("No se pudo grabar la sección «" & aCodigos[i] & "»:" & gb.NewLine & Error.Text)
       Return False
@@ -1202,7 +1202,7 @@ Public Function GuardarPlantilla(hConn As Connection, iIdPlantilla As Integer, i
     For Each sIdioma In aIdiomas
       Try hConn.Exec("INSERT INTO revista_plantilla_resumen_titulo (id_plantilla, codigo, idioma, titulo) VALUES (&1, &2, &3, &4)", iIdPlantilla, aCodigos[i], sIdioma, aTitulos[i][sIdioma])
       If Error Then
-        hConn.Rollback()
+        Try hConn.Rollback()
         m_Sonido.sonar("Error")
         Message.Error("No se pudo grabar el título de «" & aCodigos[i] & "» en «" & sIdioma & "»:" & gb.NewLine & Error.Text)
         Return False
@@ -1213,7 +1213,7 @@ Public Function GuardarPlantilla(hConn As Connection, iIdPlantilla As Integer, i
   ' --- 2.3 CONFIRMACIÓN ---
   Try hConn.Commit()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron confirmar los cambios de la plantilla:" & gb.NewLine & Error.Text)
     Return False
@@ -1260,7 +1260,7 @@ Public Function BorrarPlantilla(hConn As Connection, iIdPlantilla As Integer) As
   If Not Error Then Try hConn.Exec("DELETE FROM revista_plantilla_resumen WHERE id_plantilla = &1", iIdPlantilla)
   If Not Error Then Try hConn.Commit()
   If Error Then
-    hConn.Rollback()
+    Try hConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudo borrar la plantilla:" & gb.NewLine & Error.Text)
     Return False

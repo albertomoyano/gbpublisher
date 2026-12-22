@@ -134,8 +134,8 @@ Public Sub GuardarTiempoTotal()
   Dim tiempoParcialSegundos As Integer
 
   If id_proyecto <= 0 Then Return
-  If IsNull(m_ConexionBD.mConn) Then Return
-  If Not m_ConexionBD.mConn.Opened Then Return
+  ' SE LLAMA AL CERRAR: SIN RED NO SE ESPERA A LA BASE
+  If Not m_ConexionBD.AsegurarConexion() Then Return
 
   tiempoParcialSegundos = (horas * 3600) + (minutos * 60) + segundos
 
@@ -145,7 +145,7 @@ Public Sub GuardarTiempoTotal()
     tiempoParcialSegundos
 
   Dim updateQuery As String = "UPDATE contador_tiempo SET tiempo_total = &1 WHERE id_proyecto = &2"
-  m_ConexionBD.mConn.Exec(updateQuery, tiempoTotalSegundos, CInt(id_proyecto))
+  Try m_ConexionBD.mConn.Exec(updateQuery, tiempoTotalSegundos, CInt(id_proyecto))
 
   If Error Then
     ' Error se ignora de forma silenciosa, por diseño.
@@ -176,7 +176,7 @@ Public Sub CargarTiempoTotal()
   If Not m_ConexionBD.mConn.Opened Then Return
 
   Dim queryTiempo As String = "SELECT tiempo_total FROM contador_tiempo WHERE id_proyecto = " & CStr(id_proyecto)
-  rResultado = m_ConexionBD.mConn.Exec(queryTiempo)
+  Try rResultado = m_ConexionBD.mConn.Exec(queryTiempo)
   If Error Then Return
 
   If rResultado.Available Then
@@ -213,15 +213,17 @@ Public Sub VerificarOCrearRegistroTimer()
   If IsNull(m_ConexionBD.mConn) Or Not m_ConexionBD.mConn.Opened Then Return
 
   sqlQuery = "SELECT id FROM contador_tiempo WHERE id_proyecto = " & CStr(id_proyecto)
-  rResultado = m_ConexionBD.mConn.Exec(sqlQuery)
+  Try rResultado = m_ConexionBD.mConn.Exec(sqlQuery)
   If Error Then Return
 
   If Not rResultado.Available Then
     Dim insertQuery As String = "INSERT INTO contador_tiempo (id_proyecto, tiempo_total) VALUES (" & CStr(id_proyecto) & ", 0)"
-    m_ConexionBD.mConn.Exec(insertQuery)
+    Try m_ConexionBD.mConn.Exec(insertQuery)
     If Error Then Return
 
-    Dim rID As Result = m_ConexionBD.mConn.Exec("SELECT LAST_INSERT_ID()")
+    Dim rID As Result
+    Try rID = m_ConexionBD.mConn.Exec("SELECT LAST_INSERT_ID()")
+    If Error Then Return
     If rID.Available Then nuevoID = rID[0]
   Endif
 

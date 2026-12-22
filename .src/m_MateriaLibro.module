@@ -345,10 +345,13 @@ Public Function Guardar(iIdLibro As Integer) As Boolean
 
   ' --- 2. TRANSACCIÓN ---
   ' Begin Y Commit EN PAR: EL DELETE Y LOS INSERT VAN JUNTOS (COMO m_VentaLibro)
-  m_ConexionBD.mConn.Begin()
-
-  Try m_ConexionBD.mConn.Exec("DELETE FROM libro_materia WHERE id_libro = &1", iIdLibro)
+  Try m_ConexionBD.mConn.Begin()
   If Error Then sError = Error.Text
+
+  If sError = "" Then
+    Try m_ConexionBD.mConn.Exec("DELETE FROM libro_materia WHERE id_libro = &1", iIdLibro)
+    If Error Then sError = Error.Text
+  Endif
 
   For iEsquema = 0 To aEsquemas.Max
     If sError <> "" Then Break
@@ -367,13 +370,20 @@ Public Function Guardar(iIdLibro As Integer) As Boolean
   ' --- 3. CONFIRMACIÓN, O NADA A MEDIAS ---
   ' EL TEXTO DEL ERROR SE GUARDA ANTES: Rollback PUEDE PISAR Error
   If sError <> "" Then
-    m_ConexionBD.mConn.Rollback()
+    Try m_ConexionBD.mConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron guardar las materias del libro:" & gb.NewLine & sError)
     Return False
   Endif
 
-  m_ConexionBD.mConn.Commit()
+  Try m_ConexionBD.mConn.Commit()
+  If Error Then
+    sError = Error.Text
+    Try m_ConexionBD.mConn.Rollback()
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron guardar las materias del libro:" & gb.NewLine & sError)
+    Return False
+  Endif
   Return True
 
 End

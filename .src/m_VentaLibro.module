@@ -131,10 +131,13 @@ Public Function Guardar(iIdLibro As Integer) As Boolean
   ' --- 2. TRANSACCIÓN ---
   ' Begin Y Commit EN PAR: EL DELETE Y LOS INSERT VAN JUNTOS. UNA CAJA VACÍA
   ' NO ES UNA FILA: LA COLUMNA url ES NOT NULL
-  m_ConexionBD.mConn.Begin()
-
-  Try m_ConexionBD.mConn.Exec("DELETE FROM libro_venta WHERE id_libro = &1", iIdLibro)
+  Try m_ConexionBD.mConn.Begin()
   If Error Then sError = Error.Text
+
+  If sError = "" Then
+    Try m_ConexionBD.mConn.Exec("DELETE FROM libro_venta WHERE id_libro = &1", iIdLibro)
+    If Error Then sError = Error.Text
+  Endif
 
   For iPos = 0 To aCajas.Max
     If sError <> "" Then Break
@@ -147,13 +150,20 @@ Public Function Guardar(iIdLibro As Integer) As Boolean
   ' --- 3. CONFIRMACIÓN, O NADA A MEDIAS ---
   ' EL TEXTO DEL ERROR SE GUARDA ANTES: Rollback PUEDE PISAR Error
   If sError <> "" Then
-    m_ConexionBD.mConn.Rollback()
+    Try m_ConexionBD.mConn.Rollback()
     m_Sonido.sonar("Error")
     Message.Error("No se pudieron guardar los puntos de venta:" & gb.NewLine & sError)
     Return False
   Endif
 
-  m_ConexionBD.mConn.Commit()
+  Try m_ConexionBD.mConn.Commit()
+  If Error Then
+    sError = Error.Text
+    Try m_ConexionBD.mConn.Rollback()
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron guardar los puntos de venta:" & gb.NewLine & sError)
+    Return False
+  Endif
   Return True
 
 End

@@ -95,7 +95,8 @@ Public Function AplicarDiario(sRuta As String) As String
   ' --- 3. TRANSACCIÓN ---
   ' Begin Y Commit EN PAR (COMO m_Financiamiento). EL ÚNICO (instancia, tipo,
   ' clave) HACE QUE UNA ALTA REPETIDA REEMPLACE EL ID EN LUGAR DE DUPLICAR
-  m_ConexionBD.mConn.Begin()
+  Try m_ConexionBD.mConn.Begin()
+  If Error Then Return Error.Text
   For Each sLinea In Split(sTexto, Chr(10), "", True)
     aCampos = Split(sLinea, Chr(9), "", False)
     ' UN RENGLÓN CORTADO (EL SCRIPT MURIÓ ESCRIBIÉNDOLO) NO SE ADIVINA
@@ -119,10 +120,12 @@ Public Function AplicarDiario(sRuta As String) As String
   ' --- 4. CONFIRMACIÓN, O NADA A MEDIAS ---
   ' EL TEXTO DEL ERROR SE GUARDA ANTES: Rollback PUEDE PISAR Error
   If sError <> "" Then
-    m_ConexionBD.mConn.Rollback()
+    Try m_ConexionBD.mConn.Rollback()
     Return sError
   Endif
-  m_ConexionBD.mConn.Commit()
+  ' SIN CONFIRMAR, EL DIARIO SE CONSERVA Y SE APLICA LA PRÓXIMA VEZ
+  Try m_ConexionBD.mConn.Commit()
+  If Error Then Return Error.Text
 
   ' --- 5. YA ANOTADO: EL DIARIO SE BORRA PARA QUE NO SE APLIQUE DOS VECES ---
   Try Kill sRuta
