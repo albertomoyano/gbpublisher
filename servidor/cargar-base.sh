@@ -8,6 +8,7 @@
 #             servidor perdido.
 #             Es parte de la capa del servidor, aparte del instalador.
 # Uso       : bash cargar-base.sh <volcado.sql>      (EN EL SERVIDOR, COMO root)
+#             bash cargar-base.sh <copia.sql.xz>     una copia nocturna
 # Qué hace  : 1. Controla que el volcado esté completo, que sea de esta base
 #                y que traiga los disparadores.
 #             2. Corta si hay alguien conectado a la base.
@@ -29,6 +30,10 @@ DB="gbpublisher"
 DIR_RESPALDOS="${GBP_DIR_SERVIDOR:-/root/gbpublisher}/respaldos"
 VOLCADO="${1:-}"
 PREVIO=""
+TEMPORAL=""
+# UNA COPIA COMPRIMIDA SE ABRE EN UN TEMPORAL QUE SE BORRA SIEMPRE AL SALIR
+TOPE=""
+trap al_salir EXIT
 
 ok()    { echo "✔ $*"; }
 info()  { echo "➜ $*"; }
@@ -47,6 +52,17 @@ completo() {
 }
 
 # ============================================
+# Función   : al_salir
+# Propósito : Deja todo como estaba, termine como termine: borra el temporal y
+#             repone el tope de paquete del servidor
+# Retorna   : nada
+# ============================================
+al_salir() {
+  [ -z "$TEMPORAL" ] || rm -f -- "$TEMPORAL"
+  [ -z "$TOPE" ] || mysql -e "SET GLOBAL max_allowed_packet=${TOPE};"
+}
+
+# ============================================
 # Función   : cargar
 # Propósito : Borra la base, la crea de nuevo y carga un volcado. EL JUEGO DE
 #             CARACTERES ES EL DEL PROYECTO, NO EL DEFECTO DE MySQL 8
@@ -55,7 +71,7 @@ completo() {
 # ============================================
 cargar() {
   mysql -e "SET SESSION lock_wait_timeout=30; DROP DATABASE IF EXISTS \`${DB}\`; CREATE DATABASE \`${DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" || return 1
-  mysql --default-character-set=utf8mb4 "$DB" < "$1"
+  mysql --default-character-set=utf8mb4 --max-allowed-packet=1G "$DB" < "$1"
 }
 
 # ============================================
@@ -69,7 +85,13 @@ contar() {
 
 # --- 1. VALIDACIÓN DEL VOLCADO ---
 [ "$(id -u)" -eq 0 ] || morir "Este script se corre como root, en el servidor."
-[ -r "$VOLCADO" ] || morir "Uso: bash cargar-base.sh <volcado.sql>"
+[ -r "$VOLCADO" ] || morir "Uso: bash cargar-base.sh <volcado.sql | copia.sql.xz>"
+ORIGEN="$VOLCADO"
+if [[ "$VOLCADO" == *.xz ]]; then
+  TEMPORAL="$(umask 077; mktemp /var/tmp/gbpublisher-carga.XXXXXX)" || morir "No se pudo crear un archivo temporal."
+  xz -dc -- "$VOLCADO" > "$TEMPORAL" || morir "La copia está dañada o no hay lugar para abrirla. No se tocó nada."
+  VOLCADO="$TEMPORAL"
+fi
 completo "$VOLCADO" || morir "El volcado está incompleto: falta la marca final «Dump completed». No se tocó nada."
 grep -q 'CREATE TABLE `esquema_version`' "$VOLCADO" || morir "El archivo no es un volcado de la base de gbpublisher. No se tocó nada."
 # UN VOLCADO CON --databases TRAE USE Y CARGARÍA EN OTRO LADO
@@ -88,19 +110,27 @@ CONECTADOS="$(valor "SELECT CONCAT(USER,'@',SUBSTRING_INDEX(HOST,':',1)) FROM in
 
 # --- 3. LA BASE QUE YA ESTÉ: CONFIRMAR Y RESPALDAR ---
 if [ -n "$(valor "SHOW DATABASES LIKE '${DB}';")" ] && [ "$(contar)" != "0 0 0" ]; then
-  echo "El servidor ya tiene una base ${DB}. Se va a REEMPLAZAR por ${VOLCADO}."
+  echo "El servidor ya tiene una base ${DB}. Se va a REEMPLAZAR por ${ORIGEN}."
   echo "  Proyectos que tiene hoy: $(valor "SELECT COUNT(*) FROM \`${DB}\`.proyectos;" 2>/dev/null || echo '?')"
   read -r -p "Escriba SI para seguir: " RESPUESTA
   [ "$RESPUESTA" = "SI" ] || morir "Cancelado. No se tocó nada."
   mkdir -p "$DIR_RESPALDOS" && chmod 700 "${DIR_RESPALDOS%/*}" "$DIR_RESPALDOS"
   PREVIO="${DIR_RESPALDOS}/gbpublisher-antes-de-cargar-$(date +%Y%m%d-%H%M%S).sql"
-  (umask 077; mysqldump --single-transaction --triggers --routines --events --no-tablespaces --default-character-set=utf8mb4 --result-file="$PREVIO" "$DB") \
+  (umask 077; mysqldump --single-transaction --max-allowed-packet=1G --triggers --routines --events --no-tablespaces --default-character-set=utf8mb4 --result-file="$PREVIO" "$DB") \
     && completo "$PREVIO" || morir "No se pudo respaldar la base actual. No se tocó nada."
   ok "Respaldo de la base actual: ${PREVIO}"
 fi
 
 # --- 4. CARGA ---
 info "Cargando…"
+# UNA ENTREGA DEL TRABAJO COMPARTIDO OCUPA EN EL VOLCADO UN 20 % MÁS QUE EN LA
+# BASE: UNA DE 58 MB PASA LOS 64 MB QUE EL SERVIDOR ACEPTA. EL TOPE SE SUBE SOLO
+# DURANTE LA CARGA Y LO REPONE al_salir
+TOPE_ACTUAL="$(valor "SELECT @@GLOBAL.max_allowed_packet;")"
+if [[ "$TOPE_ACTUAL" =~ ^[0-9]+$ ]] && [ "$TOPE_ACTUAL" -lt 268435456 ]; then
+  mysql -e "SET GLOBAL max_allowed_packet=268435456;" || morir "No se pudo preparar el servidor para la carga. No se tocó nada."
+  TOPE="$TOPE_ACTUAL"
+fi
 MOTIVO=""
 if ! cargar "$VOLCADO"; then
   MOTIVO="La carga falló."
