@@ -151,10 +151,20 @@ alcanzable desde una red más amplia, hay que filtrar el puerto 3306 en el
 cortafuegos.
 
 **4. El archivo de conexión en cada cliente.** Cada computadora cliente
-necesita una copia del `~/.gbpublisher/conexion.conf` del servidor, en la
-misma ruta de su usuario, con permisos 600 y la línea `host` cambiada a la
-IP del servidor. **Cada vez que se cambia la contraseña, hay que volver a
-copiarlo:** las computadoras con el archivo viejo dejan de conectarse.
+necesita una copia del `~/.gbpublisher/conexion.conf` del servidor, con
+otro nombre: `~/.gbpublisher/conexion-IP.conf`, con la IP que se elige al
+iniciar sesión (por ejemplo, `conexion-192.168.1.10.conf`). Lleva permisos
+600 y la IP en la línea `host`, **entre comillas**:
+
+```
+host="192.168.1.10"
+```
+
+Sin las comillas, la aplicación toma la IP por un número y no puede leer el
+archivo. El `conexion.conf` de la computadora cliente no se toca: sigue
+siendo el de su propia base local, y se puede trabajar con las dos.
+**Cada vez que se cambia la contraseña, hay que volver a copiarlo:** las
+computadoras con el archivo viejo dejan de conectarse.
 `configurar-conexion.sh` lo recuerda al terminar cuando hay cuentas de red.
 
 ### 3.5 Restaurar un respaldo
@@ -288,6 +298,12 @@ dice qué hacer. Lo escribe `configurar-conexion.sh`, que se corre **sin
 `sudo`** y pide la contraseña de administrador en una ventana solo para el
 cambio en MySQL; sin sesión gráfica, por ejemplo por SSH, la pide con
 `sudo` en la terminal.
+
+**El archivo de conexión de un servidor,** `~/.gbpublisher/conexion-IP.conf`.
+Es opcional y tiene el mismo formato. Si existe uno con la IP elegida al
+iniciar sesión, la aplicación usa ese; si no, usa `conexion.conf`. Lo
+entrega quien administra el servidor (sección 3.4): el instalador no lo
+crea ni lo modifica.
 
 **El respaldo diario,** en `~/.gbpublisher/respaldo/`, solo de la base
 local. Lo hace la aplicación en la primera apertura de cada día, en segundo

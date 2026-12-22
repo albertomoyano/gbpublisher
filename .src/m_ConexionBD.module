@@ -30,14 +30,35 @@ Public ErrorCredenciales As String   ' POR QUÉ NO SE PUDO PREPARAR LA ÚLTIMA C
 ' USUARIO, NO EN EL CÓDIGO (SC-106). LO ESCRIBE configurar-conexion.sh
 Public Const ARCHIVO_CONEXION As String = ".gbpublisher/conexion.conf"
 
+' UN SERVIDOR PUEDE TENER SU PROPIO ARCHIVO, CON SU DIRECCIÓN EN EL NOMBRE:
+' ~/.gbpublisher/conexion-10.86.47.1.conf. ES OPCIONAL Y LO COPIA QUIEN
+' ADMINISTRA EL SERVIDOR (servidor/preparar-servidor.sh); LA INSTALACIÓN
+' LOCAL NO LO TIENE Y EL INSTALADOR NO LO CONOCE
+Public Const PREFIJO_CONEXION_SERVIDOR As String = ".gbpublisher/conexion-"
+
 ' ============================================
 ' Función   : RutaConexion
-' Propósito : La ruta del archivo de conexión del usuario
-' Parámetros: (ninguno)
-' Retorna   : String — ~/.gbpublisher/conexion.conf
+' Propósito : La ruta del archivo con la credencial para un servidor. Si ese
+'             servidor tiene archivo propio, es ese; si no, el de siempre.
+'             Así la base local y un servidor pueden tener contraseñas
+'             distintas sin que una pise a la otra
+' Parámetros: sHost As String — el servidor elegido al iniciar sesión
+' Retorna   : String — ~/.gbpublisher/conexion-<servidor>.conf si existe;
+'             si no, ~/.gbpublisher/conexion.conf
 ' ============================================
-Public Function RutaConexion() As String
+Public Function RutaConexion(sHost As String) As String
 
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sPropia As String
+
+  ' --- 2. EL ARCHIVO PROPIO DEL SERVIDOR ---
+  ' LA DIRECCIÓN LA ESCRIBE UNA PERSONA: CON UNA BARRA SALDRÍA DE LA CARPETA
+  If Trim(sHost) <> "" And InStr(sHost, "/") = 0 Then
+    sPropia = User.Home &/ PREFIJO_CONEXION_SERVIDOR & Trim(sHost) & ".conf"
+    If Exist(sPropia) Then Return sPropia
+  Endif
+
+  ' --- 3. EL DE SIEMPRE ---
   Return User.Home &/ ARCHIVO_CONEXION
 
 End
@@ -45,7 +66,8 @@ End
 ' ============================================
 ' Función   : PrepararConexion
 ' Propósito : Configura una conexión MySQL a la base gbpublisher con la
-'             credencial del archivo de conexión ([client] user y password).
+'             credencial del archivo de conexión ([client] user y password),
+'             el propio de ese servidor si lo tiene (RutaConexion).
 '             Es el único lugar que arma la credencial: la usan
 '             ConexionAbierta, las dos sondas, FSysAdmin y la sonda de la
 '             base local del respaldo diario (m_RespaldoLocal.HayBaseLocal)
@@ -62,15 +84,26 @@ Public Function PrepararConexion(hConn As Connection, sHost As String) As Boolea
 
   ' --- 1. INICIALIZACIÓN DE VARIABLES ---
   Dim hArchivo As Settings
+  Dim sRuta As String
   Dim sUsuario As String
   Dim sClave As String
+  Dim sArreglo As String
 
   ErrorCredenciales = ""
+  sRuta = RutaConexion(sHost)
+
+  ' EL INSTALADOR SOLO REPARA EL ARCHIVO DE LA BASE LOCAL: EL DE UN SERVIDOR
+  ' SE VUELVE A COPIAR
+  If sRuta = User.Home &/ ARCHIVO_CONEXION Then
+    sArreglo = "Para rehacerlo, vuelva a ejecutar el instalador: bash instalador.sh"
+  Else
+    sArreglo = "Es el archivo propio del servidor " & Trim(sHost) & ": pida una copia nueva a quien lo administra."
+  Endif
 
   ' --- 2. EL ARCHIVO TIENE QUE EXISTIR ---
-  If Not Exist(RutaConexion()) Then
+  If Not Exist(sRuta) Then
     ErrorCredenciales = "Falta el archivo de conexión con la base de datos:" & gb.NewLine &
-      RutaConexion() & gb.NewLine & gb.NewLine &
+      sRuta & gb.NewLine & gb.NewLine &
       "Lo crea el instalador. Para rehacerlo, vuelva a ejecutar el instalador en una terminal " &
       "(verifica y repara la instalación):" & gb.NewLine & gb.NewLine &
       "bash instalador.sh"
@@ -78,16 +111,16 @@ Public Function PrepararConexion(hConn As Connection, sHost As String) As Boolea
   Endif
 
   ' --- 3. LA CREDENCIAL ---
-  Try hArchivo = New Settings(RutaConexion())
+  Try hArchivo = New Settings(sRuta)
   If Error Then
-    ErrorCredenciales = "No se pudo leer " & RutaConexion() & ": " & Error.Text
+    ErrorCredenciales = "No se pudo leer " & sRuta & ": " & Error.Text
     Return False
   Endif
   sUsuario = Trim(CStr(hArchivo["client/user", ""]))
   sClave = CStr(hArchivo["client/password", ""])
   If sUsuario = "" Or sClave = "" Then
-    ErrorCredenciales = "El archivo " & RutaConexion() & " no tiene el usuario o la contraseña " &
-      "([client] user y password). Para rehacerlo, vuelva a ejecutar el instalador: bash instalador.sh"
+    ErrorCredenciales = "El archivo " & sRuta & " no tiene el usuario o la contraseña " &
+      "([client] user y password). " & sArreglo
     Return False
   Endif
 
