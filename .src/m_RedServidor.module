@@ -37,6 +37,10 @@ Private Const ROJO As Integer = 0
 Private Const AMBAR As Integer = 1
 Private Const VERDE As Integer = 2
 
+' EL SERVIDOR EN EL QUE ESTÁ TRABAJANDO FSysAdmin; VACÍO SI NO ESTÁ ABIERTO. LO
+' FIJA ESE FORMULARIO, QUE TIENE SU PROPIA CONEXIÓN Y PUEDE NO SER EL DE LA SESIÓN
+Public ServidorAdmin As String
+
 Private $bActivo As Boolean          ' HAY UNA SESIÓN INICIADA
 Private $bCorte As Boolean           ' LA RED ESTÁ CORTADA (YA SE AVISÓ)
 Private $iFallas As Integer          ' FALLAS SEGUIDAS DE LA SONDA
@@ -366,8 +370,15 @@ Private Sub AvisarCorte()
     Return
   Endif
 
-  ' --- 2. CON UN FORMULARIO ABIERTO, UNA VENTANA ---
-  Message.Warning("Se cortó la conexión con el servidor." & gb.NewLine & gb.NewLine &
+  ' --- 2. LA ADMINISTRACIÓN TIENE SU PROPIA CONEXIÓN, QUE NO SE REPONE ---
+  If ServidorAdmin <> "" Then
+    FAvisoConexion.Avisar("Se cortó la conexión con el servidor." & gb.NewLine & gb.NewLine &
+      "Para seguir administrando, cierre el formulario y vuelva a entrar cuando el semáforo esté en verde.")
+    Return
+  Endif
+
+  ' --- 3. CON UN FORMULARIO ABIERTO, UNA VENTANA ---
+  FAvisoConexion.Avisar("Se cortó la conexión con el servidor." & gb.NewLine & gb.NewLine &
     "Lo que escribió sigue en pantalla, pero no se puede guardar hasta que el semáforo vuelva a verde.")
 
 End
@@ -393,7 +404,7 @@ Private Sub AvisarVuelta()
 
   ' --- 2. UN FORMULARIO TIENE DATOS DE ANTES DEL CORTE ---
   m_Sonido.sonar("Warning")
-  Message.Warning("Volvió la conexión con el servidor." & gb.NewLine & gb.NewLine &
+  FAvisoConexion.Avisar("Volvió la conexión con el servidor." & gb.NewLine & gb.NewLine &
     "La ventana «" & sVentana & "» muestra datos leídos antes del corte. Ciérrela y vuelva a abrirla antes de guardar. " &
     "Si escribió algo que no llegó a guardar, cópielo primero.")
 
@@ -430,8 +441,10 @@ Private Function VentanaAbierta() As String
 
   ' EL GLOBO TAMBIÉN ES UNA VENTANA, PERO NO ES MODAL NI TIENE TÍTULO
   For Each hVentana In Windows
-    ' LA DE CONEXIÓN NO MUESTRA DATOS DE LA BASE
-    If hVentana.Name = "FLogin" Then Continue
+    ' LA DE CONEXIÓN Y LA DE LOS AVISOS NO MUESTRAN DATOS DE LA BASE
+    If hVentana.Name = "FLogin" Or hVentana.Name = "FAvisoConexion" Then Continue
+    ' LA ADMINISTRACIÓN PUEDE ESTAR EN OTRO SERVIDOR: ESE NO SE CORTÓ
+    If hVentana.Name = "FSysAdmin" And ServidorAdmin <> m_ConexionBD.ipServidorActual Then Continue
     If hVentana.Visible And hVentana.Modal And hVentana.Title <> "" Then Return hVentana.Title
   Next
 
@@ -452,6 +465,9 @@ End
 ' ============================================
 Public Function Explicar(sError As String) As String
 
+  ' --- 0. DESDE LA ADMINISTRACIÓN, QUE ES MODAL: EL ERROR ES DE SU CONEXIÓN ---
+  If ServidorAdmin <> "" Then Return ExplicarAdmin(sError)
+
   ' --- 1. CON LA BASE LOCAL, O SIN SESIÓN, EL TEXTO QUEDA COMO ESTÁ ---
   If Not $bActivo Then Return sError
   If m_ConexionBD.EsLocal(m_ConexionBD.ipServidorActual) Then Return sError
@@ -468,6 +484,37 @@ Public Function Explicar(sError As String) As String
 
   ' --- 4. YA ESTABA CORTADA ---
   Return SIN_CONEXION
+
+End
+
+' ============================================
+' Función   : ExplicarAdmin
+' Propósito : Lo mismo que Explicar para la conexión de FSysAdmin, que no se
+'             repone sola: hay que cerrar el formulario y volver a entrar
+' Parámetros: sError As String — el Error.Text de una operación con la base
+' Retorna   : String — el texto para mostrar
+' ============================================
+Private Function ExplicarAdmin(sError As String) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTexto As String
+
+  ' --- 2. OTROS ERRORES QUEDAN COMO ESTÁN ---
+  If Not EsConexionPerdida(sError) Then Return sError
+
+  ' --- 3. CON QUÉ BASE SE PERDIÓ ---
+  If m_ConexionBD.EsLocal(ServidorAdmin) Then
+    sTexto = "Se perdió la conexión con la base de este equipo. Cierre este formulario y vuelva a entrar."
+  Else
+    sTexto = "Se cortó la conexión con el servidor " & ServidorAdmin & ". Cierre este formulario y vuelva a entrar cuando haya red."
+  Endif
+
+  ' --- 4. SE PERDIÓ MIENTRAS ESPERABA LA RESPUESTA ---
+  If InStr(sError, "during query", 1, gb.IgnoreCase) > 0 Then
+    sTexto &= gb.NewLine & gb.NewLine & "Si estaba guardando, no se sabe si el cambio quedó guardado: revíselo al volver a entrar."
+  Endif
+
+  Return sTexto
 
 End
 

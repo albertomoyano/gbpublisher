@@ -203,8 +203,9 @@ End
 ' Retornos:
 '   0  → Error al abrir conexión o ejecutar consulta
 '   1  → Conexión exitosa, usuario autenticado
-'   2  → Usuario inactivo o conectado desde otra máquina
+'   2  → Usuario inactivo (ya se avisó)
 '   3  → Usuario no encontrado
+'   4  → Conectado desde otro equipo, y se decidió no continuar
 '
 ' Flujo de validación:
 '   1. Abrir conexión MySQL
@@ -229,6 +230,7 @@ Public Function ConexionAbierta(ip As String, usuario As String, claveEncriptada
 
   Dim sSQL As String
   Dim hResultado As Result
+  Dim sAcceso As String
 
   ' CREAR Y CONFIGURAR CONEXIÓN MYSQL, CON LA CREDENCIAL DEL ARCHIVO (SC-106)
   mConn = New Connection
@@ -263,7 +265,8 @@ Public Function ConexionAbierta(ip As String, usuario As String, claveEncriptada
   ' CONSTRUCCIÓN DEL SQL DE VALIDACIÓN — PARAMETRIZADA (ANTI-INYECCIÓN)
   ' EL DRIVER ESCAPA usuario Y claveEncriptada; NO SE CONCATENAN CRUDOS.
   Error.Clear
-  sSQL = "SELECT * FROM usuarios WHERE usuario = &1 AND clave = &2"
+  ' LA MARCA DE LA SESIÓN VA COMO TEXTO: SE COMPARA CON LA GUARDADA (m_SesionLocal)
+  sSQL = "SELECT activo, en_linea, CAST(ultimo_acceso AS CHAR) AS acceso FROM usuarios WHERE usuario = &1 AND clave = &2"
 
   ' EJECUTAR CONSULTA PARAMETRIZADA
   Try hResultado = mConn.Exec(sSQL, usuario, claveEncriptada)
@@ -287,32 +290,31 @@ Public Function ConexionAbierta(ip As String, usuario As String, claveEncriptada
     Return 2
   End If
 
-  ' USUARIO YA CONECTADO EN OTRA MÁQUINA
-  ' EXCEPCIÓN: ESTE ARRANQUE CERRÓ A LA FUERZA UNA INSTANCIA DE ESTA MÁQUINA QUE
-  ' TENÍA A ESTE MISMO USUARIO (m_InicioCierre.TomarInstanciaUnica). SU
-  ' en_linea = 1 ES RESTO DE ESA INSTANCIA Y NO OTRA MÁQUINA. LA CLAVE YA SE
-  ' VALIDÓ EN LA CONSULTA DE ARRIBA. If ANIDADO: And NO ES SHORT-CIRCUIT (RC-GM-17)
+  ' EL USUARIO FIGURA CONECTADO. SI LA SESIÓN LA INICIÓ ESTE EQUIPO, ES RESTO DE
+  ' UN CIERRE A LA FUERZA, UN CORTE DE LUZ O UNA SALIDA SIN RED: SE RECUPERA SIN
+  ' PREGUNTAR (EN ESTE EQUIPO HAY UNA SOLA INSTANCIA, SC-121). SI NO, SE PREGUNTA.
+  ' LA CLAVE YA SE VALIDÓ EN LA CONSULTA DE ARRIBA. If ANIDADO: And NO ES
+  ' SHORT-CIRCUIT (RC-GM-17)
   If (hResultado["en_linea"] = True) Or (CInt(hResultado["en_linea"]) = 1) Then
-    If usuario <> m_InicioCierre.UsuarioInstanciaCerrada Then
-      m_Sonido.sonar("Warning")
-      Message.Warning("El usuario " & usuario & " ya está conectado en otra máquina.")
-      Return 2
+    If Not m_SesionLocal.EsSesionPropia(ip, usuario, hResultado["acceso"]) Then
+      m_Sonido.sonar("Question")
+      If Not FAvisoConexion.Preguntar("Su usuario figura conectado desde otro equipo." & gb.NewLine & gb.NewLine &
+        "Continúe solo si ese gbpublisher ya está cerrado: se liberan esa sesión y los proyectos que tenga abiertos.",
+        "Continuar", "No continuar") Then Return 4
     Endif
-  End If
 
-  ' PROYECTOS QUE LA INSTANCIA CERRADA DEJÓ OCUPADOS: SE LIBERAN POR EL DUEÑO,
-  ' COMO EN CerrarProyecto (SC-07). UNA SOLA VEZ: DESPUÉS SE OLVIDA EL USUARIO
-  If usuario = m_InicioCierre.UsuarioInstanciaCerrada Then
+    ' LOS PROYECTOS QUE ESA SESIÓN DEJÓ OCUPADOS SE LIBERAN POR EL DUEÑO, COMO EN
+    ' CerrarProyecto (SC-07). SOLO LOS DE ESTE USUARIO; EL TRABAJO COMPARTIDO
+    ' (SC-122) NO SE TOCA
     Try mConn.Exec(
       "UPDATE proyectos SET usuario_propietario = NULL, ocupado = 0 WHERE usuario_propietario = &1 AND ocupado = 1",
       usuario)
     If Error Then
       m_Sonido.sonar("Warning")
-      Message.Warning("No se pudieron liberar los proyectos de la sesión cerrada:" & Chr(10) & Error.Text)
+      Message.Warning("No se pudieron liberar los proyectos de la sesión anterior:" & Chr(10) & Error.Text)
     Else
       Try mConn.Commit
     Endif
-    m_InicioCierre.UsuarioInstanciaCerrada = ""
   Endif
 
   ' MARCAR USUARIO COMO CONECTADO Y LIMPIAR SU PROYECTO ACTUAL (BORRÓN INICIAL)
@@ -328,6 +330,11 @@ Public Function ConexionAbierta(ip As String, usuario As String, claveEncriptada
     m_Sonido.sonar("Warning")
     Message.Warning("Conexión establecida, pero no se pudo actualizar el estado en línea del usuario:" & Chr(10) & Error.Text)
   Endif
+
+  ' RECORDAR EN ESTE EQUIPO LA SESIÓN QUE SE ACABA DE INICIAR. SI LA LECTURA
+  ' FALLA, sAcceso QUEDA VACÍO Y EL PRÓXIMO INGRESO PREGUNTA
+  Try sAcceso = mConn.Exec("SELECT CAST(ultimo_acceso AS CHAR) AS acceso FROM usuarios WHERE usuario = &1", usuario)["acceso"]
+  m_SesionLocal.AnotarSesion(ip, usuario, sAcceso)
 
   ' GUARDAR EL USUARIO ACTUAL EN LA VARIABLE GLOBAL
   usuarioActual = usuario

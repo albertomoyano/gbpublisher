@@ -62,9 +62,6 @@ Property Read ArchivoProyectoEnCurso As String
 ' EL File DEL Lock VIVE TODA LA SESIÓN: SI SE LIBERARA, EL KERNEL SOLTARÍA EL
 ' LOCK. NO SE CIERRA AL SALIR: LO SUELTA LA MUERTE DEL PROCESO
 Private $hLockInstancia As File
-' USUARIO DE LA BASE DE LA INSTANCIA QUE ESTE ARRANQUE CERRÓ A LA FUERZA;
-' VACÍO SI NO HUBO CIERRE. LO LEE FLogin PARA DESTRABAR SU SESIÓN
-Public UsuarioInstanciaCerrada As String
 
 ' ============================================
 ' Función   : ResetearEstadoDeProyecto
@@ -555,7 +552,7 @@ Public Sub CerrarTodoMySQL()
   If Not bConexion And UsuarioEnCurso <> "" Then
     m_Sonido.sonar("Warning")
     Message.Warning("No hay conexión con el servidor. gbpublisher se cierra igual, pero en la base su usuario queda en línea y el proyecto, ocupado." & gb.NewLine & gb.NewLine &
-      "Se liberan desde el formulario de administración, eligiendo el servidor " & m_ConexionBD.ipServidorActual & ".")
+      "Se liberan solos la próxima vez que entre a ese servidor desde este equipo.")
   Endif
 
   If bConexion Then
@@ -658,9 +655,7 @@ End
 Public Function TomarInstanciaUnica() As Boolean
 
   ' --- 1. INICIALIZACIÓN DE VARIABLES ---
-  Dim aPid As String[]
   Dim iPid As Integer
-  Dim sUsuarioAnterior As String
 
   ' --- 2. INTENTO DIRECTO ---
   If IntentarLock(0) Then Return True
@@ -671,9 +666,7 @@ Public Function TomarInstanciaUnica() As Boolean
   If IntentarLock(2) Then Return True
 
   ' --- 4. IDENTIFICAR A LA DUEÑA DEL LOCK ---
-  aPid = LeerArchivoPid()
-  iPid = CInt(Val(aPid[0]))
-  sUsuarioAnterior = aPid[1]
+  iPid = LeerArchivoPid()
 
   ' SIN UN PID VERIFICADO NO SE MATA NADA: UN ARCHIVO VIEJO O CORRUPTO PODRÍA
   ' SEÑALAR UN PROCESO AJENO
@@ -697,9 +690,7 @@ Public Function TomarInstanciaUnica() As Boolean
     Return False
   Endif
 
-  ' --- 7. RECORDAR A QUIÉN SE CERRÓ ---
-  ' FLogin LO USA PARA DESTRABAR en_linea Y LOS PROYECTOS DE ESE USUARIO
-  UsuarioInstanciaCerrada = sUsuarioAnterior
+  ' SU SESIÓN EN LA BASE LA RECUPERA EL PRÓXIMO INGRESO (m_SesionLocal)
   Return True
 
 End
@@ -725,7 +716,7 @@ Private Function IntentarLock(fEspera As Float) As Boolean
   ' --- 2. LOCK TOMADO: PUBLICAR EL PID ---
   ' EN EL ARCHIVO DE PID, NUNCA EN EL DEL LOCK: ABRIR Y CERRAR EL ARCHIVO DEL
   ' LOCK DESDE ESTE PROCESO LO SUELTA (GV-248)
-  EscribirArchivoPid("")
+  EscribirArchivoPid()
   Return True
 
 End
@@ -793,14 +784,12 @@ End
 
 ' ============================================
 ' Función   : EscribirArchivoPid
-' Propósito : Escribe el archivo de PID: el PID propio en la primera línea
-'             y el usuario de la base en la segunda. Lo llaman el arranque
-'             (sin usuario), FLogin al conectar y el cierre de sesión.
+' Propósito : Escribe el PID propio en el archivo de PID, al tomar el lock.
 '             No es crítico: si falla, solo se pierde la oferta de cierre.
-' Parámetros: sUsuario As String — usuario de la base; vacío si no hay sesión
+' Parámetros: (ninguno)
 ' Retorna   : (Sub, sin retorno)
 ' ============================================
-Public Sub EscribirArchivoPid(sUsuario As String)
+Private Sub EscribirArchivoPid()
 
   ' --- 1. INICIALIZACIÓN DE VARIABLES ---
   Dim sStat As String
@@ -818,7 +807,7 @@ Public Sub EscribirArchivoPid(sUsuario As String)
   If iEspacio = 0 Then Return
 
   ' --- 4. ESCRIBIR ---
-  Try File.Save(RutaPid(), Left$(sStat, iEspacio - 1) & Chr(10) & sUsuario & Chr(10))
+  Try File.Save(RutaPid(), Left$(sStat, iEspacio - 1) & Chr(10))
 
 End
 
@@ -826,24 +815,21 @@ End
 ' Función   : LeerArchivoPid
 ' Propósito : Lee el archivo de PID de la instancia dueña del lock.
 ' Parámetros: (ninguno)
-' Retorna   : String[] — [PID, usuario de la base]; ["0", ""] si no se pudo.
+' Retorna   : Integer — el PID; 0 si no se pudo.
 ' ============================================
-Private Function LeerArchivoPid() As String[]
+Private Function LeerArchivoPid() As Integer
 
   ' --- 1. INICIALIZACIÓN DE VARIABLES ---
   Dim sContenido As String
-  Dim aLineas As String[]
 
   ' --- 2. LECTURA ---
   Try sContenido = File.Load(RutaPid())
-  If Error Then Return ["0", ""]
+  If Error Then Return 0
 
-  ' --- 3. DOS LÍNEAS: PID Y USUARIO ---
-  ' Split CONSERVA LOS VACÍOS (GV-233): CON UN ARCHIVO VACÍO DA CERO ELEMENTOS
-  aLineas = Split(sContenido, Chr(10))
-  If aLineas.Count = 0 Then Return ["0", ""]
-  If aLineas.Count = 1 Then Return [Trim$(aLineas[0]), ""]
-  Return [Trim$(aLineas[0]), Trim$(aLineas[1])]
+  ' --- 3. LA PRIMERA LÍNEA ---
+  ' UNA VERSIÓN ANTERIOR ESCRIBÍA TAMBIÉN EL USUARIO EN LA SEGUNDA. Val DE UN
+  ' TEXTO QUE NO ES NÚMERO DA Null, Y CInt(Null) ES 0
+  Return CInt(Val(Trim$(Split(sContenido & Chr(10), Chr(10))[0])))
 
 End
 

@@ -48,7 +48,11 @@ morir() { echo "✖ $*" >&2; exit 1; }
 # Retorna   : 0 si abre la sesión
 # ============================================
 abre_sesion() {
-  mysql --defaults-extra-file="$1" --connect-timeout=5 -N -B -e "SELECT 1;" >/dev/null 2>&1
+  # information_schema EXPLÍCITA: EL ARCHIVO TRAE database=gbpublisher PARA
+  # LOS PUESTOS, Y EN UN SERVIDOR NUEVO ESA BASE TODAVÍA NO EXISTE. SIN ESTO,
+  # EL CLIENTE FALLA (1049 O 1044) AUNQUE LA CUENTA FUNCIONE, Y CADA CORRIDA
+  # CAMBIARÍA LA CONTRASEÑA
+  MOTIVO="$(mysql --defaults-extra-file="$1" --connect-timeout=5 -N -B -e "SELECT 1;" information_schema 2>&1 >/dev/null)"
 }
 
 # ============================================
@@ -118,7 +122,7 @@ NUEVO="$(umask 077 && mktemp "${DIR_CONF}/conexion.XXXXXX")" || morir "No se pud
 mv -f "$NUEVO" "$CONF"
 
 # --- 5. VERIFICACIÓN ---
-abre_sesion "$CONF" || morir "El archivo quedó escrito, pero no abre una sesión por ${DIRECCION}. Revise bind-address y el rango."
+abre_sesion "$CONF" || morir "El archivo quedó escrito, pero no abre una sesión por ${DIRECCION}. Revise bind-address y el rango. MySQL dice: ${MOTIVO}"
 ok "La conexión por ${DIRECCION} funciona."
 info "Archivo para los puestos: ${CONF}"
 exit 0

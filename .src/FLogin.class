@@ -135,6 +135,10 @@ Public Sub btnConectarServer_Click()
   ' INTENTAR CONEXIÓN
   iResultado = m_ConexionBD.ConexionAbierta(ip, usuario, sClaveEncriptada)
 
+  ' SIN SESIÓN NO QUEDA LA CONEXIÓN ABIERTA: SI NO, AL VOLVER A ESTE FORMULARIO
+  ' DICE QUE YA HAY UNA CONEXIÓN ACTIVA
+  If iResultado <> 1 Then Try m_ConexionBD.mConn.Close()
+
   Select Case iResultado
       ' --- 1. Validar estructura del esquema ---
       ' ANTES DE HABILITAR FMAIN VERIFICAMOS QUE LA BD TIENE
@@ -160,9 +164,6 @@ Public Sub btnConectarServer_Click()
       m_Sonido.sonar("Info")
       Message.Info("Conexión exitosa al servidor " & ip)
       m_InicioCierre.UsuarioEnCurso = usuario
-      ' EL ARCHIVO DE PID LLEVA EL USUARIO: SI ESTA INSTANCIA SE CUELGA Y OTRO
-      ' ARRANQUE LA CIERRA, SABE A QUIÉN DESTRABAR (m_ConexionBD.ConexionAbierta)
-      m_InicioCierre.EscribirArchivoPid(usuario)
 
       ' --- 2b. ARRANCAR EL CONTROL DE LA RED Y SU SEMÁFORO ---
       m_RedServidor.Iniciar()
@@ -220,9 +221,8 @@ Public Sub btnConectarServer_Click()
       m_Bibtex.RellenarTipoDeEntrada([FMain.cmbTipoDeEntrada])
       bCierrePermitido = True
       Me.Close()
-    Case 2
-      m_Sonido.sonar("Error")
-      Message.Error("El usuario ya está conectado o está inactivo.")
+    Case 2, 4
+      ' INACTIVO, O SE DECIDIÓ NO CONTINUAR: ConexionAbierta YA LO DIJO
     Case 3
       m_Sonido.sonar("Error")
       Message.Error("Usuario y/o clave incorrectos.")
@@ -331,7 +331,7 @@ Public Sub btnDesconectarServer_Click()
     Else
       m_Sonido.sonar("Warning")
       Message.Warning("No hay conexión con el servidor. La sesión se cierra igual, pero en la base su usuario queda en línea." & gb.NewLine & gb.NewLine &
-        "Se libera desde el formulario de administración, eligiendo el servidor " & m_ConexionBD.ipServidorActual & ".")
+        "Se libera sola la próxima vez que entre a ese servidor desde este equipo.")
     Endif
   Endif
 
@@ -350,8 +350,6 @@ Public Sub btnDesconectarServer_Click()
   ' --- 6. LIMPIAR ESTADO DE SESIÓN ---
   m_InicioCierre.UsuarioEnCurso = ""
   m_InicioCierre.IdUsuarioEnCurso = 0
-  ' SIN SESIÓN NO HAY USUARIO QUE DESTRABAR SI ESTA INSTANCIA SE CUELGA
-  m_InicioCierre.EscribirArchivoPid("")
   ' NOTAS: CIERRA LA CONEXIÓN DE SONDEO, VACÍA LA PESTAÑA Y OCULTA EL INDICADOR
   m_Notas.TerminarSesion()
 

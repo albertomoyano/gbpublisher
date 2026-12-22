@@ -19,9 +19,13 @@ Public sUsuarioActual As String
 Public sRolActual As String
 Public sServidorActual As String
 ' --- PESTAÑA «Respaldos» (tsFSysAdmin, ÍNDICE 3): LOS RESPALDOS DE LA BASE
-' LOCAL (m_RespaldoLocal). SE CARGA AL ENTRAR A LA PESTAÑA, NO AL ABRIR EL
+' LOCAL (m_RespaldoLocal). SOLO SE VE AL ENTRAR A LA BASE LOCAL
+' (HabilitarABMUsuarios). SE CARGA AL ENTRAR A LA PESTAÑA, NO AL ABRIR EL
 ' FORMULARIO: LISTAR LEE LA CARPETA DE RESPALDOS
 Private Const PESTANA_RESPALDOS As Integer = 3
+' FONDOS DEL TÍTULO QUE DICE QUÉ BASE SE ADMINISTRA (MostrarBase)
+Private Const FONDO_SERVIDOR As Integer = &HFFD8A0
+Private Const FONDO_LOCAL As Integer = &HCFE6FF
 ' CLAVE DEL NODO (MAAMM, DAAMMDD) → [archivo, miembro] EN LA CARPETA
 Private $cRespaldos As New Collection
 ' EL DÍA EXTRAÍDO: SU CLAVE Y EL TEMPORAL DONDE ESTÁ
@@ -144,7 +148,9 @@ Public Sub Form_Open()
   Endif
 
   ' --- 2. Cargar IPs disponibles ---
+  ' QUEDA ELEGIDO EL SERVIDOR DE LA SESIÓN; SIN SESIÓN, EL ÚLTIMO QUE SE USÓ
   m_FuncionesGenericas.CargarComboBoxIP(ComboBoxIP)
+  MostrarBase(lblBase, ComboBoxIP.Text)
 
   ' --- 3. Mostrar paneles de validación inicial ---
   HBox1a.Visible = True
@@ -283,7 +289,8 @@ Public Sub btnValidarSuperuser_Click()
   ' --- 4. Conectar a MySQL ---
   If Not ConectarMySQL(sIP) Then
     m_Sonido.sonar("Error")
-    Message.Error("Admin válido, pero no se pudo conectar al servidor MySQL.")
+    Message.Error("La clave de administrador es correcta, pero no se pudo conectar con la base de " & sIP & "." & gb.NewLine & gb.NewLine &
+      "Si es la del servidor, revise que la VPN esté conectada.")
     Return
   Endif
 
@@ -291,6 +298,8 @@ Public Sub btnValidarSuperuser_Click()
   sUsuarioActual = sUsuario
   sServidorActual = sIP
   sRolActual = "superadmin"
+  ' DESDE ACÁ, LOS ERRORES DE CONEXIÓN SON DE ESTA Y NO DE LA SESIÓN
+  m_RedServidor.ServidorAdmin = sIP
 
   m_Sonido.sonar("Info")
   Message.Info("Acceso concedido como SUPERADMINISTRADOR.")
@@ -311,7 +320,7 @@ Public Sub btnValidarSuperuser_Click()
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Error: " & Error.Text & " (" & Error.Where & ")")
+  Message.Error("Error: " & m_RedServidor.Explicar(Error.Text) & " (" & Error.Where & ")")
 
 End
 
@@ -375,7 +384,7 @@ Private Function ConectarMySQL(sIP As String) As Boolean
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Error conectando a MySQL: " & Error.Text)
+  Message.Error("Error conectando a MySQL: " & m_RedServidor.Explicar(Error.Text))
   Return False
 
 End
@@ -393,7 +402,11 @@ Private Sub HabilitarABMUsuarios()
   btnGuardarUsuario.Visible = False
   btnGuardarCambiosUsuario.Visible = False
 
-  LabelSesion.Text = "Conectado como administrador: " & sUsuarioActual & " @ " & sServidorActual
+  MostrarBase(LabelSesion, sServidorActual)
+  LabelSesion.Text &= "  ·  administrador: " & sUsuarioActual
+  ' LOS RESPALDOS SON LOS DE LA BASE LOCAL (SC-123) Y RESTAURAR LA PISA: CON LA
+  ' DEL SERVIDOR A LA VISTA, LA PESTAÑA SE PRESTARÍA A CONFUSIÓN
+  tsFSysAdmin[PESTANA_RESPALDOS].Visible = m_ConexionBD.EsLocal(sServidorActual)
 
   ' --- 2. Cargar datos del servidor ---
   CargarUsuariosDelServidor()
@@ -468,7 +481,7 @@ Private Sub CargarUsuariosDelServidor()
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Error al cargar usuarios: " & Error.Text)
+  Message.Error("Error al cargar usuarios: " & m_RedServidor.Explicar(Error.Text))
 
 End
 
@@ -534,7 +547,7 @@ Public Sub btnCrearAdmin_Click()
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Error: " & Error.Text & " (" & Error.Where & ")")
+  Message.Error("Error: " & m_RedServidor.Explicar(Error.Text) & " (" & Error.Where & ")")
 
 End
 
@@ -651,6 +664,75 @@ Public Sub btnNuevaIP_Click()
 
   FEditarIPs.ShowModal()
   m_FuncionesGenericas.CargarComboBoxIP(ComboBoxIP)
+  MostrarBase(lblBase, ComboBoxIP.Text)
+
+End
+
+' ============================================
+' Función   : ComboBoxIP_Click
+' Propósito : Al elegir otro servidor, cambia el título que dice qué base es
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ComboBoxIP_Click()
+
+  MostrarBase(lblBase, ComboBoxIP.Text)
+
+End
+
+' ============================================
+' Función   : MostrarBase
+' Propósito : Escribe en un título qué base se administra, con un fondo para la
+'             del servidor y otro para la de este equipo: confundirlas hizo
+'             buscar en una lo que estaba en la otra (Alberto, 22/12/2026)
+' Parámetros: hTitulo As Label — dónde se escribe
+'             sServidor As String — dirección elegida
+' Retorna   : nada
+' ============================================
+Private Sub MostrarBase(hTitulo As Label, sServidor As String)
+
+  ' --- 1. SIN SERVIDOR ELEGIDO ---
+  If sServidor = "" Then
+    hTitulo.Text = "ELIJA UN SERVIDOR"
+    hTitulo.Background = Color.Default
+    hTitulo.Foreground = Color.Default
+    Return
+  Endif
+
+  ' --- 2. EL TEXTO Y EL FONDO ---
+  hTitulo.Foreground = Color.Black
+  If m_ConexionBD.EsLocal(sServidor) Then
+    hTitulo.Text = "BASE LOCAL DE ESTE EQUIPO"
+    hTitulo.Background = FONDO_LOCAL
+  Else
+    hTitulo.Text = "BASE DEL SERVIDOR " & sServidor
+    hTitulo.Background = FONDO_SERVIDOR
+  Endif
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : La administración terminó: los errores de conexión vuelven a ser
+'             los de la sesión (m_RedServidor.Explicar)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Close()
+
+  m_RedServidor.ServidorAdmin = ""
+
+End
+
+' ============================================
+' Función   : btnCerrarAcceso_Click
+' Propósito : Cierra el formulario sin haber entrado
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCerrarAcceso_Click()
+
+  btnCerrar_Click()
 
 End
 
@@ -725,7 +807,7 @@ Public Sub btnProyectosEnCurso_Click()
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Error cargando proyectos en curso: " & Error.Text)
+  Message.Error("Error cargando proyectos en curso: " & m_RedServidor.Explicar(Error.Text))
 
 End
 
@@ -750,7 +832,7 @@ Public Sub btnProyectosArchivados_Click()
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Error cargando proyectos archivados: " & Error.Text)
+  Message.Error("Error cargando proyectos archivados: " & m_RedServidor.Explicar(Error.Text))
 
 End
 
@@ -866,7 +948,7 @@ Private Sub CargarProyectosDelServidor()
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Error cargando proyectos: " & Error.Text)
+  Message.Error("Error cargando proyectos: " & m_RedServidor.Explicar(Error.Text))
 
 End
 
@@ -981,7 +1063,7 @@ Public Sub btnGuardarCambiosProyecto_Click()
 
 FALLA_SQL:
   ' EL TEXTO SE GUARDA ANTES DEL Rollback, QUE PODRÍA PISARLO
-  sError = Error.Text
+  sError = m_RedServidor.Explicar(Error.Text)
   Try hConnServidor.Rollback()
   m_Sonido.sonar("Error")
   Message.Error("Error guardando cambios: " & sError)
@@ -1802,7 +1884,7 @@ Private Sub CargarColecciones()
   Try $result = hConnServidor.Exec(sQuery)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("Error al cargar colecciones:" & Chr(10) & Error.Text)
+    Message.Error("Error al cargar colecciones:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -1878,7 +1960,7 @@ Private Sub CargarSeriesDeColeccion(iIdColeccion As Integer, bColeccionActiva As
   Try $result = hConnServidor.Exec(sQuery, iIdColeccion)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("Error al cargar series:" & Chr(10) & Error.Text)
+    Message.Error("Error al cargar series:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -2149,7 +2231,7 @@ Public Sub btnNuevaColeccion_Click()
 
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("Error al crear colección:" & Chr(10) & Error.Text)
+    Message.Error("Error al crear colección:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -2207,7 +2289,7 @@ Public Sub btnNuevaSerie_Click()
 
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("Error al crear serie:" & Chr(10) & Error.Text)
+    Message.Error("Error al crear serie:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -2273,7 +2355,7 @@ Public Sub btnGuardarCambiosColeccion_Click()
     Try hConnServidor.Begin()
     If Error Then
       m_Sonido.sonar("Error")
-      Message.Error("Error al iniciar transacción:" & Chr(10) & Error.Text)
+      Message.Error("Error al iniciar transacción:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
       Return
     Endif
 
@@ -2282,7 +2364,7 @@ Public Sub btnGuardarCambiosColeccion_Click()
     If Error Then
       Try hConnServidor.Rollback()
       m_Sonido.sonar("Error")
-      Message.Error("Error al abrir la colección para edición:" & Chr(10) & Error.Text)
+      Message.Error("Error al abrir la colección para edición:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
       Return
     Endif
 
@@ -2312,7 +2394,7 @@ Public Sub btnGuardarCambiosColeccion_Click()
       If Error Then
         Try hConnServidor.Rollback()
         m_Sonido.sonar("Error")
-        Message.Error("Error al guardar colección:" & Chr(10) & Error.Text)
+        Message.Error("Error al guardar colección:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
         Return
       Endif
     End With
@@ -2326,7 +2408,7 @@ Public Sub btnGuardarCambiosColeccion_Click()
         If Error Then
           Try hConnServidor.Rollback()
           m_Sonido.sonar("Error")
-          Message.Error("Error al actualizar series en cascada:" & Chr(10) & Error.Text)
+          Message.Error("Error al actualizar series en cascada:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
           Return
         Endif
       Endif
@@ -2336,7 +2418,7 @@ Public Sub btnGuardarCambiosColeccion_Click()
       If Error Then
         Try hConnServidor.Rollback()
         m_Sonido.sonar("Error")
-        Message.Error("Error al confirmar cambios:" & Chr(10) & Error.Text)
+        Message.Error("Error al confirmar cambios:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
         Return
       Endif
 
@@ -2396,7 +2478,7 @@ Public Sub btnGuardarCambiosSerie_Click()
     Try rSerie = hConnServidor.Edit("series", "id_serie = &1", $iSerieActual)
     If Error Then
       m_Sonido.sonar("Error")
-      Message.Error("Error al abrir la serie para edición:" & Chr(10) & Error.Text)
+      Message.Error("Error al abrir la serie para edición:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
       Return
     Endif
 
@@ -2416,7 +2498,7 @@ Public Sub btnGuardarCambiosSerie_Click()
       Try .Update()
       If Error Then
         m_Sonido.sonar("Error")
-        Message.Error("Error al guardar serie:" & Chr(10) & Error.Text)
+        Message.Error("Error al guardar serie:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
         Return
       Endif
     End With
@@ -2508,7 +2590,7 @@ Public Sub btnGuardarUsuario_Click()
 
   Catch
     m_Sonido.sonar("Error")
-    Message.Error("Error creando usuario: " & Error.Text)
+    Message.Error("Error creando usuario: " & m_RedServidor.Explicar(Error.Text))
 
 End
 
@@ -2601,7 +2683,7 @@ Public Sub btnGuardarCambiosUsuario_Click()
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Error guardando cambios: " & Error.Text)
+  Message.Error("Error guardando cambios: " & m_RedServidor.Explicar(Error.Text))
 
 End
 
@@ -3167,7 +3249,7 @@ Private Sub CargarNotasAdmin()
     "ORDER BY u.activo, p.nombre")
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudieron cargar los grupos de notas:" & Chr(10) & Error.Text)
+    Message.Error("No se pudieron cargar los grupos de notas:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -3204,7 +3286,7 @@ Private Sub CargarNotasAdmin()
     "WHERE u.activo = 0 AND n.fecha_cierre IS NULL GROUP BY u.id, u.usuario ORDER BY u.usuario")
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudieron cargar los usuarios con notas abiertas:" & Chr(10) & Error.Text)
+    Message.Error("No se pudieron cargar los usuarios con notas abiertas:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -3296,7 +3378,7 @@ Public Sub gvNotasGrupos_Click()
     "WHERE m.id_grupo = &1 AND m.fecha_baja IS NULL AND u.activo = 1 ORDER BY u.usuario", $aNotasGrupos[iFila])
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudieron cargar los miembros del grupo:" & Chr(10) & Error.Text)
+    Message.Error("No se pudieron cargar los miembros del grupo:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -3365,7 +3447,7 @@ Public Sub btnNotasTransferir_Click()
       $aNotasGrupos[iFila], $aNotasCandidatos[iCandidato])
     If Error Then
       m_Sonido.sonar("Error")
-      Message.Error("No se pudo transferir el rol de creador:" & Chr(10) & Error.Text)
+      Message.Error("No se pudo transferir el rol de creador:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
       Return
     Endif
 
@@ -3413,7 +3495,7 @@ Public Sub btnNotasCerrarAutor_Click()
       $aNotasAutores[iFila], sUsuarioActual)
     If Error Then
       m_Sonido.sonar("Error")
-      Message.Error("No se pudieron cerrar las notas:" & Chr(10) & Error.Text)
+      Message.Error("No se pudieron cerrar las notas:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
       Return
     Endif
 

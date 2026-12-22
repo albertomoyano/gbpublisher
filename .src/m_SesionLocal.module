@@ -1,0 +1,99 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_SesionLocal
+' Propósito : LO QUE ESTE EQUIPO RECUERDA DE SUS CONEXIONES: EL ÚLTIMO SERVIDOR
+'             ELEGIDO Y LA ÚLTIMA SESIÓN INICIADA EN CADA UNO. CON ESO, UNA
+'             SESIÓN QUE NO SE CERRÓ BIEN SE RECUPERA SOLA AL VOLVER A ENTRAR
+'             DESDE EL MISMO EQUIPO (PROPUESTA APROBADA POR ALBERTO, 22/12/2026).
+' Archivo   : gbpublisher.conf (SC-17), EN LA CARPETA DEL USUARIO: SOBREVIVE A
+'             UN REINICIO, A DIFERENCIA DEL ARCHIVO DE PID DE /tmp (SC-121).
+'             [Conexion] UltimoServidor; [Sesion/<servidor>] Usuario, Acceso.
+' La marca  : usuarios.ultimo_acceso, QUE SOLO CAMBIA AL ENTRAR. SI EL DE LA
+'             BASE ES EL MISMO QUE SE GUARDÓ ACÁ, NADIE ENTRÓ DESPUÉS CON ESE
+'             USUARIO: LA SESIÓN ABIERTA ES DE ESTE EQUIPO. POR ESO LO GUARDADO
+'             NO SE BORRA AL SALIR: SI ALGUIEN ENTRA DESDE OTRO EQUIPO, DEJA DE
+'             COINCIDIR SOLO.
+' ============================================
+
+Private Const CLAVE_ULTIMO_SERVIDOR As String = "Conexion/UltimoServidor"
+
+' ============================================
+' Función   : AnotarSesion
+' Propósito : Recuerda que este equipo inició la sesión de un usuario en un
+'             servidor. La llama m_ConexionBD.ConexionAbierta al entrar
+' Parámetros: sServidor As String — dirección del servidor
+'             sUsuario As String — usuario de la base
+'             sAcceso As String — usuarios.ultimo_acceso recién escrito
+' Retorna   : nada
+' ============================================
+Public Sub AnotarSesion(sServidor As String, sUsuario As String, sAcceso As String)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConf As Settings
+
+  ' --- 2. ESCRITURA ---
+  ' NO ES CRÍTICO: SI FALLA, EL PRÓXIMO INGRESO PREGUNTA EN VEZ DE RECUPERAR
+  Try hConf = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Error Then Return
+  hConf["Sesion/" & sServidor & "/Usuario"] = sUsuario
+  hConf["Sesion/" & sServidor & "/Acceso"] = sAcceso
+  hConf[CLAVE_ULTIMO_SERVIDOR] = sServidor
+  Try hConf.Save()
+
+End
+
+' ============================================
+' Función   : EsSesionPropia
+' Propósito : Si la sesión que figura abierta en la base la inició este equipo
+' Parámetros: sServidor As String — dirección del servidor
+'             sUsuario As String — usuario de la base
+'             sAcceso As String — usuarios.ultimo_acceso que tiene la base
+' Retorna   : Boolean — True si coinciden el usuario y la marca. Ante la duda,
+'             False: quien llama pregunta
+' ============================================
+Public Function EsSesionPropia(sServidor As String, sUsuario As String, sAcceso As String) As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConf As Settings
+  Dim sUsuarioGuardado As String
+  Dim sAccesoGuardado As String
+
+  ' --- 2. LECTURA ---
+  If sAcceso = "" Then Return False
+  Try hConf = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Error Then Return False
+  Try sUsuarioGuardado = hConf["Sesion/" & sServidor & "/Usuario", ""]
+  If Error Then Return False
+  Try sAccesoGuardado = hConf["Sesion/" & sServidor & "/Acceso", ""]
+  If Error Then Return False
+
+  ' --- 3. COMPARACIÓN ---
+  Return sUsuarioGuardado = sUsuario And sAccesoGuardado = sAcceso
+
+End
+
+' ============================================
+' Función   : ServidorPropuesto
+' Propósito : El servidor que se ofrece elegido en las listas de conexión: el
+'             de la sesión abierta o, sin sesión, el último que se usó
+' Parámetros: ninguno
+' Retorna   : String — la dirección; vacío si no hay ninguno
+' ============================================
+Public Function ServidorPropuesto() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hConf As Settings
+  Dim sServidor As String
+
+  ' --- 2. CON SESIÓN, EL SUYO ---
+  If m_InicioCierre.UsuarioEnCurso <> "" Then Return m_ConexionBD.ipServidorActual
+
+  ' --- 3. SIN SESIÓN, EL ÚLTIMO ---
+  Try hConf = New Settings(m_InicioCierre.RutaConfiguracion())
+  If Error Then Return ""
+  Try sServidor = hConf[CLAVE_ULTIMO_SERVIDOR, ""]
+
+  Return sServidor
+
+End
