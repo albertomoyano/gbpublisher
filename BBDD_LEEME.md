@@ -11,10 +11,21 @@ leerlo.** El instalador crea la base, la cuenta de conexión y su
 contraseña, y aplica las actualizaciones de cada versión. Su guía es
 [LEER-INSTALADOR.md](LEER-INSTALADOR.md).
 
-Hoy el instalador prepara solamente una **base local**: una computadora con
-su propia base, que solo acepta conexiones desde ella misma. Una instalación
-con servidor, en la que varias computadoras usan una misma base, no está
-automatizada: se hace a mano, con lo que se explica en la sección 3.4.
+El instalador prepara solamente una **base local**: una computadora con su
+propia base, que solo acepta conexiones desde ella misma. Una instalación
+con servidor, en la que varias computadoras usan una misma base, se hace
+aparte (sección 3.4).
+
+**También sirve a quien trabaja solo.** El servidor no es únicamente para
+equipos de varias personas. Si usted tiene más de una computadora, por
+ejemplo un escritorio y una notebook, puede guardar la base en un servidor
+remoto y encontrar los mismos datos en todas. Es opcional: con una sola
+computadora, la base local alcanza.
+
+> **Modo remoto por VPN: validado desde gbpublisher X.Y.Z-VPN.** Las versiones
+> anteriores pueden conectarse a un servidor, pero si la red se corta la
+> ventana se congela y el usuario queda bloqueado. Todas las computadoras
+> que usen el servidor necesitan esa versión o una posterior.
 
 Quien mantiene el proyecto (cambios de esquema, generación del baseline)
 tiene su documento aparte: [BBDD_MANTENIMIENTO.md](BBDD_MANTENIMIENTO.md).
@@ -104,20 +115,69 @@ cada una antes de empezar, y cada una muestra el comando.
 
 ### 3.4 Compartir la base entre varias computadoras
 
-> **Sin procedimiento probado.** Esta sección reúne lo que hoy se sabe. No
-> hay todavía un instalador para este caso ni una guía verificada de punta
-> a punta. Si lo va a hacer, avísenos por un issue (sección 4): lo que
-> encuentre sirve para la guía.
+**A quién le sirve.** A un equipo de varias personas, y también a una sola
+persona con más de una computadora. La preparación es la misma. Quien
+trabaja solo tiene que saber tres cosas:
 
-La computadora que tiene la base pasa a ser el servidor. Hacen falta cuatro
-cosas, y ningún script de gbpublisher las resuelve:
+- **En el servidor está solo la base.** Los archivos de los proyectos (los
+  `.md`, las imágenes, las salidas) siguen en cada computadora y se llevan
+  de una a otra con git.
+- **Conviene cerrar gbpublisher en una computadora antes de abrirlo en
+  otra.** Si quedó abierto, al entrar desde la segunda la aplicación lo
+  avisa y pregunta antes de seguir.
+- **El servidor queda a su cargo:** contratarlo, configurar la VPN,
+  mantenerlo actualizado y respaldarlo (sección 6).
+
+La base local de cada computadora no se pierde ni cambia: al iniciar sesión
+se elige con cuál trabajar.
+
+**Qué está validado.** Desde gbpublisher X.Y.Z-VPN, un servidor propio al que se
+llega por una VPN. Se probó con este equipo:
+
+- servidor: Ubuntu 24.04 con MySQL 8.0, sin gbpublisher instalado;
+- red: WireGuard; MySQL escucha solo en el propio servidor y en la dirección
+  de la VPN, nunca en la dirección pública;
+- computadora de trabajo: Linux Mint, con su base local intacta.
+
+Se probaron los cortes de red con y sin formularios abiertos, la salida sin
+red, el corte de corriente y el ingreso desde otro equipo.
+
+**Qué no está validado.** Una red interna sin VPN, que debería funcionar
+igual pero no se probó, y varias personas trabajando a la vez por la VPN.
+
+**Cómo se comporta con la red cortada.** El semáforo pasa a rojo y un aviso
+lo explica. Se puede seguir escribiendo en el editor; las fichas y los
+metadatos se guardan cuando vuelve a verde. La conexión se repone sola. Si
+gbpublisher se cierra sin red, el usuario y su proyecto se liberan solos al
+volver a entrar desde el mismo equipo; desde otro, pregunta antes.
+
+**Los scripts.** La carpeta `servidor/` del repositorio trae dos, que se
+corren en el servidor como `root`, con MySQL ya instalado y la VPN
+funcionando:
+
+| Script | Qué hace |
+|---|---|
+| `preparar-servidor.sh <dirección> <rango>` | Crea la cuenta `app_user` para el rango de la VPN y escribe el archivo de conexión que se copia a cada computadora (puntos 2 y 4) |
+| `cargar-base.sh <volcado.sql>` | Carga en el servidor un volcado completo de la base, con disparadores. Si ya había una, la respalda antes |
+
+La red y la configuración de MySQL (puntos 1 y 3) quedan a cargo de quien
+administra el servidor. Si el servidor es una computadora que ya tiene su
+base local, la cuenta de red se hace a mano, como se explica en el punto 2.
+Hacen falta cuatro cosas:
 
 **1. Que MySQL escuche en la red.** MySQL viene configurado para aceptar
 solo conexiones locales (`bind-address = 127.0.0.1`). Con eso, ninguna otra
 máquina puede conectarse, tenga los permisos que tenga. El síntoma es un
 error de conexión rechazada (código 111): la conexión ni siquiera llega a
-MySQL. Se corrige con `bind-address = 0.0.0.0` en la configuración de MySQL
-y reiniciando el servicio.
+MySQL. Se corrige en la configuración de MySQL, agregando la dirección del
+servidor en la VPN o en la red interna, y reiniciando el servicio:
+
+```
+bind-address = 127.0.0.1,10.86.47.1
+```
+
+`0.0.0.0` también funciona, pero deja a MySQL escuchando en todas las redes
+de la máquina, incluida la pública si la tiene.
 
 **2. Una cuenta `app_user` para la red.** En MySQL, `'app_user'@'localhost'`
 y `'app_user'@'192.168.1.%'` son **cuentas distintas**: habilitar el acceso
@@ -173,7 +233,8 @@ Restaurar reemplaza la base entera por el contenido del respaldo: lo hecho
 después de ese día se pierde.
 
 **Un respaldo diario, desde la aplicación.** En el formulario de
-administración, pestaña «Respaldos», se elige el día en el árbol (año, mes,
+administración, pestaña «Respaldos» (aparece al entrar a la base local, no a
+la de un servidor), se elige el día en el árbol (año, mes,
 día) y se pulsa «Restaurar…». Antes hay que cerrar el proyecto abierto y
 cerrar gbpublisher en las demás computadoras que usan la base. La
 aplicación cierra su propia sesión, pide la contraseña de administrador en
@@ -377,7 +438,7 @@ SELECT user, host FROM mysql.user WHERE user='app_user';
 ## 6. Qué no hace gbpublisher
 
 gbpublisher administra su base: la crea, la actualiza y la verifica. Lo que
-sigue queda a cargo del área de sistemas.
+sigue queda a cargo del área de sistemas, o de usted si el servidor es suyo.
 
 **Los respaldos de la institución.** El respaldo diario de la aplicación es
 una red de seguridad local, no una política de respaldo:

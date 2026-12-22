@@ -108,7 +108,7 @@ Véase [LICENSE.md](LICENSE.md) para los términos completos.
 
 - Repositorio: [https://github.com/albertomoyano/gbpublisher](https://github.com/albertomoyano/gbpublisher)
 - Instalación: [LEER-INSTALADOR.md](LEER-INSTALADOR.md)
-- Base de datos: [BBDD_LEEME.md](BBDD_LEEME.md)
+- Base de datos: [BBDD_LEEME.md](BBDD_LEEME.md). El trabajo con un servidor remoto por VPN, para un equipo o para una persona con más de una computadora, está validado desde la versión X.Y.Z-VPN.
 - Arquitectura: [ARCHITECTURE.md](ARCHITECTURE.md)
 - Consultas sobre licenciamiento: [contacto@estudio2a.ar](mailto:contacto@estudio2a.ar)
 - Cómo apoyar el proyecto: [SUPPORT_MODEL.md](SUPPORT_MODEL.md)
