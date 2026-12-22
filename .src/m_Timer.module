@@ -46,6 +46,10 @@ Public segundosTotal As Integer
 Private id_proyecto As Integer
 Private nuevoID As Integer
 
+' SI horasTotal, minutosTotal Y segundosTotal SALIERON DE LA BASE. SIN ESO, EL
+' TOTAL NO SE CONOCE Y GUARDARLO PISARÍA EL TIEMPO ACUMULADO
+Private $bTotalLeido As Boolean
+
 ' ==============================================================================
 ' Subrutina: IniciarContadorReloj(proyectoID)
 ' ------------------------------------------------------------------------------
@@ -145,7 +149,12 @@ Public Sub GuardarTiempoTotal()
     tiempoParcialSegundos
 
   Dim updateQuery As String = "UPDATE contador_tiempo SET tiempo_total = &1 WHERE id_proyecto = &2"
-  Try m_ConexionBD.mConn.Exec(updateQuery, tiempoTotalSegundos, CInt(id_proyecto))
+  If $bTotalLeido Then
+    Try m_ConexionBD.mConn.Exec(updateQuery, tiempoTotalSegundos, CInt(id_proyecto))
+  Else
+    ' EL TOTAL NO SE PUDO LEER AL ABRIR (UN CORTE): SE SUMA LO DE ESTA SESIÓN
+    Try m_ConexionBD.mConn.Exec("UPDATE contador_tiempo SET tiempo_total = tiempo_total + &1 WHERE id_proyecto = &2", tiempoParcialSegundos, CInt(id_proyecto))
+  Endif
 
   If Error Then
     ' Error se ignora de forma silenciosa, por diseño.
@@ -172,6 +181,12 @@ Public Sub CargarTiempoTotal()
   Dim rResultado As Result
   Dim tiempoTotalSegundos As Integer = 0
 
+  ' EL TOTAL DEL PROYECTO ANTERIOR NO SIRVE PARA ESTE
+  $bTotalLeido = False
+  horasTotal = 0
+  minutosTotal = 0
+  segundosTotal = 0
+
   If IsNull(m_ConexionBD.mConn) Then Return
   If Not m_ConexionBD.mConn.Opened Then Return
 
@@ -187,6 +202,7 @@ Public Sub CargarTiempoTotal()
   horasTotal = Int(tiempoTotalSegundos / 3600)
   minutosTotal = Int((tiempoTotalSegundos Mod 3600) / 60)
   segundosTotal = tiempoTotalSegundos Mod 60
+  $bTotalLeido = True
 
   ActualizarDisplayTotal()
 

@@ -21,10 +21,11 @@ Public Sub Form_Open()
 
   ' COMPROBAR SI YA EXISTE UNA CONEXIÓN ACTIVA
   If Object.IsValid(m_ConexionBD) And Object.IsValid(m_ConexionBD.mConn) Then
-    If m_ConexionBD.mConn.Opened Then
+    ' DURANTE UN CORTE LA CONEXIÓN NO ESTÁ ABIERTA, PERO LA SESIÓN SIGUE
+    If m_ConexionBD.mConn.Opened Or m_RedServidor.EnCorte() Then
       ' HAY UNA CONEXIÓN ACTIVA
       m_Sonido.sonar("Error")
-      Message.Error("Ya existe una conexión activa al servidor <b>" & FMain.TextBoxServidor.Text & "</b>" & Chr(10) &
+      Message.Error("Ya existe una conexión activa al servidor <b>" & m_ConexionBD.ipServidorActual & "</b>" & Chr(10) &
         "Debe desconectarse antes de conectarse a un nuevo servidor.")
 
       ' MOSTRAR BOTÓN DE DESCONEXIÓN
@@ -163,11 +164,8 @@ Public Sub btnConectarServer_Click()
       ' ARRANQUE LA CIERRA, SABE A QUIÉN DESTRABAR (m_ConexionBD.ConexionAbierta)
       m_InicioCierre.EscribirArchivoPid(usuario)
 
-      ' --- 2b. ARRANCAR SEMÁFORO DE CONEXIÓN ---
-      ' PINTAR VERDE INMEDIATO (ACABAMOS DE CONECTAR) Y ARRANCAR EL LATIDO.
-      FMain.PintarSemaforoConexion(2)
-      FMain.TimerRed.Delay = 30000   ' 30 SEGUNDOS
-      FMain.TimerRed.Start()
+      ' --- 2b. ARRANCAR EL CONTROL DE LA RED Y SU SEMÁFORO ---
+      m_RedServidor.Iniciar()
 
       ' --- CACHEAR EL ID DEL USUARIO PARA VALIDACIONES DE AUTORÍA POSTERIORES ---
       ' SE OBTIENE UNA SOLA VEZ AL LOGIN PARA EVITAR CONSULTAS REPETIDAS DESDE
@@ -179,13 +177,14 @@ Public Sub btnConectarServer_Click()
       If Error Or If Not rsIdUsuario.Available Then
         m_Sonido.sonar("Error")
         Message.Error("No se pudo recuperar el ID del usuario logueado:" & Chr(10) &
-          IIf(Error, Error.Text, "Usuario no encontrado en la BD") & Chr(10) & Chr(10) &
+          IIf(Error, m_RedServidor.Explicar(Error.Text), "Usuario no encontrado en la BD") & Chr(10) & Chr(10) &
           "Se desconectará la sesión para evitar inconsistencias.")
         ' LIBERAR AL USUARIO Y CERRAR CONEXIÓN — MISMO PATRÓN QUE EN ESQUEMA INVÁLIDO
         Try m_ConexionBD.mConn.Exec(
           "UPDATE usuarios SET en_linea = 0 WHERE usuario = &1", usuario)
         Try m_ConexionBD.mConn.Commit
         Try m_ConexionBD.mConn.Close()
+        m_RedServidor.Detener()
         m_InicioCierre.UsuarioEnCurso = ""
         m_InicioCierre.IdUsuarioEnCurso = 0
         Return
@@ -326,7 +325,7 @@ Public Sub btnDesconectarServer_Click()
       Try m_ConexionBD.mConn.Exec("UPDATE usuarios SET en_linea = 0 WHERE usuario = &1", sUsuarioEnCurso)
       If Error Then
         m_Sonido.sonar("Warning")
-        Message.Warning("No se pudo marcar al usuario como desconectado en la base de datos:" & gb.NewLine & Error.Text)
+        Message.Warning("No se pudo marcar al usuario como desconectado en la base de datos:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
       Endif
       Try m_ConexionBD.mConn.Commit
     Else
@@ -337,10 +336,14 @@ Public Sub btnDesconectarServer_Click()
   Endif
 
   ' --- 5. CERRAR LA CONEXIÓN ---
-  Try m_ConexionBD.mConn.Close
+  ' EL CONTROL DE LA RED VA PRIMERO: SI NO, EL LATIDO LA VOLVERÍA A ABRIR
+  m_RedServidor.Detener()
+  Error.Clear
+  ' DURANTE UN CORTE mConn ESTÁ SIN ABRIR: NO HAY NADA QUE CERRAR
+  If m_ConexionBD.mConn.Opened Then Try m_ConexionBD.mConn.Close
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudo cerrar la conexión correctamente: " & Error.Text)
+    Message.Error("No se pudo cerrar la conexión correctamente: " & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 

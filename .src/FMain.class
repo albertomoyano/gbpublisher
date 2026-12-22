@@ -325,6 +325,14 @@ Public Sub BtnNuevoBib_Click()
     Return
   Endif
 
+  ' SIN RED NO SE EMPIEZA UN ALTA: LA FICHA QUEDABA EN MODO GUARDAR SIN HABER
+  ' PODIDO LEER LAS REFERENCIAS DEL PROYECTO
+  If Not m_ConexionBD.AsegurarConexion() Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No hay conexión con el servidor. La referencia nueva se puede cargar cuando el semáforo esté en verde.")
+    Return
+  Endif
+
   ' OCULTAR/MOSTRAR BOTONES Y FORZAR REFRESCO INMEDIATO
   BtnNuevoBib.Visible = False
   btnGuardarBib.Visible = True
@@ -662,7 +670,7 @@ Public Sub btnGuardarCambiosEditor_Click()
   Try m_Bibtex.ExtraerYGuardarReferenciasDelEditor(sContenidoActual, sRutaArchivoAbierto)
   If Error Then
     m_Sonido.sonar("Warning")
-    Message.Warning("El archivo se guardó, pero falló la extracción de referencias:" & gb.NewLine & Error.Text)
+    Message.Warning("El archivo se guardó, pero falló la extracción de referencias:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
   Endif
 
   Try m_GestorComentarios.ActualizarGridComentarios(gvComentarios, sContenidoActual)
@@ -1420,7 +1428,8 @@ Public Sub btnGuardarIGUAL_Click()
   ' GuardarBibtexPrimeraVez YA HACE Commit + IniciarBibtex (RECARGA, RESIEMBRA
   ' HUELLA Y LIMPIA TEXTBOX). NO SE VUELVE A RECARGAR ACÁ PARA NO DUPLICAR EL
   ' RELOAD NI MEZCLAR CON RefrescarTableViewBibtexEnCurso (POBLADO MANUAL)
-  m_Bibtex.GuardarBibtexPrimeraVez()
+  ' SI NO SE GUARDÓ, LA FICHA QUEDA COMO ESTÁ PARA VOLVER A INTENTARLO
+  If Not m_Bibtex.GuardarBibtexPrimeraVez() Then Return
 
   ' --- 4. ESTADO FINAL DE UI ---
   txtTMPbiblio.Enabled = False
@@ -1435,7 +1444,7 @@ Public Sub btnGuardarIGUAL_Click()
 
 Catch
   m_Sonido.sonar("Error")
-  Message.Error("Se obtuvo el siguiente error al intentar guardar: <b>" & Error.Text & "</b>.")
+  Message.Error("Se obtuvo el siguiente error al intentar guardar: <b>" & m_RedServidor.Explicar(Error.Text) & "</b>.")
 
 End
 
@@ -4144,7 +4153,7 @@ Public Sub AbrirFormularioModoMedia()
   Try rs = m_ConexionBD.mConn.Exec(sSQL)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudo consultar la base de datos:" & gb.NewLine & Error.Text)
+    Message.Error("No se pudo consultar la base de datos:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -4940,7 +4949,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   If Error Then
     m_Sonido.sonar("Error")
     Message.Error("No se pudo consultar la base de datos para verificar el proyecto:" & gb.NewLine &
-      Error.Text & gb.NewLine & gb.NewLine &
+      m_RedServidor.Explicar(Error.Text) & gb.NewLine & gb.NewLine &
       "Abortando apertura.")
     Return False
   Endif
@@ -5024,7 +5033,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
     If Error Then
       m_Sonido.sonar("Error")
       Message.Error("No se pudo registrar el nuevo proyecto en la base de datos:" & gb.NewLine &
-        Error.Text & gb.NewLine & gb.NewLine &
+        m_RedServidor.Explicar(Error.Text) & gb.NewLine & gb.NewLine &
         "Abortando apertura.")
       Return False
     Endif
@@ -5044,7 +5053,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
     If Error Then
       m_Sonido.sonar("Error")
       Message.Error("No se pudo confirmar la inserción del proyecto:" & gb.NewLine &
-        Error.Text)
+        m_RedServidor.Explicar(Error.Text))
       Return False
     Endif
 
@@ -5069,7 +5078,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
     If Error Then
       m_Sonido.sonar("Warning")
       Message.Warning("No se pudo liberar el proyecto anterior en la base de datos:" & gb.NewLine &
-        Error.Text & gb.NewLine & gb.NewLine &
+        m_RedServidor.Explicar(Error.Text) & gb.NewLine & gb.NewLine &
         "El proyecto '" & sProyectoPrevio & "' puede quedar marcado como ocupado." & gb.NewLine &
         "La apertura del nuevo proyecto continúa.")
     Else
@@ -5090,7 +5099,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
     If Error Then
       m_Sonido.sonar("Error")
       Message.Error("No se pudo marcar el proyecto como ocupado:" & gb.NewLine &
-        Error.Text & gb.NewLine & gb.NewLine &
+        m_RedServidor.Explicar(Error.Text) & gb.NewLine & gb.NewLine &
         "Abortando apertura.")
       Return False
     Endif
@@ -5109,7 +5118,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   If Error Then
     m_Sonido.sonar("Warning")
     Message.Warning("El proyecto se abrió, pero no se pudo registrar como proyecto actual del usuario:" & gb.NewLine &
-      Error.Text & gb.NewLine & gb.NewLine &
+      m_RedServidor.Explicar(Error.Text) & gb.NewLine & gb.NewLine &
       "El panel de usuarios en línea podría no mostrar este proyecto.")
   Endif
 
@@ -5118,7 +5127,7 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   If Error Then
     m_Sonido.sonar("Warning")
     Message.Warning("No se pudo confirmar el bloqueo del proyecto:" & gb.NewLine &
-      Error.Text & gb.NewLine & gb.NewLine &
+      m_RedServidor.Explicar(Error.Text) & gb.NewLine & gb.NewLine &
       "La apertura continúa pero verificá el estado en BD al cerrar.")
   Endif
 
@@ -5835,31 +5844,14 @@ End
 
 ' ============================================
 ' Función   : TimerRed_Timer
-' Propósito : LATIDO PERIÓDICO (30s) QUE SONDEA LA CONEXIÓN Y REPINTA EL
-'             SEMÁFORO. PINTA ÁMBAR ANTES DE SONDEAR PARA DAR FEEDBACK
-'             DURANTE LA ESPERA BLOQUEANTE (HASTA 3s SI EL SERVIDOR CAYÓ).
+' Propósito : LATIDO PERIÓDICO DEL CONTROL DE LA RED: SONDEA, PINTA EL
+'             SEMÁFORO Y REPONE LA CONEXIÓN DESPUÉS DE UN CORTE (m_RedServidor)
 ' Parámetros: (NINGUNO — EVENTO DEL Timer)
 ' Retorna   : (NADA)
 ' ============================================
 Public Sub TimerRed_Timer()
-  ' --- 1. FEEDBACK VISUAL: SONDEANDO (ÁMBAR) ANTES DE LA LLAMADA CARA ---
-  ' REPAINT FUERZA EL DIBUJO INMEDIATO ANTES DE QUE EL SONDEO BLOQUEE.
 
-  PintarSemaforoConexion(1)
-  pbRedSemaforo.Refresh
-
-  ' --- 2. SONDEAR (PUEDE BLOQUEAR HASTA EL TIMEOUT DE LA SONDA, 3s) ---
-  ' RC-GM-02: SondearEstadoConexion YA MANEJA SU PROPIO If Error INTERNO.
-  If m_ConexionBD.SondearEstadoConexion() Then
-    ' --- 3a. CONEXIÓN VIVA: VERDE, Y SONDEO DE LAS NOTAS ---
-    PintarSemaforoConexion(2)
-    m_Notas.bRedViva = True
-    m_Notas.Sondear()
-  Else
-    ' --- 3b. CONEXIÓN CAÍDA: ROJO. LAS NOTAS NO CONSULTAN HASTA QUE VUELVA ---
-    PintarSemaforoConexion(0)
-    m_Notas.bRedViva = False
-  Endif
+  m_RedServidor.Latir()
 
 End
 
@@ -5912,8 +5904,17 @@ Public Sub menuUsuariosEnLinea_Click()
 
 End
 
+' ============================================
+' Función   : TimerReferencias_Timer
+' Propósito : BUSCA LAS ALTAS Y BAJAS DE REFERENCIAS DE OTRAS PERSONAS
+' Parámetros: (NINGUNO — EVENTO DEL Timer)
+' Retorna   : (NADA)
+' ============================================
 Public Sub TimerReferencias_Timer()
 
+  ' POR RED LAS BUSCA m_RedServidor, CON LA CONEXIÓN RECIÉN PROBADA: DESDE ACÁ,
+  ' CON LA VPN CORTADA, LA VENTANA ESPERABA LOS 10 s DEL PLAZO (22/12/2026)
+  If Not m_ConexionBD.EsLocal(m_ConexionBD.ipServidorActual) Then Return
   m_Bibtex.VerificarCambiosReferencias()
 
 End

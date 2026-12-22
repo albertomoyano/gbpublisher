@@ -1,0 +1,490 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_RedServidor
+' Propósito : QUÉ PASA CUANDO SE CORTA LA RED CON EL SERVIDOR: DETECTA EL CORTE
+'             SIN CONGELAR LA VENTANA, PINTA EL SEMÁFORO, REPONE LA CONEXIÓN DE
+'             TRABAJO CUANDO LA RED VUELVE Y PONE EN CASTELLANO LOS ERRORES DE
+'             CONEXIÓN (PROPUESTA APROBADA POR ALBERTO, 22/12/2026).
+'             CON LA BASE LOCAL HACE LO DE SIEMPRE: UN SONDEO CADA 30 s Y EL
+'             SEMÁFORO; NO REEMPLAZA LA CONEXIÓN NI AVISA.
+' Flujo     : FMain.TimerRed → Latir → LanzarSonda (PROCESO APARTE) →
+'             SondaRed_Kill → FMain.TimerRed → Latir → ProcesarRespuesta
+' ============================================
+
+' --- CADA CUÁNTO SE PREGUNTA, EN MILISEGUNDOS ---
+Private Const LATIDO_LOCAL As Integer = 30000
+' POR RED EL SONDEO NO BLOQUEA: PUEDE SER MÁS SEGUIDO, Y ES EL MISMO RITMO CON
+' QUE TimerReferencias BUSCA LAS ALTAS DE OTRAS PERSONAS
+Private Const LATIDO_RED As Integer = 15000
+' DESPUÉS DE UNA FALLA, Y MIENTRAS DURA EL CORTE
+Private Const LATIDO_CORTE As Integer = 5000
+' LO MÍNIMO PARA SALIR DEL EVENTO EN CURSO
+Private Const ENSEGUIDA As Integer = 50
+
+' --- PLAZO DE LA SONDA, EN SEGUNDOS ---
+Private Const PLAZO_SONDA As Integer = 3
+
+' --- FALLAS SEGUIDAS PARA DARLO POR CORTE ---
+' UNA SOLA PUEDE SER UN PAQUETE PERDIDO
+Private Const FALLAS_CORTE As Integer = 2
+
+' --- EL AVISO CUANDO YA SE SABE QUE NO HAY RED ---
+Public Const SIN_CONEXION As String = "No hay conexión con el servidor. Vuelva a intentarlo cuando el semáforo esté en verde."
+
+' --- ESTADOS DEL SEMÁFORO (m_GestionImagenes.ColorSemaforo) ---
+Private Const ROJO As Integer = 0
+Private Const AMBAR As Integer = 1
+Private Const VERDE As Integer = 2
+
+Private $bActivo As Boolean          ' HAY UNA SESIÓN INICIADA
+Private $bCorte As Boolean           ' LA RED ESTÁ CORTADA (YA SE AVISÓ)
+Private $iFallas As Integer          ' FALLAS SEGUIDAS DE LA SONDA
+Private $hSonda As Process           ' LA SONDA EN CURSO
+Private $bSondaEnCurso As Boolean    ' SE LANZÓ Y NO TERMINÓ
+Private $bHayRespuesta As Boolean    ' TERMINÓ Y FALTA PROCESARLA
+Private $bResponde As Boolean        ' LO QUE DIJO LA SONDA
+Private $bSondaInterna As Boolean    ' mysqladmin NO SIRVE EN ESTE EQUIPO
+
+' ============================================
+' Función   : Iniciar
+' Propósito : Arranca el control de la red. La llama FLogin al conectarse
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Iniciar()
+
+  ' --- 1. ESTADO LIMPIO ---
+  $bActivo = True
+  $bCorte = False
+  $iFallas = 0
+  $bHayRespuesta = False
+  $bSondaInterna = False
+
+  ' --- 2. VERDE INMEDIATO (ACABA DE CONECTARSE) Y EL LATIDO ---
+  FMain.PintarSemaforoConexion(VERDE)
+  MostrarServidor()
+  Programar(LatidoNormal())
+
+End
+
+' ============================================
+' Función   : Detener
+' Propósito : Detiene el control de la red. La llaman los que cierran la
+'             sesión: sin esto, el latido volvería a abrir una conexión que
+'             el usuario cerró
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Detener()
+
+  $bActivo = False
+  $bCorte = False
+  FMain.TimerRed.Stop()
+  FMain.pbRedSemaforo.Picture = Null
+
+End
+
+' ============================================
+' Función   : EnCorte
+' Propósito : Si la red con el servidor está cortada, según el último latido
+' Parámetros: ninguno
+' Retorna   : Boolean — True durante un corte ya detectado
+' ============================================
+Public Function EnCorte() As Boolean
+
+  Return $bCorte
+
+End
+
+' ============================================
+' Función   : Latir
+' Propósito : Un latido: en local, el sondeo de siempre; por red, procesa la
+'             respuesta de la sonda o lanza otra. La llama FMain.TimerRed_Timer
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Latir()
+
+  ' --- 1. SIN SESIÓN NO HAY NADA QUE CONTROLAR ---
+  If Not $bActivo Then
+    FMain.TimerRed.Stop()
+    Return
+  Endif
+
+  ' --- 2. LA BASE LOCAL ---
+  If m_ConexionBD.EsLocal(m_ConexionBD.ipServidorActual) Then
+    LatirLocal()
+    Return
+  Endif
+
+  ' --- 3. TERMINÓ UNA SONDA ---
+  If $bHayRespuesta Then
+    $bHayRespuesta = False
+    ProcesarRespuesta($bResponde)
+    Return
+  Endif
+
+  ' --- 4. LANZAR OTRA, SI NO HAY UNA EN CURSO ---
+  If $bSondaEnCurso Then Return
+  If $bSondaInterna Then
+    ProcesarRespuesta(m_ConexionBD.SondearEstadoConexion())
+  Else
+    LanzarSonda()
+  Endif
+
+End
+
+' ============================================
+' Función   : LatirLocal
+' Propósito : El latido con la base de este equipo: sondea, pinta el semáforo
+'             y actualiza las notas. No cambia respecto de antes
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub LatirLocal()
+
+  ' --- 1. ÁMBAR MIENTRAS SE SONDEA ---
+  FMain.PintarSemaforoConexion(AMBAR)
+  FMain.pbRedSemaforo.Refresh
+
+  ' --- 2. EL ESTADO, Y LAS NOTAS SOLO CON LA BASE VIVA ---
+  If m_ConexionBD.SondearEstadoConexion() Then
+    FMain.PintarSemaforoConexion(VERDE)
+    m_Notas.bRedViva = True
+    m_Notas.Sondear()
+  Else
+    FMain.PintarSemaforoConexion(ROJO)
+    m_Notas.bRedViva = False
+  Endif
+
+End
+
+' ============================================
+' Función   : LanzarSonda
+' Propósito : Pregunta al servidor si responde, en un proceso aparte: con la
+'             red cortada, la ventana no espera
+' Parámetros: ninguno
+' Retorna   : nada
+' Nota      : «mysqladmin ping» DEVUELVE 0 SI EL SERVIDOR RESPONDE. VIENE EN
+'             mysql-client, QUE ES DEPENDENCIA DEL PAQUETE. LA CREDENCIAL VA EN
+'             EL ARCHIVO, NUNCA EN LOS ARGUMENTOS (SC-106). --host MANDA SOBRE
+'             EL DEL ARCHIVO. timeout CUBRE LO QUE --connect-timeout NO CORTE
+' ============================================
+Private Sub LanzarSonda()
+
+  ' --- 1. EL COMANDO ---
+  Dim aComando As String[]
+
+  ' --defaults-extra-file TIENE QUE SER LA PRIMERA OPCIÓN
+  aComando = ["timeout", CStr(PLAZO_SONDA + 2), "mysqladmin",
+    "--defaults-extra-file=" & m_ConexionBD.RutaConexion(m_ConexionBD.ipServidorActual),
+    "--host=" & m_ConexionBD.ipServidorActual, "--port=3306", "--protocol=tcp",
+    "--connect-timeout=" & CStr(PLAZO_SONDA), "ping"]
+
+  ' --- 2. LANZAR (SC-05: Exec CON ARRAY) ---
+  $bSondaEnCurso = True
+  Try $hSonda = Exec aComando For Read As "SondaRed"
+  If Error Then
+    ' SIN LA HERRAMIENTA SE SONDEA DESDE LA APLICACIÓN, COMO EN LOCAL
+    $bSondaEnCurso = False
+    $bSondaInterna = True
+    Programar(ENSEGUIDA)
+  Endif
+
+End
+
+' ============================================
+' Función   : SondaRed_Read
+' Propósito : Vacía la salida de la sonda: solo importa el código
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub SondaRed_Read()
+
+  Dim sTrozo As String
+
+  Try sTrozo = Read #Last, -4096
+
+End
+
+' ============================================
+' Función   : SondaRed_Error
+' Propósito : Descarta el motivo que da mysqladmin: solo importa el código
+' Parámetros: sDatos As String — trozo de stderr
+' Retorna   : nada
+' ============================================
+Public Sub SondaRed_Error(sDatos As String)
+
+End
+
+' ============================================
+' Función   : SondaRed_Kill
+' Propósito : Guarda la respuesta de la sonda. No la procesa acá: la procesa
+'             el próximo latido, que es un evento del Timer
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub SondaRed_Kill()
+
+  $bSondaEnCurso = False
+  If Not $bActivo Then Return
+  $bResponde = (Last.Value = 0)
+  $bHayRespuesta = True
+  Programar(ENSEGUIDA)
+
+End
+
+' ============================================
+' Función   : ProcesarRespuesta
+' Propósito : Decide qué hacer según la respuesta del servidor: todo bien, una
+'             falla que puede ser pasajera, un corte o la vuelta de la red
+' Parámetros: bResponde As Boolean — si el servidor respondió
+' Retorna   : nada
+' ============================================
+Private Sub ProcesarRespuesta(bResponde As Boolean)
+
+  Dim iEstado As Integer
+  Dim bVuelve As Boolean
+
+  ' --- 1. EL SERVIDOR RESPONDE: ¿Y LA CONEXIÓN DE TRABAJO? ---
+  ' EL SEMÁFORO MUESTRA mConn, NO LA SONDA. CON LA RED VIVA, UNA CONEXIÓN
+  ' MUERTA CONTESTA ENSEGUIDA CON UN ERROR
+  If bResponde Then
+    iEstado = m_ConexionBD.ReponerConexion()
+    If iEstado = m_ConexionBD.CONEXION_NO Then bResponde = False
+  Endif
+
+  If bResponde Then
+    ' --- 2. VERDE. SI HUBO QUE REPONERLA, SE AVISA ---
+    bVuelve = $bCorte Or iEstado = m_ConexionBD.CONEXION_REPUESTA
+    $bCorte = False
+    $iFallas = 0
+    FMain.PintarSemaforoConexion(VERDE)
+    MostrarServidor()
+    Programar(LatidoNormal())
+    ' LO QUE OTRAS PERSONAS CAMBIARON. VA ACÁ Y NO EN SUS PROPIOS RELOJES: SOLO
+    ' SE CONSULTA CON LA RED RECIÉN PROBADA
+    m_Notas.bRedViva = True
+    m_Notas.Sondear()
+    If FMain.TimerReferencias.Enabled Then m_Bibtex.VerificarCambiosReferencias()
+    If bVuelve Then AvisarVuelta()
+    Return
+  Endif
+
+  ' --- 3. NO RESPONDE ---
+  Programar(LATIDO_CORTE)
+  If $bCorte Then Return
+  Inc $iFallas
+  If $iFallas < FALLAS_CORTE Then
+    FMain.PintarSemaforoConexion(AMBAR)
+    Return
+  Endif
+
+  ' --- 4. CONFIRMAR ANTES DE DARLO POR CORTE ---
+  ' SI LA APLICACIÓN SÍ LLEGA, LO QUE NO ANDA ES mysqladmin: DESDE AHORA SE
+  ' SONDEA DESDE LA APLICACIÓN
+  If Not $bSondaInterna Then
+    If m_ConexionBD.SondearEstadoConexion() Then
+      $bSondaInterna = True
+      Programar(ENSEGUIDA)
+      Return
+    Endif
+  Endif
+
+  ' --- 5. CORTE: LA CONEXIÓN DE TRABAJO SE DESCARTA ---
+  ' ASÍ LO QUE PIDA LA BASE FALLA ENSEGUIDA Y NO ESPERA EL PLAZO
+  $bCorte = True
+  m_Notas.bRedViva = False
+  m_ConexionBD.DescartarConexion()
+  FMain.PintarSemaforoConexion(ROJO)
+  MostrarServidor()
+  AvisarCorte()
+
+End
+
+' ============================================
+' Función   : LatidoNormal
+' Propósito : Cada cuánto se pregunta cuando todo anda bien
+' Parámetros: ninguno
+' Retorna   : Integer — milisegundos
+' ============================================
+Private Function LatidoNormal() As Integer
+
+  If m_ConexionBD.EsLocal(m_ConexionBD.ipServidorActual) Then Return LATIDO_LOCAL
+  Return LATIDO_RED
+
+End
+
+' ============================================
+' Función   : Programar
+' Propósito : Fija cuándo es el próximo latido
+' Parámetros: iDemora As Integer — milisegundos
+' Retorna   : nada
+' ============================================
+Private Sub Programar(iDemora As Integer)
+
+  FMain.TimerRed.Stop()
+  FMain.TimerRed.Delay = iDemora
+  FMain.TimerRed.Start()
+
+End
+
+' ============================================
+' Función   : MostrarServidor
+' Propósito : El recuadro del servidor, al lado del semáforo: su dirección, o
+'             «sin conexión» mientras dura el corte
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarServidor()
+
+  If $bCorte Then
+    FMain.TextBoxServidor.Text = "sin conexión"
+    FMain.TextBoxServidor.Foreground = Color.Red
+  Else
+    FMain.TextBoxServidor.Text = m_ConexionBD.ipServidorActual
+    FMain.TextBoxServidor.Foreground = Color.Blue
+  Endif
+
+End
+
+' ============================================
+' Función   : AvisarCorte
+' Propósito : Avisa una sola vez que se cortó la red
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub AvisarCorte()
+
+  m_Sonido.sonar("Warning")
+
+  ' --- 1. SIN FORMULARIOS ABIERTOS, UN GLOBO ---
+  If VentanaAbierta() = "" Then
+    MostrarGlobo("Se cortó la conexión con el servidor. Puede seguir escribiendo en el editor. " &
+      "Las fichas y los metadatos se pueden guardar cuando el semáforo vuelva a verde.")
+    Return
+  Endif
+
+  ' --- 2. CON UN FORMULARIO ABIERTO, UNA VENTANA ---
+  Message.Warning("Se cortó la conexión con el servidor." & gb.NewLine & gb.NewLine &
+    "Lo que escribió sigue en pantalla, pero no se puede guardar hasta que el semáforo vuelva a verde.")
+
+End
+
+' ============================================
+' Función   : AvisarVuelta
+' Propósito : Avisa que la conexión volvió. Si hay un formulario abierto, el
+'             aviso es una ventana: sus datos se leyeron antes del corte
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub AvisarVuelta()
+
+  Dim sVentana As String
+
+  sVentana = VentanaAbierta()
+
+  ' --- 1. SIN FORMULARIOS ABIERTOS ALCANZA CON EL GLOBO ---
+  If sVentana = "" Then
+    MostrarGlobo("Volvió la conexión con el servidor.")
+    Return
+  Endif
+
+  ' --- 2. UN FORMULARIO TIENE DATOS DE ANTES DEL CORTE ---
+  m_Sonido.sonar("Warning")
+  Message.Warning("Volvió la conexión con el servidor." & gb.NewLine & gb.NewLine &
+    "La ventana «" & sVentana & "» muestra datos leídos antes del corte. Ciérrela y vuelva a abrirla antes de guardar. " &
+    "Si escribió algo que no llegó a guardar, cópielo primero.")
+
+End
+
+' ============================================
+' Función   : MostrarGlobo
+' Propósito : Un aviso breve al lado del semáforo, que se va solo y no
+'             interrumpe a quien está escribiendo
+' Parámetros: sTexto As String — el aviso
+' Retorna   : nada
+' Nota      : SOLO SI LA VENTANA PRINCIPAL ES LA ACTIVA: EL GLOBO LA TRAE AL
+'             FRENTE Y TAPA EL FORMULARIO O EL MENSAJE ABIERTO, QUE ES MODAL
+'             (VISTO EN BANCO, 22/12/2026). EN ESE CASO QUEDA EL SEMÁFORO
+' ============================================
+Private Sub MostrarGlobo(sTexto As String)
+
+  ' SE COMPARA EL NOMBRE: FMain ES LA CLASE. If ANIDADOS (RC-GM-17)
+  If Application.ActiveWindow = Null Then Return
+  If Application.ActiveWindow.Name <> "FMain" Then Return
+  Balloon.Info(sTexto, FMain.pbRedSemaforo)
+
+End
+
+' ============================================
+' Función   : VentanaAbierta
+' Propósito : El título del formulario modal que está abierto
+' Parámetros: ninguno
+' Retorna   : String — el título; vacío si solo está la ventana principal
+' ============================================
+Private Function VentanaAbierta() As String
+
+  Dim hVentana As Window
+
+  ' EL GLOBO TAMBIÉN ES UNA VENTANA, PERO NO ES MODAL NI TIENE TÍTULO
+  For Each hVentana In Windows
+    ' LA DE CONEXIÓN NO MUESTRA DATOS DE LA BASE
+    If hVentana.Name = "FLogin" Then Continue
+    If hVentana.Visible And hVentana.Modal And hVentana.Title <> "" Then Return hVentana.Title
+  Next
+
+  Return ""
+
+End
+
+' ============================================
+' Función   : Explicar
+' Propósito : Cambia el texto en inglés de una conexión perdida por uno que
+'             diga qué hacer. Cualquier otro error vuelve igual
+' Parámetros: sError As String — el Error.Text de una operación con la base
+' Retorna   : String — el texto para mostrar
+' Nota      : SI LA CONEXIÓN SE PERDIÓ DURANTE LA CONSULTA, UN CAMBIO PUEDE
+'             HABER QUEDADO GUARDADO AUNQUE DÉ ERROR (MEDIDO, 22/12/2026). NO SE
+'             REPITE SOLO: SE AVISA. ADELANTA LA SONDA, SIN USAR Try, PARA NO
+'             PISAR EL Error DE QUIEN LLAMA
+' ============================================
+Public Function Explicar(sError As String) As String
+
+  ' --- 1. CON LA BASE LOCAL, O SIN SESIÓN, EL TEXTO QUEDA COMO ESTÁ ---
+  If Not $bActivo Then Return sError
+  If m_ConexionBD.EsLocal(m_ConexionBD.ipServidorActual) Then Return sError
+  If Not EsConexionPerdida(sError) Then Return sError
+
+  ' --- 2. LA SONDA NO ESPERA AL PRÓXIMO LATIDO ---
+  If Not $bCorte And Not $bSondaEnCurso Then Programar(ENSEGUIDA)
+
+  ' --- 3. SE PERDIÓ MIENTRAS ESPERABA LA RESPUESTA ---
+  If InStr(sError, "during query", 1, gb.IgnoreCase) > 0 Then
+    Return "Se cortó la conexión con el servidor." & gb.NewLine & gb.NewLine &
+      "Si estaba guardando, no se sabe si el cambio quedó guardado: cuando el semáforo vuelva a verde, revíselo antes de repetirlo."
+  Endif
+
+  ' --- 4. YA ESTABA CORTADA ---
+  Return SIN_CONEXION
+
+End
+
+' ============================================
+' Función   : EsConexionPerdida
+' Propósito : Si un error es de la conexión y no de la consulta
+' Parámetros: sError As String — el texto del error
+' Retorna   : Boolean — True si se perdió la conexión o no se pudo abrir
+' ============================================
+Public Function EsConexionPerdida(sError As String) As Boolean
+
+  Dim sParte As String
+
+  For Each sParte In ["Lost connection", "has gone away", "Connection is not opened", "Can't connect to MySQL"]
+    If InStr(sError, sParte, 1, gb.IgnoreCase) > 0 Then Return True
+  Next
+
+  Return False
+
+End

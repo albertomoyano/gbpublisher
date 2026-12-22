@@ -161,7 +161,7 @@ Public Function VolcarNumero(iIdNumero As Integer, sDestino As String) As Boolea
 
   ' --- 2. EL NÚMERO Y SU REVISTA ---
   Try rNumero = m_ConexionBD.mConn.Exec("SELECT * FROM numero WHERE id_numero = &1", iIdNumero)
-  If Error Then Return Fallo("No se pudo leer el número:" & gb.NewLine & Error.Text)
+  If Error Then Return Fallo("No se pudo leer el número:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
   If Not rNumero.Available Then Return Fallo("El número " & CStr(iIdNumero) & " no existe.")
   iIdRevista = rNumero!id_revista
 
@@ -178,7 +178,7 @@ Public Function VolcarNumero(iIdNumero As Integer, sDestino As String) As Boolea
 
   ' --- 3. LOS ARTÍCULOS: EL ORDEN ES EL DE LOS ARCHIVOS (m_OrdenPiezas) ---
   Try rArticulos = m_ConexionBD.mConn.Exec("SELECT id_articulo, nombre_archivo FROM articulo WHERE id_numero = &1", iIdNumero)
-  If Error Then Return Fallo("No se pudieron leer los artículos del número:" & gb.NewLine & Error.Text)
+  If Error Then Return Fallo("No se pudieron leer los artículos del número:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
   While rArticulos.Available
     cIdPorArchivo[rArticulos!nombre_archivo] = rArticulos!id_articulo
     rArticulos.MoveNext
@@ -400,7 +400,7 @@ Private Function EscribirRevista(iIdRevista As Integer) As Boolean
     "e.ciudad AS ed_ciudad, e.pais AS ed_pais, e.pais_codigo AS ed_pais_codigo, COALESCE(r.email_editorial, e.email) AS ed_email, e.doi_prefix AS ed_doi_prefix " &
     "FROM revista r LEFT JOIN editorial e ON e.id_editorial = r.id_editorial WHERE r.id_revista = &1", iIdRevista)
   If Error Then
-    $sError = "No se pudo leer la revista:" & gb.NewLine & Error.Text
+    $sError = "No se pudo leer la revista:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   If Not r.Available Then
@@ -451,7 +451,7 @@ Private Function EscribirPreliminares(iIdNumero As Integer) As Boolean
 
   Try r = m_ConexionBD.mConn.Exec("SELECT nombre_archivo, tipo FROM numero_pieza WHERE id_numero = &1 ORDER BY nombre_archivo", iIdNumero)
   If Error Then
-    $sError = "No se pudieron leer las preliminares del número:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las preliminares del número:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   If r.Count = 0 Then Return True
@@ -495,7 +495,7 @@ Private Function EscribirPaginaLegal(iIdNumero As Integer, iIdRevista As Integer
     "(SELECT COUNT(*) FROM numero_pieza p WHERE p.id_numero = n.id_numero AND p.tipo = 'legales') AS legales " &
     "FROM numero n WHERE n.id_numero = &1", iIdNumero)
   If Error Then
-    $sError = "No se pudo calcular la fecha de referencia del número:" & gb.NewLine & Error.Text
+    $sError = "No se pudo calcular la fecha de referencia del número:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   If IsNull(r!fecha) Then
@@ -513,7 +513,7 @@ Private Function EscribirPaginaLegal(iIdNumero As Integer, iIdRevista As Integer
   ' HASTA LA 1.27.0 UNA REVISTA PUEDE NO TENER EDITORIAL: ENTONCES NO SALE
   Try r = m_ConexionBD.mConn.Exec("SELECT e.* FROM revista r JOIN editorial e ON e.id_editorial = r.id_editorial WHERE r.id_revista = &1", iIdRevista)
   If Error Then
-    $sError = "No se pudo leer la editorial de la revista:" & gb.NewLine & Error.Text
+    $sError = "No se pudo leer la editorial de la revista:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   If r.Available Then
@@ -540,7 +540,7 @@ Private Function EscribirPaginaLegal(iIdNumero As Integer, iIdRevista As Integer
     "WHERE o.id_revista = &1 AND m.desde <= &2 AND (m.hasta IS NULL OR m.hasta >= &2) " &
     "ORDER BY o.orden, o.nombre, o.id_organo, m.orden, a.apellidos, a.nombre, m.id_miembro", iIdRevista, sFecha)
   If Error Then
-    $sError = "No se pudieron leer los órganos de la revista:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer los órganos de la revista:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   iOrgano = 0
@@ -578,7 +578,7 @@ Private Function EscribirCreditos(iIdEditorial As Integer, sFecha As String) As 
   Try r = m_ConexionBD.mConn.Exec("SELECT cargo, nombre, orden FROM editorial_credito " &
     "WHERE id_editorial = &1 AND desde <= &2 AND (hasta IS NULL OR hasta >= &2) ORDER BY orden, desde, id_credito", iIdEditorial, sFecha)
   If Error Then
-    $sError = "No se pudieron leer los créditos de la editorial:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer los créditos de la editorial:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available
@@ -609,7 +609,7 @@ Private Function EscribirNumero(r As Result) As Boolean
   Try rPersonas = m_ConexionBD.mConn.Exec("SELECT nc.rol, nc.orden, a.id_autor, a.apellidos, a.nombre, a.orcid FROM numero_contribuyente nc " &
     "JOIN autores a ON a.id_autor = nc.id_autor WHERE nc.id_numero = &1 AND nc.id_dossier IS NULL ORDER BY nc.orden, nc.id", r!id_numero)
   If Error Then
-    $sError = "No se pudieron leer las personas del número:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las personas del número:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While rPersonas.Available
@@ -637,7 +637,7 @@ Private Function EscribirSecciones(iIdRevista As Integer) As Boolean
 
   Try rSecciones = m_ConexionBD.mConn.Exec("SELECT * FROM revista_seccion WHERE id_revista = &1 ORDER BY orden, id_seccion", iIdRevista)
   If Error Then
-    $sError = "No se pudieron leer las secciones:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las secciones:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While rSecciones.Available
@@ -645,7 +645,7 @@ Private Function EscribirSecciones(iIdRevista As Integer) As Boolean
       Atr("article-type", rSecciones!article_type_defecto) & Atr("plantilla", rSecciones!id_plantilla_resumen) & ">")
     Try rTitulos = m_ConexionBD.mConn.Exec("SELECT idioma, titulo FROM revista_seccion_titulo WHERE id_seccion = &1 ORDER BY idioma", rSecciones!id_seccion)
     If Error Then
-      $sError = "No se pudieron leer los títulos de las secciones:" & gb.NewLine & Error.Text
+      $sError = "No se pudieron leer los títulos de las secciones:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
       Return False
     Endif
     While rTitulos.Available
@@ -675,21 +675,21 @@ Private Function EscribirPlantillas(iIdRevista As Integer) As Boolean
 
   Try rPlantillas = m_ConexionBD.mConn.Exec("SELECT id_plantilla, nombre FROM revista_plantilla_resumen WHERE id_revista = &1 ORDER BY id_plantilla", iIdRevista)
   If Error Then
-    $sError = "No se pudieron leer las plantillas de resumen:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las plantillas de resumen:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While rPlantillas.Available
     Agregar(1, "<plantilla" & Atr("id", rPlantillas!id_plantilla) & Atr("nombre", rPlantillas!nombre) & ">")
     Try rApartados = m_ConexionBD.mConn.Exec("SELECT codigo, orden FROM revista_plantilla_resumen_seccion WHERE id_plantilla = &1 ORDER BY orden, codigo", rPlantillas!id_plantilla)
     If Error Then
-      $sError = "No se pudieron leer los apartados de las plantillas:" & gb.NewLine & Error.Text
+      $sError = "No se pudieron leer los apartados de las plantillas:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
       Return False
     Endif
     While rApartados.Available
       Agregar(2, "<apartado" & Atr("codigo", rApartados!codigo) & Atr("orden", rApartados!orden) & ">")
       Try rTitulos = m_ConexionBD.mConn.Exec("SELECT idioma, titulo FROM revista_plantilla_resumen_titulo WHERE id_plantilla = &1 AND codigo = &2 ORDER BY idioma", rPlantillas!id_plantilla, rApartados!codigo)
       If Error Then
-        $sError = "No se pudieron leer los títulos de los apartados:" & gb.NewLine & Error.Text
+        $sError = "No se pudieron leer los títulos de los apartados:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
         Return False
       Endif
       While rTitulos.Available
@@ -723,14 +723,14 @@ Private Function EscribirDossiers(iIdNumero As Integer) As Boolean
   Try rDossiers = m_ConexionBD.mConn.Exec("SELECT d.id_dossier, d.orden, d.epigrafe, s.codigo AS seccion FROM numero_dossier d " &
     "LEFT JOIN revista_seccion s ON s.id_seccion = d.id_seccion WHERE d.id_numero = &1 ORDER BY d.orden, d.id_dossier", iIdNumero)
   If Error Then
-    $sError = "No se pudieron leer los dossiers:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer los dossiers:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While rDossiers.Available
     Agregar(1, "<dossier" & Atr("id", rDossiers!id_dossier) & Atr("orden", rDossiers!orden) & Atr("seccion", rDossiers!seccion) & ">")
     Try rTitulos = m_ConexionBD.mConn.Exec("SELECT idioma, titulo, subtitulo FROM numero_dossier_titulo WHERE id_dossier = &1 ORDER BY idioma", rDossiers!id_dossier)
     If Error Then
-      $sError = "No se pudieron leer los títulos de los dossiers:" & gb.NewLine & Error.Text
+      $sError = "No se pudieron leer los títulos de los dossiers:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
       Return False
     Endif
     While rTitulos.Available
@@ -742,7 +742,7 @@ Private Function EscribirDossiers(iIdNumero As Integer) As Boolean
     Try rPersonas = m_ConexionBD.mConn.Exec("SELECT nc.rol, nc.orden, a.id_autor, a.apellidos, a.nombre, a.orcid FROM numero_contribuyente nc " &
       "JOIN autores a ON a.id_autor = nc.id_autor WHERE nc.id_dossier = &1 ORDER BY nc.orden, nc.id", rDossiers!id_dossier)
     If Error Then
-      $sError = "No se pudieron leer las personas de los dossiers:" & gb.NewLine & Error.Text
+      $sError = "No se pudieron leer las personas de los dossiers:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
       Return False
     Endif
     While rPersonas.Available
@@ -790,7 +790,7 @@ Private Function EscribirArticulo(iIdArticulo As Integer, sArchivo As String, iI
     "FROM articulo a JOIN revista rv ON rv.id_revista = &2 LEFT JOIN editorial e ON e.id_editorial = rv.id_editorial " &
     "LEFT JOIN revista_seccion s ON s.id_seccion = a.id_seccion WHERE a.id_articulo = &1", iIdArticulo, iIdRevista)
   If Error Then
-    $sError = "No se pudo leer el artículo " & sArchivo & ":" & gb.NewLine & Error.Text
+    $sError = "No se pudo leer el artículo " & sArchivo & ":" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
 
@@ -874,7 +874,7 @@ Private Function EscribirTraducciones(iIdArticulo As Integer) As Boolean
 
   Try r = m_ConexionBD.mConn.Exec("SELECT tipo, idioma, texto FROM articulo_texto WHERE id_articulo = &1 AND tipo IN ('titulo', 'subtitulo') ORDER BY idioma, tipo", iIdArticulo)
   If Error Then
-    $sError = "No se pudieron leer las traducciones del título:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las traducciones del título:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available
@@ -908,7 +908,7 @@ Private Function EscribirContribuyentes(iIdArticulo As Integer, sIdioma As Strin
   Try r = m_ConexionBD.mConn.Exec("SELECT c.*, a.apellidos, a.nombre, a.sufijo, a.orcid FROM articulo_contribuyente c " &
     "LEFT JOIN autores a ON a.id_autor = c.id_autor WHERE c.id_articulo = &1 ORDER BY c.orden", iIdArticulo)
   If Error Then
-    $sError = "No se pudieron leer los contribuyentes:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer los contribuyentes:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available
@@ -921,7 +921,7 @@ Private Function EscribirContribuyentes(iIdArticulo As Integer, sIdioma As Strin
     Endif
     Try rAfil = m_ConexionBD.mConn.Exec("SELECT * FROM contribuyente_afiliacion WHERE id_contribuyente = &1 ORDER BY orden", r!id_contribuyente)
     If Error Then
-      $sError = "No se pudieron leer las afiliaciones:" & gb.NewLine & Error.Text
+      $sError = "No se pudieron leer las afiliaciones:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
       Return False
     Endif
     While rAfil.Available
@@ -931,7 +931,7 @@ Private Function EscribirContribuyentes(iIdArticulo As Integer, sIdioma As Strin
     Wend
     Try rCredit = m_ConexionBD.mConn.Exec("SELECT rol_credit, nombre_rol, uri_rol FROM contribuyente_credit WHERE id_contribuyente = &1 ORDER BY rol_credit", r!id_contribuyente)
     If Error Then
-      $sError = "No se pudieron leer los roles CRediT:" & gb.NewLine & Error.Text
+      $sError = "No se pudieron leer los roles CRediT:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
       Return False
     Endif
     While rCredit.Available
@@ -974,7 +974,7 @@ Private Function EscribirResumenes(iIdArticulo As Integer) As Boolean
 
   Try r = m_ConexionBD.mConn.Exec("SELECT id_texto, idioma, texto FROM articulo_texto WHERE id_articulo = &1 AND tipo = 'resumen' ORDER BY orden, idioma", iIdArticulo)
   If Error Then
-    $sError = "No se pudieron leer los resúmenes:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer los resúmenes:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available
@@ -985,7 +985,7 @@ Private Function EscribirResumenes(iIdArticulo As Integer) As Boolean
       Agregar(2, "<resumen" & Atr("idioma", r!idioma) & Atr("estructurado", "si") & ">")
       Try rApartados = m_ConexionBD.mConn.Exec("SELECT codigo, orden, texto FROM articulo_resumen_seccion WHERE id_texto = &1 ORDER BY orden", r!id_texto)
       If Error Then
-        $sError = "No se pudieron leer los apartados del resumen:" & gb.NewLine & Error.Text
+        $sError = "No se pudieron leer los apartados del resumen:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
         Return False
       Endif
       While rApartados.Available
@@ -1020,7 +1020,7 @@ Private Function EscribirPalabrasClave(iIdArticulo As Integer) As Boolean
   Try r = m_ConexionBD.mConn.Exec("SELECT idioma, vocabulario, orden, termino, identificador FROM articulo_palabra_clave WHERE id_articulo = &1 " &
     "ORDER BY idioma, vocabulario IS NOT NULL, vocabulario, orden", iIdArticulo)
   If Error Then
-    $sError = "No se pudieron leer las palabras clave:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las palabras clave:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available
@@ -1053,7 +1053,7 @@ Private Function EscribirFinanciamiento(iIdArticulo As Integer) As Boolean
 
   Try r = m_ConexionBD.mConn.Exec("SELECT * FROM articulo_financiamiento WHERE id_articulo = &1 ORDER BY orden", iIdArticulo)
   If Error Then
-    $sError = "No se pudo leer el financiamiento:" & gb.NewLine & Error.Text
+    $sError = "No se pudo leer el financiamiento:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available
@@ -1064,7 +1064,7 @@ Private Function EscribirFinanciamiento(iIdArticulo As Integer) As Boolean
 
   Try r = m_ConexionBD.mConn.Exec("SELECT * FROM articulo_declaracion WHERE id_articulo = &1 ORDER BY tipo, idioma, orden", iIdArticulo)
   If Error Then
-    $sError = "No se pudieron leer las declaraciones:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las declaraciones:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available
@@ -1091,7 +1091,7 @@ Private Function EscribirRelaciones(iIdArticulo As Integer) As Boolean
   Try r = m_ConexionBD.mConn.Exec("SELECT rel.*, l.nombre_archivo AS local_archivo, l.doi AS local_doi FROM articulo_relacion rel " &
     "LEFT JOIN articulo l ON l.id_articulo = rel.id_articulo_local WHERE rel.id_articulo = &1 ORDER BY rel.id", iIdArticulo)
   If Error Then
-    $sError = "No se pudieron leer las relaciones:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las relaciones:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available
@@ -1103,7 +1103,7 @@ Private Function EscribirRelaciones(iIdArticulo As Integer) As Boolean
 
   Try r = m_ConexionBD.mConn.Exec("SELECT tipo, url FROM articulo_ubicacion WHERE id_articulo = &1 ORDER BY tipo", iIdArticulo)
   If Error Then
-    $sError = "No se pudieron leer las ubicaciones:" & gb.NewLine & Error.Text
+    $sError = "No se pudieron leer las ubicaciones:" & gb.NewLine & m_RedServidor.Explicar(Error.Text)
     Return False
   Endif
   While r.Available

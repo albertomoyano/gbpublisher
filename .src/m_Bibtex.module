@@ -128,7 +128,7 @@ Public Function CargarCatalogo() As Boolean
   If Error Then
     m_Sonido.sonar("Error")
     Message.Error("No se pudo leer el catálogo de campos de la bibliografía " &
-      "(¿falta la actualización de esquema 2.0.0?):" & gb.NewLine & Error.Text)
+      "(¿falta la actualización de esquema 2.0.0?):" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
     Return False
   Endif
 
@@ -607,6 +607,11 @@ Private Function IdiomaInvalido(hTexto As TextBox, sCampo As String, bBabel As B
   If bBabel Then
     If m_Idiomas.EsNombreBabel(sTexto) Then Return False
     m_Sonido.sonar("Error")
+    ' SIN RED EL CATÁLOGO NO SE PUEDE LEER: EL IDIOMA PUEDE ESTAR BIEN
+    If Not m_ConexionBD.AsegurarConexion() Then
+      Message.Error(m_RedServidor.SIN_CONEXION & gb.NewLine & gb.NewLine & "La referencia no se guardó; lo que escribió sigue en la ficha.")
+      Return True
+    Endif
     Message.Error("En " & sCampo & ", «" & sTexto & "» no es un idioma de babel." & gb.NewLine &
       "Use el nombre completo, como spanish, english o portuguese (la lista " &
       "aparece al escribir y pulsar Enter). La referencia no se guardó.")
@@ -677,7 +682,14 @@ Public Sub MostrarRefereciasEnTableViewBibtexEnCurso(iRow As Integer)
 
   ' --- 2. LA ENTRADA DE ESA FILA ---
   ContenidoBib.MoveTo(iRow)
-  MostrarEntrada(ContenidoBib["id"])
+  If MostrarEntrada(ContenidoBib["id"]) Then Return
+
+  ' --- 3. NO SE PUDO LEER: LA FICHA QUEDA VACÍA Y SIN GUARDAR NI ELIMINAR ---
+  ' SI NO, LA GRILLA MARCA UNA REFERENCIA Y LOS BOTONES ACTÚAN SOBRE LA ANTERIOR
+  LimpiarTextboxBibtex()
+  FMain.id_bibtex.Value = 0
+  FMain.btnGuardarCambiosBib.Visible = False
+  FMain.BtnEliminarBib.Visible = False
 
 End
 
@@ -698,7 +710,7 @@ Public Function MostrarEntrada(iId As Integer) As Boolean
   Try rEntrada = m_ConexionBD.mConn.Exec("SELECT tipo_de_entrada, clave_bibtex FROM bibtex WHERE id = &1", iId)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudo leer la referencia:" & gb.NewLine & Error.Text)
+    Message.Error("No se pudo leer la referencia:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
     Return False
   Endif
   If Not rEntrada.Available Then
@@ -711,7 +723,7 @@ Public Function MostrarEntrada(iId As Integer) As Boolean
   Try rPares = m_ConexionBD.mConn.Exec("SELECT campo, valor FROM bibtex_campo WHERE id_bibtex = &1", iId)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudieron leer los campos de la referencia:" & gb.NewLine & Error.Text)
+    Message.Error("No se pudieron leer los campos de la referencia:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
     Return False
   Endif
 
@@ -962,7 +974,7 @@ Public Sub RefrescarTableViewBibtexEnCurso()
   ' LA GRILLA SE ARMA CON ConsultaGrilla: COLUMNAS POR NOMBRE (2.0.0)
   Try ContenidoBib = m_ConexionBD.mConn.Exec(ConsultaGrilla("b.id_proyecto = &1"), m_InicioCierre.IdProyectoEnCurso)
   If Error Then
-    Debug "ERROR EN REFRESCO BIBTEX: " & Error.Text
+    Debug "ERROR EN REFRESCO BIBTEX: " & m_RedServidor.Explicar(Error.Text)
     Return
   Endif
 
@@ -1217,7 +1229,7 @@ Public Function EscribirEntrada(iId As Integer, sTipo As String, sClave As Strin
 
   Try hConn.Begin()
   If Error Then
-    $sUltimoErrorEscritura = Error.Text
+    $sUltimoErrorEscritura = m_RedServidor.Explicar(Error.Text)
     Return 0
   Endif
 
@@ -1269,7 +1281,7 @@ Public Function EscribirEntrada(iId As Integer, sTipo As String, sClave As Strin
   Return iEscrito
 
 Fallo:
-  $sUltimoErrorEscritura = Error.Text
+  $sUltimoErrorEscritura = m_RedServidor.Explicar(Error.Text)
   Try hConn.Rollback()
   Return 0
 
@@ -1348,7 +1360,7 @@ Public Sub EliminarBibtex()
   Try m_ConexionBD.mConn.Exec("DELETE FROM bibtex WHERE id = &1", FMain.id_bibtex.Text)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudo borrar la entrada:" & Chr(10) & Error.Text)
+    Message.Error("No se pudo borrar la entrada:" & Chr(10) & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
   Try m_ConexionBD.mConn.Commit
@@ -1378,7 +1390,7 @@ Public Sub IniciarBibtex()
   Try ContenidoBib = m_ConexionBD.mConn.Exec(iniBIB, m_InicioCierre.IdProyectoEnCurso)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudieron leer las referencias del proyecto:" & gb.NewLine & Error.Text)
+    Message.Error("No se pudieron leer las referencias del proyecto:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
   If ContenidoBib.Available Then
@@ -1397,14 +1409,14 @@ End
 ' Función   : GuardarBibtexPrimeraVez
 ' Propósito : Alta de la entrada que está en el formulario
 ' Parámetros: (ninguno — trabaja sobre los controles de FMain)
-' Retorna   : (Sub, sin retorno)
+' Retorna   : Boolean — True si se guardó; False deja la ficha como estaba
 ' ============================================
-Public Sub GuardarBibtexPrimeraVez()
+Public Function GuardarBibtexPrimeraVez() As Boolean
 
   Dim iId As Integer
 
   ' --- 1. VERIFICAMOS CAMPOS ---
-  If VerificacionBase() Then Return
+  If VerificacionBase() Then Return False
 
   ' --- 2. ALTA ---
   ' TRAZABILIDAD (1.1.0): ENTRADA COPIADA DE OTRO PROYECTO CON «Usar esta».
@@ -1412,12 +1424,13 @@ Public Sub GuardarBibtexPrimeraVez()
   iId = GuardarEntrada(0, FMain.cmbTipoDeEntrada.Text,
     SanitizarClaveBibtex(FMain.txtClaveBibtex.Text), ValoresDelFormulario(),
     m_BuscarBib.IdOrigenPendiente())
-  If iId = 0 Then Return
+  If iId = 0 Then Return False
 
   ' --- 3. RECARGA Y AVISO ---
   IniciarBibtex()
   m_Sonido.sonar("Info")
   Message.Info("La referencia se guardó con éxito.")
+  Return True
 
 End
 
@@ -1733,7 +1746,7 @@ Public Function ExtraerYGuardarReferenciasDelEditor(sContenidoMD As String, sRut
   If Error Then
     m_Sonido.sonar("Error")
     Message.Error("Error al buscar el archivo en la base de datos:" & Chr(10) &
-      Error.Text)
+      m_RedServidor.Explicar(Error.Text))
     Return False
   Endif
 
@@ -1763,7 +1776,7 @@ Public Function ExtraerYGuardarReferenciasDelEditor(sContenidoMD As String, sRut
   If Error Then
     m_Sonido.sonar("Error")
     Message.Error("Error al guardar las referencias citadas:" & Chr(10) &
-      Error.Text)
+      m_RedServidor.Explicar(Error.Text))
     Return False
   Endif
 
@@ -1772,7 +1785,7 @@ Public Function ExtraerYGuardarReferenciasDelEditor(sContenidoMD As String, sRut
 Catch
   m_Sonido.sonar("Error")
   Message.Error("Error inesperado al procesar referencias:" & Chr(10) &
-    Error.Text)
+    m_RedServidor.Explicar(Error.Text))
   Return False
 
 End Function
@@ -1784,7 +1797,7 @@ Public Sub RellenarEditorTypes(Combos As ComboBox[])
 
   Try rsEditor = m_ConexionBD.mConn.Exec("SELECT nombre FROM cmb_biblatex WHERE tipo='editor_type' AND activo=TRUE ORDER BY nombre;")
   If Error Then
-    Message.Warning("Error al obtener editor_type: " & Error.Text)
+    Message.Warning("Error al obtener editor_type: " & m_RedServidor.Explicar(Error.Text))
     Error.Clear
     Return
   Endif
@@ -1818,7 +1831,7 @@ Public Sub RellenarIdiomas(Combos As ComboBox[])
   ' --- 1. CONSULTA ---
   Try rsIdiomas = m_ConexionBD.mConn.Exec("SELECT DISTINCT babel FROM idiomas ORDER BY babel")
   If Error Then
-    Message.Warning("Error al obtener los idiomas: " & Error.Text)
+    Message.Warning("Error al obtener los idiomas: " & m_RedServidor.Explicar(Error.Text))
     Error.Clear
     Return
   Endif
@@ -1847,7 +1860,7 @@ Public Sub RellenarPubState(Combos As ComboBox[])
   ' EJECUTAR CONSULTA ORDENADA POR CODIGO
   Try rs = m_ConexionBD.mConn.Exec("SELECT codigo, nombre FROM cmb_biblatex WHERE tipo='pubstate' AND activo=TRUE ORDER BY codigo;")
   If Error Then
-    Message.Warning("Error al obtener pubstate: " & Error.Text)
+    Message.Warning("Error al obtener pubstate: " & m_RedServidor.Explicar(Error.Text))
     Error.Clear
     Return
   Endif
@@ -1885,7 +1898,7 @@ Public Sub RellenarPagination(Combos As ComboBox[])
   ' EJECUTAR CONSULTA ORDENADA POR CODIGO
   Try rs = m_ConexionBD.mConn.Exec("SELECT codigo, nombre FROM cmb_biblatex WHERE tipo='pagination' AND activo=TRUE ORDER BY codigo;")
   If Error Then
-    Message.Warning("Error al obtener pagination: " & Error.Text)
+    Message.Warning("Error al obtener pagination: " & m_RedServidor.Explicar(Error.Text))
     Error.Clear
     Return
   Endif
@@ -1923,7 +1936,7 @@ Public Sub RellenarEprint(Combos As ComboBox[])
   ' EJECUTAR CONSULTA ORDENADA POR CODIGO
   Try rs = m_ConexionBD.mConn.Exec("SELECT codigo, nombre FROM cmb_biblatex WHERE tipo='eprint' AND activo=TRUE ORDER BY codigo;")
   If Error Then
-    Message.Warning("Error al obtener eprint: " & Error.Text)
+    Message.Warning("Error al obtener eprint: " & m_RedServidor.Explicar(Error.Text))
     Error.Clear
     Return
   Endif
@@ -1961,7 +1974,7 @@ Public Sub RellenarRelatedType(Combos As ComboBox[])
   ' EJECUTAR CONSULTA ORDENADA POR CODIGO
   Try rs = m_ConexionBD.mConn.Exec("SELECT codigo, nombre FROM cmb_biblatex WHERE tipo='related_type' AND activo=TRUE ORDER BY codigo;")
   If Error Then
-    Message.Warning("Error al obtener related_type: " & Error.Text)
+    Message.Warning("Error al obtener related_type: " & m_RedServidor.Explicar(Error.Text))
     Error.Clear
     Return
   Endif
@@ -1999,7 +2012,7 @@ Public Sub RellenarTipoDeTesis(Combos As ComboBox[])
   ' EJECUTAR CONSULTA ORDENADA POR CODIGO
   Try rs = m_ConexionBD.mConn.Exec("SELECT codigo, nombre FROM cmb_biblatex WHERE tipo='thesis_type' AND activo=TRUE ORDER BY codigo;")
   If Error Then
-    Message.Warning("Error al obtener thesis_type: " & Error.Text)
+    Message.Warning("Error al obtener thesis_type: " & m_RedServidor.Explicar(Error.Text))
     Error.Clear
     Return
   Endif
@@ -2037,7 +2050,7 @@ Public Sub RellenarTipoDeEntrada(Combos As ComboBox[])
   ' EJECUTAR CONSULTA ORDENADA POR CODIGO
   Try rs = m_ConexionBD.mConn.Exec("SELECT codigo, nombre FROM cmb_biblatex WHERE tipo='biblatex_tipo' AND activo=TRUE ORDER BY codigo;")
   If Error Then
-    Message.Warning("Error al obtener thesis_type: " & Error.Text)
+    Message.Warning("Error al obtener thesis_type: " & m_RedServidor.Explicar(Error.Text))
     Error.Clear
     Return
   Endif
@@ -2127,7 +2140,7 @@ Private Sub BuscarEnProyecto(grid As GridView, sCampo As String, sValor As Strin
   Try resultado = m_ConexionBD.mConn.Exec(ConsultaGrilla(sFiltro), "%" & sValor & "%", m_InicioCierre.IdProyectoEnCurso)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudo buscar en las referencias:" & gb.NewLine & Error.Text)
+    Message.Error("No se pudo buscar en las referencias:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
 
@@ -2667,7 +2680,10 @@ Public Sub GuardarBibtex()
   Endif
 
   ' --- 5. ALTA ---
-  GuardarBibtexPrimeraVez()
+  ' SI NO SE GUARDÓ, LO CARGADO QUEDA EN LA FICHA PARA VOLVER A INTENTARLO:
+  ' ANTES SE BORRABA IGUAL. REPETIR DESPUÉS DE UN CORTE NO DUPLICA: EL
+  ' APARTADO 4 ENCUENTRA LA QUE HAYA QUEDADO GUARDADA
+  If Not GuardarBibtexPrimeraVez() Then Return
   LimpiarTextboxBibtex()
 
   ' --- 6. ESTADO FINAL DE LA INTERFAZ ---
@@ -2688,7 +2704,7 @@ Catch
   ' Try + If Error EN SU PUNTO, PARA QUE EL MENSAJE DIGA QUÉ PASÓ.
   m_Sonido.sonar("Error")
   Message.Error("Se obtuvo el siguiente error al intentar guardar: <b>" &
-    Error.Text & "</b>.")
+    m_RedServidor.Explicar(Error.Text) & "</b>.")
 
 End
 
@@ -2771,7 +2787,7 @@ Catch
   FMain.btnGuardarCambiosBib.Visible = True
   FMain.BtnEliminarBib.Visible = True
   m_Sonido.sonar("Error")
-  Message.Error("Error al guardar los cambios: " & Error.Text)
+  Message.Error("Error al guardar los cambios: " & m_RedServidor.Explicar(Error.Text))
 
 End
 
@@ -2889,7 +2905,7 @@ Public Sub MostrarEntradasEnGrilla(aIds As Integer[], bOfrecerForzar As Boolean)
   Try ContenidoBib = m_ConexionBD.mConn.Exec(ConsultaGrilla("b.id_proyecto = &1 AND b.id IN (" & aTextos.Join(",") & ")"), m_InicioCierre.IdProyectoEnCurso)
   If Error Then
     m_Sonido.sonar("Error")
-    Message.Error("No se pudo mostrar la entrada existente:" & gb.NewLine & Error.Text)
+    Message.Error("No se pudo mostrar la entrada existente:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
     Return
   Endif
   CargarDatosResultados(FMain.gvReferenciasEnCurso, ContenidoBib)

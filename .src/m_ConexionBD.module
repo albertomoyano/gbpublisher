@@ -50,6 +50,15 @@ Private Const PLAZO_CIERRE As Integer = 3
 Private $fUltimaFalla As Float
 Private Const VIGENCIA_FALLA As Integer = 10
 
+' --- LO QUE DEVUELVE ReponerConexion ---
+Public Const CONEXION_NO As Integer = 0
+Public Const CONEXION_VIVA As Integer = 1
+Public Const CONEXION_REPUESTA As Integer = 2
+
+' QUÉ CONEXIÓN ES mConn PARA EL SERVIDOR (AnotarConexion)
+Private $iIdConexion As Integer
+Private $sOrigenConexion As String
+
 ' ============================================
 ' Función   : RutaConexion
 ' Propósito : La ruta del archivo con la credencial para un servidor. Si ese
@@ -324,6 +333,7 @@ Public Function ConexionAbierta(ip As String, usuario As String, claveEncriptada
   usuarioActual = usuario
   ' CACHEAR LA IP PARA EL SONDEO DEL SEMÁFORO DE CONEXIÓN
   ipServidorActual = ip
+  AnotarConexion()
 
   Return 1
 
@@ -344,6 +354,11 @@ End
 
 Public Sub ConexionCerrada()
 
+  ' --- 1. DETENER EL CONTROL DE LA RED ---
+  ' DURANTE UN CORTE mConn NO ESTÁ ABIERTA: SE DETIENE IGUAL
+  m_RedServidor.Detener()
+
+  ' --- 2. LIBERAR AL USUARIO Y CERRAR ---
   If mConn Then
     If mConn.Opened Then
       ' MARCAR USUARIO COMO DESCONECTADO ANTES DE CERRAR. SIN RED NO SE INTENTA:
@@ -352,9 +367,6 @@ Public Sub ConexionCerrada()
         If AsegurarConexion() Then Try mConn.Exec("UPDATE usuarios SET en_linea = 0 WHERE usuario = '" & usuarioActual & "'")
       Endif
       Try mConn.Close
-      ' --- N. DETENER SEMÁFORO DE CONEXIÓN ---
-      FMain.TimerRed.Stop()
-      FMain.pbRedSemaforo.Picture = Null
     Endif
     mConn = Null
   Endif
@@ -664,8 +676,7 @@ End
 '             cerrar no puede quedar esperando a la base.
 '             Prueba primero con una conexión nueva y un plazo corto: si el
 '             servidor no responde, no se toca mConn, que podría esperar el
-'             plazo entero. Si responde pero mConn murió en un corte, la
-'             conexión nueva pasa a ser mConn
+'             plazo entero. Si responde, ReponerConexion se ocupa de mConn
 ' Parámetros: (ninguno)
 ' Retorna   : Boolean — True si mConn responde; False si no hay sesión o no
 '             hay red
@@ -677,9 +688,12 @@ Public Function AsegurarConexion() As Boolean
   Dim hNueva As Connection
 
   ' --- 2. SIN SESIÓN, O EN LOCAL ---
-  ' If ANIDADOS: And NO CORTA, Y .Opened SOBRE Null FALLA (RC-GM-17)
+  ' DURANTE UN CORTE mConn NO ESTÁ ABIERTA PERO LA SESIÓN SIGUE. If ANIDADOS:
+  ' And NO CORTA, Y .Opened SOBRE Null FALLA (RC-GM-17)
   If mConn = Null Then Return False
-  If Not mConn.Opened Then Return False
+  If Not mConn.Opened Then
+    If Not m_RedServidor.EnCorte() Then Return False
+  Endif
   If ipServidorActual = "" Then Return True
   If EsLocal(ipServidorActual) Then Return True
 
@@ -699,26 +713,122 @@ Public Function AsegurarConexion() As Boolean
     Return False
   Endif
   $fUltimaFalla = 0
+  Try hNueva.Close
 
   ' --- 5. ¿RESPONDE mConn? ---
-  Try mConn.Exec("SELECT 1")
-  If Not Error Then
-    Try hNueva.Close
-    Return True
+  Return ReponerConexion() <> CONEXION_NO
+
+End
+
+' ============================================
+' Función   : ReponerConexion
+' Propósito : Comprueba mConn y, si murió en un corte, la reemplaza por una
+'             nueva. Se llama con el servidor recién probado: sin red, la
+'             comprobación esperaría el plazo entero
+' Parámetros: (ninguno)
+' Retorna   : Integer — CONEXION_VIVA si no hizo falta, CONEXION_REPUESTA si
+'             se reemplazó, CONEXION_NO si no se pudo
+' Nota      : LA CONEXIÓN VIEJA NO SE CIERRA A MANO: AL CERRARLA, LOS Result
+'             QUE SALIERON DE ELLA DAN «Invalid object» (MEDIDO EN 3.19,
+'             22/12/2026), Y LA GRILLA DE REFERENCIAS LEE DE UNO (ContenidoBib).
+'             SE LIBERA SOLA CUANDO NADIE LA USA
+' ============================================
+Public Function ReponerConexion() As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim hNueva As Connection
+  Dim iIdVieja As Integer
+  Dim sOrigenVieja As String
+
+  ' --- 2. ¿RESPONDE LA QUE HAY? ---
+  If mConn = Null Then Return CONEXION_NO
+  If mConn.Opened Then
+    Try mConn.Exec("SELECT 1")
+    If Not Error Then Return CONEXION_VIVA
   Endif
 
-  ' --- 6. mConn MURIÓ: LA REEMPLAZA UNA NUEVA, CON LOS PLAZOS DE TRABAJO ---
-  Try hNueva.Close
+  ' --- 3. UNA NUEVA, CON LOS PLAZOS DE TRABAJO ---
   hNueva = New Connection
-  If Not PrepararConexion(hNueva, ipServidorActual) Then Return False
+  If Not PrepararConexion(hNueva, ipServidorActual) Then Return CONEXION_NO
   Try hNueva.Open
-  If Error Then Return False
+  If Error Then Return CONEXION_NO
   ' EL MISMO AISLAMIENTO QUE PONE ConexionAbierta: ES DE CADA SESIÓN DE MySQL
   Try hNueva.Exec("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
-  If Error Then Return False
-  Try mConn.Close
+  If Error Then Return CONEXION_NO
+
+  ' --- 4. PASA A SER LA DE TRABAJO ---
+  iIdVieja = $iIdConexion
+  sOrigenVieja = $sOrigenConexion
   mConn = hNueva
-  Return True
+  AnotarConexion()
+
+  ' --- 5. TERMINAR LA VIEJA EN EL SERVIDOR ---
+  TerminarConexionVieja(iIdVieja, sOrigenVieja)
+
+  Return CONEXION_REPUESTA
+
+End
+
+' ============================================
+' Función   : DescartarConexion
+' Propósito : Durante un corte, cambia mConn por una conexión sin abrir: lo
+'             que pida la base falla enseguida («Connection is not opened») y
+'             no espera el plazo. La repone ReponerConexion
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub DescartarConexion()
+
+  ' NO SE CIERRA LA VIEJA: VER LA NOTA DE ReponerConexion
+  mConn = New Connection
+
+End
+
+' ============================================
+' Función   : AnotarConexion
+' Propósito : Guarda qué conexión es mConn para el servidor, para poder
+'             terminarla si muere en un corte
+' Parámetros: (ninguno)
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Private Sub AnotarConexion()
+
+  Dim rConexion As Result
+
+  $iIdConexion = 0
+  $sOrigenConexion = ""
+  ' EN LOCAL NO HAY CORTES
+  If EsLocal(ipServidorActual) Then Return
+
+  Try rConexion = mConn.Exec("SELECT ID AS id_conexion, HOST AS origen FROM information_schema.PROCESSLIST WHERE ID = CONNECTION_ID()")
+  If Error Then Return
+  If Not rConexion.Available Then Return
+  $iIdConexion = CInt(rConexion["id_conexion"])
+  $sOrigenConexion = CStr(rConexion["origen"])
+
+End
+
+' ============================================
+' Función   : TerminarConexionVieja
+' Propósito : Termina en el servidor la conexión que murió en un corte. Sin
+'             esto, si el corte llegó en medio de una transacción, el servidor
+'             la conserva y sus filas quedan bloqueadas para todos
+' Parámetros: iId As Integer — el número de la conexión en el servidor
+'             sOrigen As String — la dirección y el puerto desde donde se abrió
+' Retorna   : (Sub, sin retorno)
+' Nota      : SE COMPARA TAMBIÉN EL ORIGEN: SI EL SERVIDOR SE REINICIÓ, EL MISMO
+'             NÚMERO PUEDE SER DE OTRA PERSONA
+' ============================================
+Private Sub TerminarConexionVieja(iId As Integer, sOrigen As String)
+
+  Dim rConexion As Result
+
+  If iId = 0 Then Return
+  Try rConexion = mConn.Exec("SELECT ID AS id_conexion FROM information_schema.PROCESSLIST WHERE ID = &1 AND HOST = &2", iId, sOrigen)
+  If Error Then Return
+  If Not rConexion.Available Then Return
+  ' UN USUARIO PUEDE TERMINAR SUS PROPIAS CONEXIONES SIN PERMISOS ESPECIALES
+  Try mConn.Exec("KILL &1", iId)
 
 End
 
