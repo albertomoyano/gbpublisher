@@ -22,7 +22,7 @@ ejemplo un escritorio y una notebook, puede guardar la base en un servidor
 remoto y encontrar los mismos datos en todas. Es opcional: con una sola
 computadora, la base local alcanza.
 
-> **Modo remoto por VPN: validado desde gbpublisher X.Y.Z-VPN.** Las versiones
+> **Modo remoto por VPN: validado desde gbpublisher 0.0.487.** Las versiones
 > anteriores pueden conectarse a un servidor, pero si la red se corta la
 > ventana se congela y el usuario queda bloqueado. Todas las computadoras
 > que usen el servidor necesitan esa versión o una posterior.
@@ -131,7 +131,7 @@ trabaja solo tiene que saber tres cosas:
 La base local de cada computadora no se pierde ni cambia: al iniciar sesión
 se elige con cuál trabajar.
 
-**Qué está validado.** Desde gbpublisher X.Y.Z-VPN, un servidor propio al que se
+**Qué está validado.** Desde gbpublisher 0.0.487, un servidor propio al que se
 llega por una VPN. Se probó con este equipo:
 
 - servidor: Ubuntu 24.04 con MySQL 8.0, sin gbpublisher instalado;
