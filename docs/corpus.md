@@ -1079,13 +1079,13 @@ El HTML de trabajo del editor de bibliografías (SC-12) es un artefacto de la ap
 
 ### SC-17 — gbpublisher.conf es el único archivo de configuración
 
-**Estado:** vigente · **Evidencia:** inferida · **Verificado:** 2026-09
+**Estado:** vigente · **Evidencia:** inferida · **Verificado:** 2026-12
 
 Toda preferencia de la aplicación se guarda en `~/.gbpublisher/gbpublisher.conf`, abierto con `New Settings(ruta)` y con `Save()` explícito.
 
 No se usa el objeto global `Settings`: escribe en otro archivo.
 
-Secciones en uso: `[Editor]` (FontName, FontSize), `[EditorHTML]` (FontName, FontSize), `[Interface]` (FontSize), `[Resaltado]` (Tema), `[FileManager]` (Ancho, Alto: la ventana del gestor de archivos) y `[GitHub]` (Usuario: se guarda tras un empuje remoto exitoso). Las dos últimas, desde el 21/11/2026 (SC-103). `[Inicio]` (RevisarVersion, UltimaRevisionVersion: el aviso de versión nueva), desde el 09/12/2026 (SC-121).
+Secciones en uso: `[Editor]` (FontName, FontSize), `[EditorHTML]` (FontName, FontSize), `[Interface]` (FontSize), `[Resaltado]` (Tema), `[FileManager]` (Ancho, Alto: la ventana del gestor de archivos) y `[GitHub]` (Usuario: se guarda tras un empuje remoto exitoso). Las dos últimas, desde el 21/11/2026 (SC-103). `[Inicio]` (RevisarVersion, UltimaRevisionVersion: el aviso de versión nueva), desde el 09/12/2026 (SC-121). `[Conexion]` (UltimoServidor) y `[Sesion/<servidor>]` (Usuario, Acceso: la última sesión que este equipo inició en ese servidor), desde el 22/12/2026 (SC-130). Estas dos no son preferencias: si se borran, se propone el primer servidor de la lista y, ante una sesión abierta, se pregunta.
 
 La ruta se obtiene siempre de `m_InicioCierre.RutaConfiguracion()`; no se escribe literal.
 
@@ -1093,7 +1093,7 @@ LAS CREDENCIALES NO VAN ACÁ (18/11/2026). Las claves de los servicios externos 
 
 m_LLM Y LA IA (03/12/2026; revisado el 20/12/2026). Todo el trabajo con IA (la asistencia en la edición y el análisis de referencias con LLM) se rige por SC-129. Las claves viven en `api_credenciales`; a este archivo van solo las preferencias de `m_LLM` (`[LLM]`, `[LLM/Ultimo]`).
 
-**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-129,vinculo:SC-121
+**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-129,vinculo:SC-121,vinculo:SC-130
 
 ### SC-18 — Editor principal de Markdown: TextEdit con refresco determinista
 
@@ -1422,7 +1422,13 @@ LA 2.8.0 A LA 2.14.0 (10 A 16/12/2026)
 
 Desde la 2.10.0, un script que renombra o borra escribe junto al respaldo un `gbpublisher-volver-X.Y.Z-*.sql` que deshace solo su cambio, en lugar de restaurar el respaldo entero. De la 2.9.0 en adelante, el script y la aplicación nueva van juntos en todos los puestos: la cuenta de columnas de `hEsquema` es exacta. Probadas en MySQL 8.0.46 (contenedor): aplicar, frenos, vuelta atrás y segunda corrida; aplicadas por Alberto en Mint.
 
-**Relaciones:** vinculo:GV-58,vinculo:GV-63,vinculo:RC-GM-04,vinculo:GV-67,vinculo:SC-26,vinculo:SC-34,vinculo:SC-60,vinculo:SC-71,vinculo:SC-78,vinculo:SC-81,apoya:GV-169,vinculo:SC-83,vinculo:SC-85,vinculo:SC-88,vinculo:SC-90,vinculo:SC-102,vinculo:GV-217,vinculo:SC-104,vinculo:SC-108,apoya:GV-224,apoya:GV-235,vinculo:SC-107,vinculo:SC-107,vinculo:SC-120,vinculo:SC-122,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128,vinculo:SC-124
+EN UN SERVIDOR COMPARTIDO (23/12/2026, SC-132)
+
+- La base del servidor no la actualiza el instalador: la lleva `servidor/actualizar-servidor.sh`, con estos mismos scripts.
+- Suma un punto al lote completo: `m_ConexionBD.ESQUEMA_ESPERADO` lleva el número del script nuevo, junto con las columnas de `ObtenerEsquemaEsperado`. `publicar.sh` frena si no coincide.
+- Todo script nuevo registra su fila en `esquema_version` como los anteriores: es lo que el comando controla para darlo por aplicado.
+
+**Relaciones:** vinculo:GV-58,vinculo:GV-63,vinculo:RC-GM-04,vinculo:GV-67,vinculo:SC-26,vinculo:SC-34,vinculo:SC-60,vinculo:SC-71,vinculo:SC-78,vinculo:SC-81,apoya:GV-169,vinculo:SC-83,vinculo:SC-85,vinculo:SC-88,vinculo:SC-90,vinculo:SC-102,vinculo:GV-217,vinculo:SC-104,vinculo:SC-108,apoya:GV-224,apoya:GV-235,vinculo:SC-107,vinculo:SC-107,vinculo:SC-120,vinculo:SC-122,vinculo:SC-125,vinculo:SC-126,vinculo:SC-127,vinculo:SC-128,vinculo:SC-124,vinculo:SC-132,vinculo:SC-131
 
 ### SC-23 — Vocabularios de metadatos: el catálogo en la base alimenta el formulario, el registro guarda su valor
 
@@ -6185,7 +6191,7 @@ Probado por Alberto en Mint (22/11/2026): los tres modos a mano contra los servi
 
 ### SC-106 — La credencial de app_user sale del código: ~/.gbpublisher/conexion.conf por usuario, configurar-conexion.sh y sin contraseña de respaldo
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / Gambas 3.19 (gbs3, gbc3; contenedor Ubuntu 24.04) / bash / Linux Mint 22, Gambas 3.22.2, pkexec (25/11/2026) · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / MySQL 8.0.46 / Gambas 3.19 (gbs3, gbc3; contenedor Ubuntu 24.04) / bash / Linux Mint 22, Gambas 3.22.2, pkexec (25/11/2026) · **Verificado:** 2026-12
 
 DECISIÓN CERRADA (Alberto, 25/11/2026). Hasta acá la contraseña de `app_user` era la misma en todas las instalaciones y estaba escrita en cinco lugares del código público: `m_ConexionBD` (ConexionAbierta, SondearEstadoConexion, AbrirConexionSondeo), `FMain.RespaldarBaseDatos` y `FSysAdmin.ConectarMySQL`, más `instalar-gbpublisher.sh`. Pasa a un archivo de configuración. Es requisito del instalador (SC-107).
 
@@ -6273,7 +6279,14 @@ La generación de la contraseña y la escritura del archivo pasan a dos funcione
 
 `instalar-gbpublisher.sh` se retira (SC-107): corrige lo que esta entrada dice de él y de `--con-sudo`, que queda como opción para correr el script a mano sin sesión gráfica. El mensaje de `m_ConexionBD.PrepararConexion` sin archivo, o con el archivo incompleto, ahora pide volver a ejecutar el instalador (`bash instalador.sh`), que verifica y repara, en lugar de correr `configurar-conexion.sh` desde una carpeta que la persona no tiene. Pasa a español neutro.
 
-**Relaciones:** vinculo:SC-81,vinculo:SC-101,apoya:GV-222,apoya:GV-223,vinculo:GV-151,vinculo:GV-206,vinculo:SC-107,vinculo:SC-107
+UN ARCHIVO POR SERVIDOR (22/12/2026, SC-130)
+
+- `m_ConexionBD.RutaConexion(sHost)`: si existe `~/.gbpublisher/conexion-<IP>.conf`, se usa ese; si no, `conexion.conf`. Así un equipo trabaja con su base local y con uno o más servidores, cada uno con su contraseña.
+- La base local, el instalador y `configurar-conexion.sh` no cambian. El archivo de un servidor lo entrega quien lo administra; el instalador no lo crea ni lo toca.
+- El `host` va entre comillas (GV-223).
+- En el servidor, la cuenta de red y su archivo los hace `servidor/preparar-servidor.sh`, con la misma forma de contraseña. Corrige lo que esta entrada dice de copiar `conexion.conf` a cada cliente: se copia con el nombre del servidor.
+
+**Relaciones:** vinculo:SC-81,vinculo:SC-101,apoya:GV-222,apoya:GV-223,vinculo:GV-151,vinculo:GV-206,vinculo:SC-107,vinculo:SC-107,vinculo:SC-130
 
 **PENDIENTE:** Cerrar la ventana de pkexec con la X (código 126): se prueba con el instalador en la notebook (SC-107).
 
@@ -7204,7 +7217,7 @@ INSTANCIA ÚNICA
 - `m_InicioCierre.TomarInstanciaUnica`, en el apartado 1 de `FAvisoLegal.Form_Open`. Si devuelve False, el arranque hace `Quit`.
 - `Lock` de Gambas sobre `/tmp/gbpublisher-USUARIO.lock` (GV-248). El kernel lo suelta cuando el proceso muere: no hay locks huérfanos que validar, y un PID reutilizado o un hijo vivo no lo retienen.
 - El `File` del lock vive en una variable de módulo (`$hLockInstancia`) toda la sesión. No se cierra al salir: lo suelta la muerte del proceso.
-- El archivo del lock no se lee ni se escribe nunca: leerlo desde el proceso dueño suelta el lock (GV-248). El PID y el usuario de la base van aparte, en `/tmp/gbpublisher-USUARIO.pid`: el PID al tomar el lock, el usuario al conectar en `FLogin`, y vacío al desconectar.
+- El archivo del lock no se lee ni se escribe nunca: leerlo desde el proceso dueño suelta el lock (GV-248). El PID va aparte, en `/tmp/gbpublisher-USUARIO.pid`, y se escribe al tomar el lock. Hasta el 22/12/2026 ese archivo llevaba también el usuario de la base.
 - Un lock por usuario de GNU/Linux, sin la ruta del programa: la aplicación instalada y la del IDE comparten la base y `~/.gbpublisher`, así que tampoco conviven.
 - Si el lock está ocupado, reintenta 2 s (`Lock … Wait 2`): la otra instancia puede estar arrancando y no haber escrito su PID todavía.
 
@@ -7215,15 +7228,16 @@ Un proceso vivo pero trabado retiene el lock igual que uno sano: es el único ca
 - Se lee el PID y se verifica antes de ofrecer nada: que `/proc/PID` exista, que su dueño sea el mismo usuario de GNU/Linux (`Stat().User`) y que su `cmdline` contenga «gbpublisher» o «gbPublisher». Con un PID que no pasa, avisa que ya se está ejecutando y sale: un archivo viejo o corrupto podría señalar un proceso ajeno.
 - Pregunta «Cerrar la anterior» o «Salir», y avisa que lo no guardado en esa ventana se pierde.
 - Cierra con `kill -TERM` y espera el lock 5 s; si no se libera, `kill -KILL` y 3 s más. Un proceso detenido no atiende SIGTERM; SIGKILL no se puede ignorar, y al morir el proceso el kernel suelta el lock.
-- Si lo logra, sigue el arranque y recuerda en `m_InicioCierre.UsuarioInstanciaCerrada` el usuario de la base que tenía la instancia cerrada.
+- Si lo logra, sigue el arranque. La sesión que esa instancia dejó abierta en la base se recupera al entrar (ver abajo).
 
-EL LOGIN DESPUÉS DEL CIERRE
+EL LOGIN DESPUÉS DEL CIERRE (REHECHO EL 22/12/2026)
 
-Una instancia que muere sin cerrar la sesión deja dos marcas en la base: `usuarios.en_linea = 1`, que hace que `ConexionAbierta` rechace el login con «ya está conectado en otra máquina», y `proyectos.ocupado = 1`, que impide reabrir el proyecto.
+Una instancia que muere sin cerrar la sesión deja dos marcas en la base: `usuarios.en_linea = 1`, que impide volver a entrar, y `proyectos.ocupado = 1`, que impide reabrir el proyecto.
 
-- En `m_ConexionBD.ConexionAbierta`, si el usuario que entra es `UsuarioInstanciaCerrada`, se ignora su `en_linea`. La clave ya se validó en la consulta anterior: sin la clave correcta no se destraba nada.
-- Se liberan sus proyectos con la consulta de SC-07, por `usuario_propietario`.
-- Se hace una sola vez: después `UsuarioInstanciaCerrada` queda vacío.
+- Lo resuelve `m_SesionLocal` (SC-130): si la sesión que figura abierta la inició este equipo en este servidor, se libera sola; si no, se pregunta. La clave ya se validó: sin la clave correcta no se destraba nada.
+- Se liberan los proyectos de ese usuario con la consulta de SC-07, por `usuario_propietario`.
+- Cubre también lo que la forma anterior no cubría: un corte de luz, un reinicio y la salida sin red.
+- Forma anterior, retirada: `m_InicioCierre.UsuarioInstanciaCerrada` valía solo si este mismo arranque cerraba la instancia colgada, se perdía al reiniciar y no distinguía servidores: habría liberado sin preguntar una sesión abierta desde otro equipo en otro servidor.
 - Descartado: limpiar antes del login con la credencial de `app_user`, porque liberaría sin pedir la clave.
 
 AVISO DE VERSIÓN NUEVA
@@ -7240,7 +7254,7 @@ AVISO DE VERSIÓN NUEVA
 - En `gbpublisher.conf`, sección `[Inicio]` (SC-17): `RevisarVersion` como 1 o 0, no como Boolean (`CStr(False)` da cadena vacía), y `UltimaRevisionVersion` como `aaaa-mm-dd`.
 - Privacidad: la consulta no manda datos del usuario ni de sus proyectos, pero GitHub ve la IP del equipo. El `README.md` lo dice en «Instalación», con la forma de apagarlo.
 
-**Relaciones:** vinculo:GV-248,vinculo:SC-07,vinculo:SC-107,vinculo:SC-17,vinculo:GV-17,vinculo:GV-43,vinculo:SC-97
+**Relaciones:** vinculo:GV-248,vinculo:SC-07,vinculo:SC-107,vinculo:SC-17,vinculo:GV-17,vinculo:GV-43,vinculo:SC-97,vinculo:SC-130
 
 ### SC-122 — Trabajo compartido de un proyecto: el titular empuja y aprueba por pieza; los colaboradores traen con una clave de solo lectura y entregan un paquete de git por la base
 
@@ -7364,7 +7378,13 @@ LA PESTAÑA «Respaldos» DE FSysAdmin
 - El visor lee el volcado con `engine/leer_volcado.pl`: `tablas` y `filas` (máximo 5000 filas, valores largos cortados, NULL a la vista), sin cargar el archivo en Gambas.
 - Llamadas con `Exec ... Wait` y `Process.LastValue` (GV-20).
 
-**Relaciones:** vinculo:SC-101,vinculo:SC-106,vinculo:SC-13,vinculo:SC-22,vinculo:GV-214,vinculo:GV-169,vinculo:GV-235,vinculo:GV-17,vinculo:GV-20
+SOLO CON LA BASE LOCAL A LA VISTA (22/12/2026, SC-130). La pestaña «Respaldos» aparece solo si se entró a administración con la base de este equipo. Con la de un servidor se oculta: los respaldos y la restauración son siempre los de la base local.
+
+UNA ENTREGA GRANDE (22/12/2026, GV-257). `restaurar_respaldo.sh` sube `max_allowed_packet` a 256 MB mientras carga y lo repone al salir. Sin eso, un respaldo con una entrega de trabajo compartido de unos 55 MB o más se hacía bien y no se podía restaurar.
+
+La base de un servidor tiene su propio respaldo: SC-131.
+
+**Relaciones:** vinculo:SC-101,vinculo:SC-106,vinculo:SC-13,vinculo:SC-22,vinculo:GV-214,vinculo:GV-169,vinculo:GV-235,vinculo:GV-17,vinculo:GV-20,vinculo:SC-130,vinculo:GV-257,vinculo:SC-131
 
 **PENDIENTE:** Verificar en Mint: pkexec lanzado desde la aplicación (agente de polkit de Cinnamon), la pestaña con gb.qt6 (evento Select del TreeView, Expand) y el circuito completo: respaldo del día, primera rotación de los meses viejos, restaurar un día de un mes cerrado.
 
@@ -7813,6 +7833,129 @@ PLAN DE TRABAJO (17/12/2026), remoto primero:
 24. CONVERGENCIA DEL ANÁLISIS DE REFERENCIAS con el modelo de trabajo: hoy el usuario edita el prompt (`FPromptLLM`), y el modelo de trabajo dice que la editorial escribe normas, no prompts; hoy `m_LLM` habla el protocolo compatible con OpenAI, y la salida estructurada (JSON garantizado por esquema) pide el protocolo nativo de cada proveedor (campo `Protocolo=` del catálogo, ya previsto en las notas). Decidir si el análisis pasa a la pestaña o queda donde está con las mismas reglas.
 
 Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
+
+### SC-130 — Modo remoto por VPN: un servidor propio con plazos, sonda en proceso aparte, reposición de la conexión, sesión recuperable desde el mismo equipo y administración con la base a la vista
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher 0.0.486 / Gambas 3.22.2 / gb.qt6 / Linux Mint; servidor Ubuntu 24.04, MySQL 8.0.46, WireGuard; cortes simulados también en el contenedor con Gambas 3.19 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 22/12/2026, propuesta aprobada completa). Un servidor MySQL propio, al que llegan hasta tres equipos por una VPN (WireGuard). Es una capa aparte y opcional: el instalador y la base local no cambian.
+
+EL PROBLEMA, VISTO EN MINT. Con la red cortada, la ventana se congelaba más de cinco minutos, y el cierre forzado dejaba al usuario en línea y el proyecto ocupado. `FSysAdmin` mostraba la base local sin decirlo, y el usuario bloqueado se buscó en la base equivocada.
+
+EL PRINCIPIO: SIN RED SE SIGUE ESCRIBIENDO, NO SE GUARDA EN LA BASE, Y CERRAR NO DEPENDE DE LA BASE
+
+LOS PLAZOS (`m_ConexionBD`, GV-110)
+- Solo por red: 5 s para abrir, 10 s para consultar, sin reconexión automática del driver. La base local sigue sin plazo.
+- Antes de escribir al cerrar, `AsegurarConexion` comprueba la conexión en 3 s. Sin red, la aplicación avisa y se cierra igual.
+
+EL CORTE Y LA VUELTA (`m_RedServidor`)
+- La sonda es `mysqladmin ping` en un proceso aparte, cada 15 s (5 s durante un corte): la ventana no espera. La credencial va en el archivo (SC-106). Si `mysqladmin` no sirve, se sondea desde la aplicación.
+- Una falla pone el semáforo en ámbar; dos seguidas son un corte: rojo, «sin conexión» y `mConn` descartada, para que lo que pida la base falle enseguida.
+- Cuando la red vuelve, `ReponerConexion` abre otra `mConn` y termina en el servidor la conexión vieja, si sigue viva y es la misma.
+- La `Connection` vieja no se cierra: sus `Result` dejarían de servir (GV-256).
+- Con la base local, `m_RedServidor` hace lo de siempre: un sondeo cada 30 s y el semáforo.
+
+LOS AVISOS
+- Sin formularios abiertos, un globo junto al semáforo. Solo si FMain es la ventana activa: el globo la trae al frente y tapa un formulario modal.
+- Con un formulario abierto, `FAvisoConexion`: una sola ventana, que cambia de texto cuando la red vuelve. Pide cerrar y volver a abrir el formulario, porque sus datos son de antes del corte. El guardado no se bloquea.
+- `m_RedServidor.Explicar(Error.Text)` pone en castellano los errores de conexión. Todo mensaje nuevo que muestre un `Error.Text` de la base pasa por ahí. Si se cortó durante la consulta, dice que el cambio puede haber quedado guardado.
+
+LA SESIÓN (`m_SesionLocal`)
+- Al entrar se guarda en `gbpublisher.conf` (SC-17), por servidor, el usuario y el `usuarios.ultimo_acceso` recién escrito.
+- Si el usuario figura en línea y esos dos valores coinciden con los de la base, la sesión es de este equipo: se libera sola, con sus proyectos (SC-07).
+- Si no coinciden, `FAvisoConexion.Preguntar` avisa que figura conectado desde otro equipo. Enter y Escape son «No continuar».
+- La marca no se borra al salir: si alguien entra desde otro equipo, `ultimo_acceso` cambia y deja de coincidir. No hizo falta cambiar el esquema.
+- El trabajo compartido (SC-122) no se toca.
+- Las listas de servidores proponen el de la sesión abierta; sin sesión, el último al que se entró.
+
+ADMINISTRACIÓN (`FSysAdmin`)
+- Un título dice qué base se administra, con un fondo para la del servidor y otro para la local.
+- «Respaldos» aparece solo con la base local (SC-123).
+- Su conexión no se repone sola: `m_RedServidor.ServidorAdmin` hace que `Explicar` pida cerrar el formulario y volver a entrar.
+
+EL SERVIDOR (carpeta `servidor/`, se corre allá como root)
+- `preparar-servidor.sh`: la cuenta `app_user` del rango de la VPN y su archivo de conexión.
+- `cargar-base.sh`: carga un volcado completo con disparadores, respalda lo que hubiera y libera las sesiones que traía.
+- MySQL escucha en 127.0.0.1 y en la dirección de la VPN, nunca en la pública.
+
+PROBADO EN MINT (Alberto, 22/12/2026, contra Ubuntu 24.04 con MySQL 8.0.46): cortes con y sin formularios abiertos, guardado después de la vuelta, salida sin red, corte de corriente con un libro abierto, ingreso con la sesión abierta desde otro equipo (simulado) y administración en las dos bases.
+
+LO QUE SE SUMÓ (22 Y 23/12/2026)
+
+- La versión desde la que vale es la 0.0.487. Con la 0.0.486 instalada por `.deb`, el escritorio daba «Access denied» con el archivo de conexión correcto.
+- El respaldo del servidor: SC-131. La actualización de su esquema: SC-132.
+- Las conexiones que deja un corte: `preparar-servidor.sh` hace que el servidor las suelte en unos 12 minutos, y `cargar-base.sh` ofrece cerrar las quietas (GV-258).
+- Dos equipos a la vez por la VPN, cada uno con su usuario (Alberto, 22/12/2026): los dos figuran en línea, y un proyecto abierto en uno aparece ocupado en el otro.
+- Cada equipo tiene su dirección y su clave de WireGuard. La clave privada no sale de él, y el archivo de conexión viaja cifrado.
+
+**Relaciones:** vinculo:SC-07,vinculo:SC-17,vinculo:SC-106,vinculo:SC-121,vinculo:SC-122,vinculo:SC-123,vinculo:GV-110,vinculo:GV-223,vinculo:GV-256,vinculo:SC-131,vinculo:SC-132,vinculo:GV-258
+
+**PENDIENTE:** 1. Una entrega de trabajo compartido de hasta 60 MB con el plazo de 10 s (SC-122).
+2. Una sesión de más de 8 horas sin uso.
+3. gbWeb con la base del servidor.
+
+### SC-131 — El respaldo del servidor: una copia completa por noche en el servidor, y el escritorio la trae por la VPN con una clave que solo permite leer
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** bash / systemd / rsync / Ubuntu 24.04 / MySQL 8.0.46 / Linux Mint · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 22/12/2026). Es de la capa del servidor (SC-130), aparte del respaldo diario local (SC-123), que no cambia.
+
+POR QUÉ ACÁ SÍ HAY UNA HORA FIJA. El servidor está siempre encendido y los cambios llegan desde varios equipos. SC-123 respalda al abrir la aplicación porque la máquina local se prende y se apaga.
+
+EN EL SERVIDOR (`servidor/respaldar-servidor.sh`, como root)
+- `copiar`: volcado completo con disparadores, control de la marca final (GV-214) y `xz -6`. Con `-9`, xz pide 674 MB y el servidor tiene 2 GB. El archivo aparece con su nombre recién cuando está entero.
+- `instalar`: deja un timer de systemd a las 02:00 y habilita la clave de un equipo. `ver`: qué copias hay.
+- Se guardan 92 días. Si falta disco, se borran las más viejas; nunca menos de 7.
+- `estado.txt` dice cómo salió la última, y viaja con las copias.
+
+LA CLAVE DE LECTURA
+- Entra con un usuario propio, `gbrespaldo`, y una orden forzada: `rrsync -ro` sobre la carpeta de copias, con `restrict` y `from=` el rango de la VPN.
+- No abre consola ni túnel, no escribe, no borra y no sale de esa carpeta. Quien tenga el escritorio no puede borrar las copias del servidor con ella.
+
+EN EL ESCRITORIO (`servidor/traer-respaldos.sh`, sin sudo)
+- Un timer del usuario: a los 5 minutos de iniciar la sesión y después cada hora. Si no falta nada, termina enseguida.
+- Trae solo lo que falta, sin borrar ni reemplazar: lo que ya se trajo no lo cambia nadie desde el servidor. Cada copia nueva se abre entera; la dañada se descarta y se pide otra vez.
+- Se guardan tres años. Si la más nueva tiene más de 2 días, una notificación por día con el motivo.
+
+VOLVER ATRÁS: `cargar-base.sh` acepta el `.sql.xz`. Respalda antes lo que haya y sube `max_allowed_packet` mientras carga (GV-257).
+
+ALCANCE: solo la base `gbpublisher`. Los archivos de los proyectos van por git.
+
+VERIFICADO EN EL SERVIDOR DE ALBERTO: la primera copia, su traída y una restauración completa (22/12/2026: 75 tablas, 5 vistas, 2 disparadores, 55 proyectos), y la copia automática de las 02:00 con su traída (23/12/2026).
+
+**Relaciones:** vinculo:SC-130,vinculo:SC-123,vinculo:SC-132,vinculo:GV-214,vinculo:GV-250,vinculo:GV-257
+
+**PENDIENTE:** 1. La base `gbweb`, si gbWeb pasa a trabajar con el servidor: hoy la copia no la incluye.
+2. La notificación de atraso, vista en Mint.
+3. La aplicación satélite para ver y restaurar copias, y el disco donde terminan.
+
+### SC-132 — Actualizar el esquema del servidor con un comando desde el escritorio, y la aplicación dice qué lado está atrasado
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** bash / ssh / MySQL 8.0.46 / Gambas 3.19 y 3.22.2 / Linux Mint / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 22/12/2026). El instalador actualiza solo la base local. La del servidor la lleva `servidor/actualizar-servidor.sh`, desde el escritorio de quien lo administra, con la VPN activa y sin sudo.
+
+CUÁNDO: solo al publicar una versión, y ese mismo día se instala en todos los equipos.
+
+QUÉ HACE
+- Compara el esquema del servidor con los `actualizar-esquema-*.sh` de la carpeta (SC-22), muestra qué falta y quién está conectado, y pide escribir `SI` una sola vez.
+- Lleva los scripts al servidor. Allá hace una copia completa (SC-131), aplica lo que falta, en orden, con `GBP_SIN_PREGUNTAS=1`, y controla el nivel final.
+- Si un paso falla o no queda registrado, restaura esa copia con `cargar-base.sh`: la base vuelve entera, no a un nivel intermedio.
+- Corre en el servidor separado de la sesión SSH (`setsid`). Si se corta la VPN, sigue. Al repetir el comando se ve cómo terminó, y no se puede lanzar otra mientras tanto.
+- Si el servidor es más nuevo que la carpeta, no hace nada.
+
+LA APLICACIÓN (`m_ConexionBD`)
+- `ESQUEMA_ESPERADO`: el número del último script. Se cambia junto con `ObtenerEsquemaEsperado`; `publicar.sh` no publica si no coincide.
+- `RevisarEsquema`: decide por las columnas, como siempre. Si no coinciden, no deja entrar y usa el número para decir qué falta: la versión nueva en este equipo, el instalador (base local) o actualizar el servidor.
+- `AvisoEsquema`: si las columnas coinciden y falta registrar una actualización, avisa y deja trabajar. No se bloquea, porque un script que retira una tabla se aplica después de instalar la aplicación (SC-22).
+
+DESCARTADO: que la aplicación actualice el servidor al entrar. `app_user` no puede cambiar estructuras (SC-101), y un equipo actualizado antes que los demás los dejaría afuera sin aviso.
+
+PROBADO: en el contenedor, aplicar dos versiones, nada que hacer, cancelar, un script que falla a mitad, uno que no se registra, gente conectada, servidor más nuevo, sin VPN y la VPN cortada a mitad; en pantalla, los avisos en los dos sentidos. En el servidor de Alberto (23/12/2026): «al día» y el ingreso a las dos bases.
+
+**Relaciones:** vinculo:SC-22,vinculo:SC-130,vinculo:SC-131,vinculo:SC-101,vinculo:SC-107
+
+**PENDIENTE:** La primera actualización real del servidor, con la próxima versión del esquema.
 
 ---
 
@@ -10822,7 +10965,7 @@ En Mint fue el que mejor se vio. No se adoptó para las notas (SC-60): el hilo e
 
 ### GV-110 — gb.db2 / MySQL: Exec congela la interfaz; Timeout solo acota la apertura; READ_TIMEOUT acota la lectura y deja la conexión muerta
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.2 / gb.db2.mysql / Linux Mint (banco gbPruebaChat, Alberto); Gambas 3.19 / gb.db.mysql / MySQL 8.0.46 / contenedor; fuente de gb.db2.mysql (options.h) · **Verificado:** 2026-10
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.2 / gb.db2.mysql / Linux Mint (banco gbPruebaChat, Alberto); Gambas 3.19 / gb.db.mysql / MySQL 8.0.46 / contenedor; fuente de gb.db2.mysql (options.h) · **Verificado:** 2026-12
 
 - `Connection.Exec` es sincrónico: la interfaz no se redibuja hasta que vuelve. MEDIDO en Mint: con `SELECT SLEEP(2)`, el reloj del banco se congeló y el tick siguiente se corrió un segundo.
 - `Connection.Timeout` acota solo `Open`. Una consulta lenta sobre una conexión abierta no tiene plazo.
@@ -10831,7 +10974,13 @@ En Mint fue el que mejor se vio. No se adoptó para las notas (SC-60): el hilo e
   - La conexión queda muerta: la consulta siguiente también falla. Hay que descartarla y abrir otra.
 - Las claves de `Options` no distinguen mayúsculas, y una clave desconocida se ignora sin aviso (LEÍDO en el fuente del driver). Un `READ_TIMOUT` mal escrito deja la conexión sin plazo y nadie avisa.
 
+RECONNECT (22/12/2026). El driver de gb.db2 3.22.2 activa la reconexión automática si la biblioteca la ofrece (LEÍDO en el fuente). MEDIDO con la API de C de MySQL: si el corte ocurre dentro de una transacción, la conexión se rehace sola y lo que sigue se graba fuera de ella. Por red va siempre `Options["RECONNECT"] = False`.
+
+Una escritura cuya respuesta se pierde da error, pero puede haber quedado guardada (MEDIDO, 22/12/2026). No se repite sola: se avisa para que la persona lo revise.
+
 PATRÓN EN EL PROYECTO
+
+`m_ConexionBD.PrepararConexion` pone los plazos solo si el servidor no es local: 5 s para abrir, 10 s para leer y escribir, `RECONNECT` en False (SC-130).
 
 `m_ConexionBD.AbrirConexionSondeo` abre una conexión aparte, con plazo de lectura, para el sondeo periódico de las notas (`m_Notas`, SC-60).
 
@@ -10839,7 +10988,7 @@ PATRÓN EN EL PROYECTO
 - Tras un fallo, `m_Notas` descarta esa conexión y el tick siguiente abre otra.
 - Con el semáforo de red en rojo, ni siquiera consulta.
 
-**Relaciones:** vinculo:GV-23,vinculo:SC-60
+**Relaciones:** vinculo:GV-23,vinculo:SC-60,apoya:SC-130
 
 **PENDIENTE:** El plazo se midió con gb.db en 3.19; en Mint, con gb.db2, el sondeo funciona pero el vencimiento no se provocó. Mini-test: abrir con AbrirConexionSondeo(2) y ejecutar SELECT SLEEP(5); debe fallar a los 2 s.
 
@@ -12876,7 +13025,7 @@ CONSECUENCIA. Un archivo de conexión que sirva a la vez para `mysql` y para `my
 
 ### GV-223 — gb.settings lee un archivo de opciones de MySQL tal cual: [client] user=… se lee como Settings["client/user"], texto, sin comillas
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19.0 (gbs3, gb.settings, gb.db) / contenedor Ubuntu 24.04 · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19.0 (gbs3, gb.settings, gb.db) / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
 
 Medido el 25/11/2026 con `gbs3` 3.19.0 en el contenedor.
 
@@ -12897,11 +13046,11 @@ Archivo:
 
 Con esa credencial, una `Connection` de `gb.db` a `localhost` abre y consulta.
 
-LÍMITE. No se probó un valor que parezca número o booleano (por ejemplo, una contraseña solo de cifras): Settings podría convertirlo. Por eso la contraseña de SC-106 empieza con una letra y termina con un sufijo fijo con símbolo.
+UN VALOR QUE EMPIEZA COMO NÚMERO VA ENTRE COMILLAS (medido el 22/12/2026, 3.19). Con `host=10.86.47.1`, `New Settings(ruta)` falla con «Incorrect number» y no se puede leer ninguna clave del archivo. Con `host="10.86.47.1"` se lee bien, y las herramientas de MySQL lo aceptan igual. Por eso la contraseña de SC-106 empieza con una letra y termina con un sufijo fijo con símbolo, y el `host` de `conexion-IP.conf` lleva comillas.
+
+En Mint con 3.22.2, la aplicación lee los dos archivos, el local y el del servidor, desde el 22/12/2026.
 
 **Relaciones:** apoya:SC-106
-
-**PENDIENTE:** Confirmar en 3.22 (Mint) con el mismo script.
 
 ### GV-224 — MySQL 8.0: DROP COLUMN de una columna que usa una FK da el error 1828; un CHECK que solo la usa a ella se borra solo
 
@@ -13551,7 +13700,7 @@ QUÉ SE SIGUE
 
 DÓNDE SE USA
 
-`m_InicioCierre.TomarInstanciaUnica` de gbpublisher (09/12/2026): un lock por usuario de GNU/Linux en `/tmp/gbpublisher-USUARIO.lock`, y el PID con el usuario de la base en `/tmp/gbpublisher-USUARIO.pid`. Si el lock está ocupado ofrece cerrar la instancia anterior (SIGTERM, 5 s, SIGKILL).
+`m_InicioCierre.TomarInstanciaUnica` de gbpublisher (09/12/2026): un lock por usuario de GNU/Linux en `/tmp/gbpublisher-USUARIO.lock`, y el PID en `/tmp/gbpublisher-USUARIO.pid`. Si el lock está ocupado ofrece cerrar la instancia anterior (SIGTERM, 5 s, SIGKILL).
 
 **Relaciones:** apoya:SC-121,vinculo:GV-17,vinculo:GV-246
 
@@ -13708,6 +13857,68 @@ Medido el 16/12/2026.
 - Confirmado por Alberto en Mint (17/12/2026): el PDF/A de l-THOTH, sin quejas de `validar_pdf`.
 
 **Relaciones:** apoya:SC-28
+
+### GV-255 — Pandoc 3.1.3: un Div vacío cuyo contenido lee un filtro Lua vuelve al documento como [Plain []]; en pandoc 3.9 queda vacío
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Pandoc 3.1.3 (/opt/pandoc) y 3.9 / filtros Lua del proyecto / contenedor; síntoma en Linux Mint (Alberto) · **Verificado:** 2026-12
+
+Medido el 21/12/2026.
+
+- Síntoma (Alberto, Mint, libro de 10 capítulos con un froufrou cada uno): solo el capítulo 02 frenó con «[froufrou] El separador no lleva contenido… Contenido: » (vacío). Su froufrou era idéntico a los otros nueve y sin caracteres invisibles. Era el único capítulo con una marca `[SET]{.sigla}`.
+- Causa: en pandoc 3.1.3, basta con leer `d.content` de un Div vacío (aunque sea `#d.content`) y devolver el Div, o volver a ponerlo en una lista de bloques, para que salga con un `Plain []` adentro. Un filtro de una línea lo reproduce: `function Div(d) local n = #d.content; return d end` sobre `::: x` / `:::` da `Div ( "" , [ "x" ] , [] ) [ Plain [] ]`.
+- En la cadena del libro lo provoca `siglas.lua`: `recorrer_bloques` lee el contenido de cada Div y lo reasigna. Solo recorre si la pieza tiene alguna marca `{.sigla}`; por eso falla solo la pieza con siglas. Proteger la reasignación con `if #b.content > 0` no alcanza: la lectura sola ya lo produce.
+- `fenced-divs-to-elements-db.lua` (SC-36) contaba bloques (`#el.content > 0`) y frenaba; `pandoc.utils.stringify` de un `Plain []` es vacío, de ahí el «Contenido:» vacío.
+- Pandoc 3.9 (binario de pypandoc_binary) con el mismo filtro deja el Div vacío: el comportamiento es de la versión congelada en `/opt/pandoc`.
+- Lo que arregla: el filtro que exige un Div vacío descarta los `Plain` sin inlines antes de contar. Con eso el capítulo 02 genera su `<para role="froufrou">`, y un froufrou con texto real sigue frenando con el texto en el mensaje. Reproducido en el contenedor con la cadena completa `FILTROS_LIBRO` y el `.md` del capítulo.
+- Regla práctica: en pandoc 3.1.3, un filtro que mire si un Div está vacío no puede confiar en `#el.content == 0` si otro filtro corrió antes.
+
+**Relaciones:** apoya:SC-36, vinculo:SC-78
+
+### GV-256 — gb.db: cerrar una Connection invalida los Result que abrió («Invalid object»), aunque los datos ya se hayan leído; al reemplazarla no se cierra
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.db.mysql / gb.qt5 / MySQL 8.0.46 / contenedor · **Verificado:** 2026-12
+
+Visto el 22/12/2026 en la grilla de referencias, con la aplicación completa y cortes simulados.
+
+- Al reponer la conexión de trabajo se cerraba la `Connection` vieja. La grilla, que seguía usando un `Result` leído con ella, dejó de dibujarse con «Invalid object».
+- Un `Result` depende de la `Connection` que lo abrió aunque los datos ya estén en memoria. Reemplazar la variable que apunta a la conexión no lo afecta; cerrarla, sí.
+
+PATRÓN: al reemplazar una conexión que puede tener `Result` en uso, no se llama a `Close`. Se suelta la referencia. En el servidor, la conexión vieja se termina con `KILL`, desde la nueva.
+
+EN EL PROYECTO: `m_ConexionBD.ReponerConexion` y `TerminarConexionVieja` (SC-130).
+
+**Relaciones:** apoya:SC-130
+
+### GV-257 — MySQL: una fila con un binario grande crece en el volcado de mysqldump y puede no volver a entrar con el mismo max_allowed_packet
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** MySQL 8.0.46 / contenedor Ubuntu 24.04 y servidor de Alberto (Ubuntu 24.04) · **Verificado:** 2026-12
+
+Medido el 22/12/2026 con una entrega de trabajo compartido (SC-122).
+
+- mysqldump escapa los bytes especiales del binario. Una entrega de 58 MB creció cerca de un 20 % en el volcado y pasó los 64 MB de `max_allowed_packet`.
+- El respaldo se hace sin errores. La falla aparece al restaurar, y corta la carga.
+- El límite rige en los dos lados: el servidor y el cliente. En la sesión es de solo lectura: se cambia con `SET GLOBAL` y vale para las conexiones que se abren después.
+- `--hex-blob` no ayuda: duplica el tamaño.
+
+PATRÓN: quien restaura sube el límite a 256 MB mientras dura la carga y repone el valor anterior al salir, también si falla (`trap … EXIT`). El volcado se hace con `--max-allowed-packet=1G`.
+
+EN EL PROYECTO: `servidor/cargar-base.sh` y `engine/restaurar_respaldo.sh` (SC-131, SC-123).
+
+**Relaciones:** apoya:SC-131,apoya:SC-123,vinculo:SC-122
+
+### GV-258 — MySQL en red: la conexión de un equipo que desaparece queda abierta más de dos horas; la suelta el keepalive de TCP del servidor
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** MySQL 8.0.46 / contenedor Ubuntu 24.04 y servidor de Alberto (Ubuntu 24.04) · **Verificado:** 2026-12
+
+Visto el 22/12/2026 en el servidor de Alberto y medido en el contenedor.
+
+- Un corte de luz o de red no avisa al servidor. La conexión sigue en `PROCESSLIST` como `Sleep`, y `cargar-base.sh` y `actualizar-servidor.sh` ven a alguien conectado. En el servidor quedaron cuatro después de las pruebas de cortes.
+- Con los valores de Linux, el sistema tarda más de dos horas en darla por muerta: empieza a preguntar a los 7200 s.
+- Con `net.ipv4.tcp_keepalive_time = 600`, `intvl = 30` y `probes = 5`, la suelta en unos 12 minutos. Un equipo que responde no se desconecta aunque esté quieto.
+
+EN EL PROYECTO: `preparar-servidor.sh` lo escribe en `/etc/sysctl.d/60-gbpublisher.conf`. `cargar-base.sh` muestra cuánto hace que cada conexión está quieta y, si todas pasan los 10 minutos, ofrece cerrarlas: hay que escribir `CERRAR` (SC-130).
+
+**Relaciones:** apoya:SC-130
 
 ---
 
