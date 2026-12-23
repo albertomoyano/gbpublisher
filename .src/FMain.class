@@ -715,7 +715,7 @@ Public Sub menuAbrirProyecto_Click()
   ' --- 2. GUARD: CAMBIOS SIN GUARDAR EN EL PROYECTO PREVIO (SC-06) ---
   ' DESPUÉS DE ELEGIR Y ANTES DE TOCAR NADA: SALIR DEL FORMULARIO SIN ABRIR NO
   ' TIENE QUE PREGUNTAR NI DAR POR DESCARTADOS LOS CAMBIOS
-  If Not ConfirmarDescartarCambios() Then
+  If Not DejarProyectoParaAbrir() Then
     If m_AbrirProyecto.ElegidoNuevo Then m_AbrirProyecto.DescartarNuevo(m_AbrirProyecto.ElegidoRuta)
     Return
   Endif
@@ -4398,15 +4398,20 @@ End
 ' ============================================
 Public Sub menuCerrarProyecto_Click()
 
-  ' --- 1. GUARD: CAMBIOS SIN GUARDAR EN EL EDITOR ---
-  If Not ConfirmarDescartarCambios() Then Return
+  ' --- 1. GUARD: CAMBIOS SIN GUARDAR ---
+  If Not ConfirmarCambiosDelProyecto() Then Return
 
   ' --- 2. SIN PROYECTO ABIERTO: NADA QUE HACER ---
   If txtProyecto.Text = "" Then Return
 
-  ' --- 3. CONFIRMAR CIERRE ---
-  m_Sonido.sonar("Question")
-  If Message.Question("¿Está seguro que desea cerrar este proyecto?", "Sí", "No") <> 1 Then Return
+  ' --- 3. EMPUJAR O CONFIRMAR EL CIERRE: UNA SOLA PREGUNTA ---
+  Select Case m_Sincronizar.OfrecerEmpuje("cerrar")
+    Case m_Sincronizar.EMPUJE_CANCELADO
+      Return
+    Case m_Sincronizar.EMPUJE_SIN_PREGUNTA
+      m_Sonido.sonar("Question")
+      If Message.Question("¿Está seguro que desea cerrar este proyecto?", "Sí", "No") <> 1 Then Return
+  End Select
 
   ' --- 4. EJECUTAR EL CIERRE ---
   m_GestionImagenes.ResetearEstado()
@@ -4770,6 +4775,94 @@ Public Sub menuGenerarEpubLibro_Click()
 End
 
 ' ============================================
+' Función   : ConfirmarCambiosDelProyecto
+' Propósito : El guard de SC-06 para lo que deja el proyecto o reescribe sus
+'             archivos: el editor y la bibliografía. ConfirmarDescartarCambios
+'             mira solo el editor: es la que corresponde al cambiar de archivo
+' Parámetros: ninguno
+' Retorna   : Boolean — True si se puede continuar
+' ============================================
+Public Function ConfirmarCambiosDelProyecto() As Boolean
+
+  If Not ConfirmarDescartarCambios() Then Return False
+  Return m_EditorHTML.ConfirmarDescartarCambios()
+
+End
+
+' ============================================
+' Función   : DejarProyectoParaAbrir
+' Propósito : Antes de abrir el proyecto elegido: el guard de cambios sin guardar
+'             y la oferta de empujar el que se deja. Volver a abrir el mismo no
+'             es dejarlo
+' Parámetros: ninguno
+' Retorna   : Boolean — True si se puede continuar
+' ============================================
+Private Function DejarProyectoParaAbrir() As Boolean
+
+  If Not ConfirmarCambiosDelProyecto() Then Return False
+  If m_InicioCierre.ArchivoProyectoEnCurso <> "" Then
+    If m_AbrirProyecto.ElegidoModo = m_AbrirProyecto.MODO_COMPLETO Then
+      If m_AbrirProyecto.ElegidoRuta = m_InicioCierre.ArchivoProyectoEnCurso Then Return True
+    Endif
+  Endif
+  Return m_Sincronizar.OfrecerEmpuje("abrir") <> m_Sincronizar.EMPUJE_CANCELADO
+
+End
+
+' ============================================
+' Función   : RefrescarTrasActualizar
+' Propósito : La actualización desde GitHub reescribió archivos del proyecto
+'             abierto: relee el del editor y el de la bibliografía. La lista de
+'             archivos la refresca sola su timer
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub RefrescarTrasActualizar()
+
+  Dim sBibliografia As String
+
+  ' SI EL ARCHIVO ABIERTO SE BORRÓ EN EL OTRO EQUIPO, SE PASA AL PRINCIPAL. LA
+  ' BANDERA SUPRIME EL GUARD: YA SE EVALUÓ (SC-06)
+  If sRutaArchivoAbierto <> "" Then
+    If Exist(sRutaArchivoAbierto) Then
+      RecargarArchivoAbierto()
+    Else
+      bAbriendoProyecto = True
+      CargarListaArticulosMD()
+      bAbriendoProyecto = False
+    Endif
+  Endif
+
+  sBibliografia = m_EditorHTML.ArchivoAbierto()
+  If sBibliografia <> "" Then
+    If Exist(sBibliografia) Then m_EditorHTML.AbrirArchivo(File.Name(sBibliografia))
+  Endif
+
+End
+
+' ============================================
+' Función   : LiberarReserva
+' Propósito : Suelta un proyecto que se había tomado para compararlo con GitHub y
+'             al final no se abre
+' Parámetros: iIdProyecto As Integer — proyectos.id
+' Retorna   : nada
+' ============================================
+Private Sub LiberarReserva(iIdProyecto As Integer)
+
+  ' POR id Y NO SOLO POR PROPIETARIO (SC-07): EL PROYECTO ANTERIOR DE ESTE
+  ' USUARIO SIGUE ABIERTO Y TOMADO, Y NO SE TOCA
+  Try m_ConexionBD.mConn.Exec(
+    "UPDATE proyectos SET usuario_propietario = NULL, ocupado = 0 WHERE id = &1 AND usuario_propietario = &2",
+    iIdProyecto, m_InicioCierre.UsuarioEnCurso)
+  If Error Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El proyecto no se abrió, pero puede quedar marcado como ocupado:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
+  Endif
+  Try m_ConexionBD.mConn.Commit
+
+End
+
+' ============================================
 ' Función   : AbrirProyectoMD
 ' Propósito : Función única para abrir un proyecto Markdown (revista o libro).
 '             Centraliza el flujo común y despacha por tipo en los pocos puntos
@@ -5009,7 +5102,32 @@ Public Sub AbrirProyectoMD(sRutaSeleccionada As String) As Boolean
     Message.Info("Proyecto nuevo registrado en la base de datos." & gb.NewLine & gb.NewLine & AvisoPlazoNuevo())
   Endif
 
+  ' --- 6.5 LA VERSIÓN DE GitHub (m_Sincronizar) ---
+  ' SI ALLÁ HAY ALGO MÁS NUEVO, SE TRAE ANTES DE ABRIR. ACÁ Y NO ANTES: EL
+  ' PROYECTO YA SE SABE QUE SE PUEDE ABRIR. Y NO DESPUÉS: CANCELAR DEJA TODO COMO
+  ' ESTABA, Y LA APERTURA ESCRIBE EN LA CARPETA (APARTADO 11).
+  ' SE TOMA PRIMERO, PARA QUE NADIE LO ABRA EN OTRO EQUIPO MIENTRAS SE COMPARA.
+  ' EL COLABORADOR TRAE LO SUYO POR TRABAJO COMPARTIDO (SC-122)
+  If iColaborador <> m_TrabajoCompartido.CONSULTA_SI Then
+    Try m_ConexionBD.mConn.Exec(
+      "UPDATE proyectos SET ocupado = 1, usuario_propietario = &1 WHERE id = &2",
+      m_InicioCierre.UsuarioEnCurso, nuevoID)
+    If Error Then
+      m_Sonido.sonar("Error")
+      Message.Error("No se pudo marcar el proyecto como ocupado:" & gb.NewLine &
+        m_RedServidor.Explicar(Error.Text) & gb.NewLine & gb.NewLine &
+        "Abortando apertura.")
+      Return False
+    Endif
+    Try m_ConexionBD.mConn.Commit
+    If Not m_Sincronizar.Controlar(File.Dir(sRutaSeleccionada), nuevoID, sNombreProyectoNuevo, False) Then
+      If sProyectoPrevio <> sNombreProyectoNuevo Then LiberarReserva(nuevoID)
+      Return False
+    Endif
+  Endif
+
   ' --- 7. LIBERAR EN BD EL PROYECTO PREVIO, SI HABÍA UNO ---
+  ' SUELTA TAMBIÉN EL NUEVO, TOMADO EN 6.5: EL APARTADO 8 LO VUELVE A TOMAR
   ' SE HACE RECIÉN ACÁ: DESPUÉS DEL APARTADO 6 YA SABEMOS QUE EL PROYECTO NUEVO
   ' SE PUEDE ABRIR. SI SE LIBERARA ANTES Y EL 6 ABORTARA, EL USUARIO SEGUIRÍA
   ' EDITANDO UN PROYECTO QUE EN BD FIGURA COMO LIBRE Y OTRO PODRÍA TOMARLO.

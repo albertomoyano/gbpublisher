@@ -385,10 +385,12 @@ Public Function Listar(sBuscar As String, bParcial As Boolean) As Collection[]
   Dim sPatron As String
 
   ' --- 2. LA CONSULTA ---
-  ' EL ÚLTIMO ACCESO ES EL DEL USUARIO EN CUALQUIERA DE SUS EQUIPOS
+  ' EL ÚLTIMO ACCESO ES EL DEL USUARIO EN CUALQUIERA DE SUS EQUIPOS. EL TRABAJO
+  ' SIN EMPUJAR, EL DE CUALQUIER OTRO EQUIPO (m_Sincronizar.EnOtrosEquipos)
   sSQL = "SELECT p.id, p.nombre, p.tipo_producto, p.activo, p.ocupado, p.usuario_propietario, " &
     "l.titulo_libro, r.titulo, n.volumen, n.numero, n.suplemento, n.anio, " &
-    "(SELECT MAX(e.ultimo_acceso) FROM proyecto_equipo e WHERE e.id_proyecto = p.id AND e.id_usuario = &1) AS acceso " &
+    "(SELECT MAX(e.ultimo_acceso) FROM proyecto_equipo e WHERE e.id_proyecto = p.id AND e.id_usuario = &1) AS acceso, " &
+    "(SELECT GROUP_CONCAT(DISTINCT s.equipo SEPARATOR ', ') FROM proyecto_equipo s WHERE s.id_proyecto = p.id AND s.sin_empujar = 1 AND s.equipo <> &3) AS sin_empujar " &
     "FROM proyectos p LEFT JOIN libros_md l ON l.id_proyecto = p.id " &
     "LEFT JOIN numero n ON n.id_proyecto = p.id LEFT JOIN revista r ON r.id_revista = n.id_revista " &
     "WHERE p.nombre IS NOT NULL"
@@ -416,7 +418,7 @@ Public Function Listar(sBuscar As String, bParcial As Boolean) As Collection[]
       CStr(If(sBuscar = "", TOPE_ULTIMOS, TOPE_BUSQUEDA))
   Endif
 
-  Try rDatos = m_ConexionBD.mConn.Exec(sSQL, m_InicioCierre.IdUsuarioEnCurso, sPatron)
+  Try rDatos = m_ConexionBD.mConn.Exec(sSQL, m_InicioCierre.IdUsuarioEnCurso, sPatron, Equipo())
   If Error Then
     m_Sonido.sonar("Error")
     Message.Error("No se pudo leer la lista de proyectos:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
@@ -434,6 +436,7 @@ Public Function Listar(sBuscar As String, bParcial As Boolean) As Collection[]
     cFila["usuario"] = rDatos!usuario_propietario
     cFila["titulo"] = TituloDe(rDatos)
     cFila["acceso"] = rDatos!acceso
+    cFila["sin_empujar"] = rDatos!sin_empujar
     aLista.Add(cFila)
   Next
 

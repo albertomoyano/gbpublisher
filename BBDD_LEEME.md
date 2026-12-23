@@ -164,6 +164,27 @@ por GitHub: se empuja en una y se trae en la otra. gbpublisher no acepta una
 carpeta de proyectos dentro de Dropbox, y cuando abre un proyecto que está
 ahí ofrece moverlo.
 
+**Pasar de una computadora a otra.** Al cerrar un proyecto, abrir otro o
+salir, si quedó algo que GitHub no tiene, gbpublisher ofrece empujarlo. En la
+otra computadora, al abrir el mismo proyecto, compara la carpeta con GitHub:
+
+- si allá hay algo más nuevo, lo muestra, lo trae y recién entonces abre;
+- lo que cambió en una sola computadora se conserva, aunque no se haya
+  empujado;
+- si el mismo archivo cambió en las dos, muestra las diferencias y pregunta
+  cuál queda. El otro se guarda en `~/.gbpublisher/resguardos/`, en una
+  carpeta con el nombre del proyecto y la fecha;
+- las salidas y los canónicos (`salidas/`, `docs/`, `latex/`, `jats/`) no se
+  preguntan: quedan los de GitHub y se vuelven a generar cuando haga falta.
+
+Cerrar sin empujar está permitido. La base lo anota, y en las otras
+computadoras la lista de proyectos lo avisa: «sin empujar en …». El trabajo en
+sí queda solo en la computadora donde se hizo. Sin conexión con GitHub el
+proyecto también se abre, con un aviso.
+
+La carpeta de resguardos no se limpia sola: lo que ya no haga falta se borra a
+mano.
+
 La base local de cada computadora no se pierde ni cambia: al iniciar sesión
 se elige con cuál trabajar.
 

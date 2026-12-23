@@ -44,6 +44,7 @@
 #   0  se empujó
 #   3  se empujó, con avisos (por ejemplo, no había cambios para commitear)
 #   1  no se empujó
+#   4  no se empujó: GitHub tiene cambios de otro equipo que faltan acá
 # ============================================================================
 
 set -uo pipefail
@@ -56,6 +57,8 @@ fi
 
 # --- 1. CONFIGURACIÓN ---
 RAMA="main"
+# EL MISMO VALOR ESTÁ EN m_Sincronizar.SALIDA_ATRASADO
+SALIDA_ATRASADO=4
 # SIN PREGUNTAS: VER «NADA ESPERA UNA RESPUESTA» EN LA CABECERA
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15"
@@ -174,7 +177,9 @@ else
             aviso "El remoto tiene cambios que esta carpeta no tiene:"
             for ARCHIVO in "${AJENOS[@]:0:10}"; do tenue "$ARCHIVO"; done
             (( ${#AJENOS[@]} > 10 )) && tenue "… y $(( ${#AJENOS[@]} - 10 )) más"
-            morir "Se empujó desde otro equipo y esta carpeta está atrasada. No se empujó ni se cambió nada: primero hay que traer esos cambios"
+            # CÓDIGO PROPIO: GAMBAS OFRECE TRAERLOS (FSincronizar) Y EMPUJA DE NUEVO
+            printf '\n%s✗ %s%s\n' "$C_ERROR" "Se empujó desde otro equipo y esta carpeta está atrasada. No se empujó ni se cambió nada: primero hay que traer esos cambios" "$C_RESET" >&2
+            exit "$SALIDA_ATRASADO"
         fi
 
         # 7.2 SOLO EL ACTION: SE INCORPORA SIN TOCAR LA CARPETA DE TRABAJO

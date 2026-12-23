@@ -403,14 +403,16 @@ End
 ' Parámetros: sMensaje As String — mensaje del commit
 '             sUsuario As String — usuario de GitHub (FFileManager.
 '             txtUsuarioGit); puede ir vacío si el proyecto ya tiene origin
+'             bSoloFallas As Boolean — True: si sale bien no lo informa (al
+'             dejar el proyecto, m_Sincronizar.OfrecerEmpuje)
 ' Retorna   : Boolean — True si se empujó (con o sin avisos)
-' Nota      : LO LLAMA FFileManager.btnEmpujar_Click. REEMPLAZA A
+' Nota      : LO LLAMAN FFileManager.btnEmpujar_Click Y m_Sincronizar. REEMPLAZA A
 '             EmpujarGitHubRemoto, EjecutarPushGitHub, VerificarAccesoSSHGitHub
 '             Y VerificarProtocoloRemoto (21/11/2026): TIPEABAN EN LA TERMINAL
 '             SIN RECIBIR RESULTADO, Y ssh -T CON Shell ... To CONGELABA LA
 '             INTERFAZ. EL REMOTO ES SOLO SSH: EL SCRIPT NO CORRIGE UNO HTTPS
 ' ============================================
-Public Function EmpujarRemoto(sMensaje As String, sUsuario As String) As Boolean
+Public Function EmpujarRemoto(sMensaje As String, sUsuario As String, Optional bSoloFallas As Boolean) As Boolean
 
   ' --- 1. INICIALIZACIÓN ---
   Dim sRutaProyecto As String
@@ -486,6 +488,24 @@ Public Function EmpujarRemoto(sMensaje As String, sUsuario As String) As Boolean
     aArgumentos = [sRutaProyecto, sUrlRemoto, sIntegracion, sMensaje]
     iResultado = m_Lanzadora.EjecutarScript("empujar_remoto.sh", aArgumentos, 120, "Empujando al repositorio remoto")
 
+    ' --- 6. OTRO EQUIPO EMPUJÓ ANTES: SE TRAE LO SUYO Y SE EMPUJA DE NUEVO ---
+    ' UNA SOLA VEZ: SI VUELVE A PASAR EN ESE MOMENTO, LO DICE EL MENSAJE
+    If iResultado = m_Sincronizar.SALIDA_ATRASADO Then
+      ' LA ACTUALIZACIÓN ESCRIBE EN LOS ARCHIVOS: LO DEL EDITOR, ANTES (SC-06)
+      If Not FMain.ConfirmarCambiosDelProyecto() Then Return False
+      If Not m_Sincronizar.Controlar(sRutaProyecto, m_InicioCierre.IdProyectoEnCurso, m_InicioCierre.NombreProyectoEnCurso, True) Then Return False
+      If m_Sincronizar.HuboCambios Then FMain.RefrescarTrasActualizar()
+      iResultado = m_Lanzadora.EjecutarScript("empujar_remoto.sh", aArgumentos, 120, "Empujando al repositorio remoto")
+    Endif
+
+    ' --- 7. RESULTADO ---
+    ' SE ANOTA EL COMMIT, PARA QUE LOS OTROS EQUIPOS SEPAN QUE ES MÁS NUEVO
+    ' AUNQUE NO TENGAN CONEXIÓN CON GitHub
+    If iResultado = m_Lanzadora.SALIDA_OK Or iResultado = m_Lanzadora.SALIDA_AVISOS Then
+      m_Sincronizar.AnotarAlDia(m_InicioCierre.IdProyectoEnCurso, m_Git.ObtenerHead(sRutaProyecto))
+      If bSoloFallas Then Return True
+    Endif
+
     Return InformarEmpuje(iResultado)
 
 End
@@ -558,6 +578,10 @@ Private Function InformarEmpuje(iResultado As Integer) As Boolean
       Message.Warning("Se empujó, pero con avisos." & gb.NewLine & gb.NewLine &
         "Revisá la terminal: los avisos están marcados con ⚠.")
       Return True
+    Case m_Sincronizar.SALIDA_ATRASADO
+      m_Sonido.sonar("Warning")
+      Message.Warning("No se empujó: se acaba de empujar otra vez desde otro equipo. Vuelva a intentarlo.")
+      Return False
     Case m_Lanzadora.SALIDA_FALLO
       m_Sonido.sonar("Error")
       Message.Error("No se empujó." & gb.NewLine & gb.NewLine &

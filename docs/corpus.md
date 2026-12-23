@@ -756,7 +756,11 @@ Si la acción dispara un evento `_Click` de combobox como efecto colateral de as
 
 Razón: si el guard se evalúa después de cambios en UI o variables globales, la pregunta aparece fuera de contexto y "Cancelar" no cancela realmente: solo aborta el handler local, no la acción raíz que disparó el cambio.
 
-**Relaciones:** vinculo:GV-53
+EL PROYECTO TIENE DOS EDITORES (23/12/2026). Lo que deja el proyecto o reescribe sus archivos llama a `FMain.ConfirmarCambiosDelProyecto()`, que pregunta por el editor y por la bibliografía. `ConfirmarDescartarCambios()` mira solo el editor: es la de cambiar de archivo. Antes, salir de la aplicación no preguntaba por el editor, y cerrar o abrir otro proyecto no preguntaba por la bibliografía: se perdían sin aviso.
+
+Después del guard, y no antes, va la oferta de empujar (SC-133): lo que se guarda recién también se empuja.
+
+**Relaciones:** vinculo:GV-53,vinculo:SC-133
 
 ### SC-07 — Liberación atómica de recursos compartidos en la base
 
@@ -1093,7 +1097,9 @@ LAS CREDENCIALES NO VAN ACÁ (18/11/2026). Las claves de los servicios externos 
 
 m_LLM Y LA IA (03/12/2026; revisado el 20/12/2026). Todo el trabajo con IA (la asistencia en la edición y el análisis de referencias con LLM) se rige por SC-129. Las claves viven en `api_credenciales`; a este archivo van solo las preferencias de `m_LLM` (`[LLM]`, `[LLM/Ultimo]`).
 
-**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-129,vinculo:SC-121,vinculo:SC-130
+Desde el 23/12/2026 (SC-133): `[Proyectos]` (Carpeta: la carpeta de proyectos de este equipo) y `[ProyectosFuera]` (`<archivo .md>`: dónde está un proyecto abierto fuera de ella). No son preferencias sino lugares de este equipo: por eso van acá y no en la base (SC-82).
+
+**Relaciones:** vinculo:SC-11, vinculo:SC-15,vinculo:SC-103,vinculo:SC-129,vinculo:SC-121,vinculo:SC-130,vinculo:SC-133
 
 ### SC-18 — Editor principal de Markdown: TextEdit con refresco determinista
 
@@ -5155,7 +5161,9 @@ CONSECUENCIAS
 
 Es la misma idea que SC-16: el .md viaja solo.
 
-**Relaciones:** vinculo:SC-16,vinculo:SC-81,vinculo:SC-103
+LA CARPETA DE PROYECTOS (23/12/2026, SC-133). Cada equipo tiene una, y ahí se buscan los `.md` por su nombre. La ruta es de cada computadora y vive en `gbpublisher.conf`; la base guarda cuándo se abrió cada proyecto y en qué equipo, nunca dónde está.
+
+**Relaciones:** vinculo:SC-16,vinculo:SC-81,vinculo:SC-103,vinculo:SC-133
 
 ### SC-83 — gbWeb: cómo se construye el sitio (sitio.xml, portal.xsl, construir_sitio.sh, docs/) y el esquema gbweb
 
@@ -6108,7 +6116,9 @@ EL EMPUJE REMOTO
 
 `btnEmpujar` lanza `engine/empujar_remoto.sh` con el formulario abierto: la salida corre en la terminal de FMain, que se ve corriendo la ventana. El usuario de GitHub se escribe en `txtUsuarioGit` del gestor (con el modal abierto no se puede escribir en FMain) y se guarda en `[GitHub] Usuario` tras un empuje exitoso. Ver SC-53, LANZAR CON UN FORMULARIO MODAL ABIERTO.
 
-**Relaciones:** vinculo:SC-70,vinculo:SC-82,vinculo:SC-104,vinculo:SC-53,vinculo:SC-17,vinculo:SC-20,vinculo:SC-27,vinculo:GV-43,vinculo:GV-204,apoya:GV-219,vinculo:RF-15,vinculo:SC-118
+DESDE EL 23/12/2026 (SC-133), si otro equipo empujó antes, `btnEmpujar` ofrece traer lo suyo y empuja de nuevo. El mismo empuje se ofrece al dejar el proyecto.
+
+**Relaciones:** vinculo:SC-70,vinculo:SC-82,vinculo:SC-104,vinculo:SC-53,vinculo:SC-17,vinculo:SC-20,vinculo:SC-27,vinculo:GV-43,vinculo:GV-204,apoya:GV-219,vinculo:RF-15,vinculo:SC-118,vinculo:SC-133
 
 **PENDIENTE:** Mini-test: el formato del archivo de bloqueo de LibreOffice (ls -a con un .docx del proyecto abierto); se asumió .~lock.<nombre>#. Medir Image.Load con la imagen más pesada de un proyecto real: si tarda menos de 100 ms, el Timer de los detalles sobra.
 
@@ -7098,7 +7108,7 @@ DECISIÓN CERRADA (Alberto, 08/12/2026, después de revisar la pantalla de inici
 
 LOS MENÚS DEL PROYECTO
 
-- `menuEdicionEditor`, `menuMetadatos` y los dos de salidas nacen ocultos (`Visible = False` en el formulario). Los muestra `AbrirProyectoMD` y los oculta `m_InicioCierre.CerrarProyecto`. En modo parcial (`FProyectosParcial`) se ve solo Metadatos. Cada apertura asigna todos, también los que van en `False`: abrir en modo parcial no pasa por `CerrarProyecto`, y pasar de un libro a una revista sin cerrar dejaría a la vista el menú del tipo anterior.
+- `menuEdicionEditor`, `menuMetadatos` y los dos de salidas nacen ocultos (`Visible = False` en el formulario). Los muestra `AbrirProyectoMD` y los oculta `m_InicioCierre.CerrarProyecto`. En modo parcial (`m_AbrirProyecto.AbrirParcial`, SC-133) se ve solo Metadatos. Cada apertura asigna todos, también los que van en `False`: abrir en modo parcial no pasa por `CerrarProyecto`, y pasar de un libro a una revista sin cerrar dejaría a la vista el menú del tipo anterior.
 - SALIDAS: dos menús, `menuSalidasLibro` y `menuSalidasRevista`, los dos con el texto «Salidas»; se ve el del tipo abierto. Son los antiguos `mnuSalidaLibroMD` y `menuSalidaRevistaMD`, que eran menús ocultos usados como popup de `MenuButtonSalidas`. Al final de cada uno van un separador y el submenú del XML: «DocBook» (`menuDocBook`) en libros, «JATS» (`menuJats`) en revistas. Los ítems conservaron sus nombres: los `_Click` no cambiaron.
 - METADATOS: Libro y Capítulos en libros; Revista y Artículos en revistas; Autores en los dos, después de un separador. «Revista» abre `FMetadatosNumero`, los metadatos del número. La visibilidad por tipo la decide `m_FuncionesGenericas.MostrarMetadatosPorTipo`, que hasta el 09/12/2026 se llamaba `BotonesLibroRevista`, de cuando eran botones.
 - EDICIÓN: después de «Analizar estructura de las Notas a pie» van «Imágenes» (`menuRetocarImagenes`) y «Revisar PDF» (`menuRevisarPDF`), sin separador.
@@ -7143,7 +7153,7 @@ EL RESPALDO LOCAL AL GUARDAR: DESCARTADO (Alberto, 09/12/2026). Se había pensad
 
 PROBADO por Alberto en Mint, cambio por cambio: el 08/12/2026 los menús y los visores; el 09/12/2026 el área de trabajo, el panel derecho y el modo parcial.
 
-**Relaciones:** vinculo:SC-53,vinculo:SC-87,vinculo:SC-103,vinculo:SC-117,vinculo:SC-20,vinculo:SC-17,vinculo:SC-06,vinculo:SC-27,vinculo:GV-220,vinculo:SC-119,vinculo:SC-120
+**Relaciones:** vinculo:SC-53,vinculo:SC-87,vinculo:SC-103,vinculo:SC-117,vinculo:SC-20,vinculo:SC-17,vinculo:SC-06,vinculo:SC-27,vinculo:GV-220,vinculo:SC-119,vinculo:SC-120,vinculo:SC-133
 
 ### SC-119 — Un formulario cuyos controles maneja un módulo se le entrega al abrirse y se le quita al cerrarse: Vincular, Desvincular y HayVista, para no crear la instancia oculta de RC-GM-13
 
@@ -7956,6 +7966,47 @@ PROBADO: en el contenedor, aplicar dos versiones, nada que hacer, cancelar, un s
 **Relaciones:** vinculo:SC-22,vinculo:SC-130,vinculo:SC-131,vinculo:SC-101,vinculo:SC-107
 
 **PENDIENTE:** La primera actualización real del servidor, con la próxima versión del esquema.
+
+### SC-133 — Una persona con varias computadoras: una sola ventana para abrir, el control de versión contra GitHub al abrir y la oferta de empujar al dejar el proyecto
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 y 3.22.2 / git 2.43 / MySQL 8.0.46 / contenedor Ubuntu 24.04 y Linux Mint · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 23/12/2026). La base es la misma en todos los equipos (SC-130); los archivos de los proyectos van de uno a otro por git. Es otro caso que el trabajo compartido (SC-122): acá no hay un titular y un colaborador, sino la misma persona en otra computadora.
+
+LA CARPETA DE PROYECTOS
+- Una por equipo, con el nombre y el lugar que se quiera; la ruta va en `gbpublisher.conf` (SC-17) y ninguna tabla la guarda (SC-82). Ahí quedan todos los proyectos, también los terminados.
+- Dropbox y las demás carpetas que se sincronizan solas quedan DESCARTADAS: copian `.git` archivo por archivo y pueden dañar la historia. La aplicación no las acepta y ofrece mover el proyecto que esté ahí.
+
+`FAbrirProyecto` ES LA ÚNICA PUERTA (`m_AbrirProyecto`)
+- Apertura completa o parcial, los diez últimos, búsqueda por nombre o título, Nuevo, En local y Traer. Elige y no abre: abre FMain, con la ventana ya cerrada. Reemplazó a las tres entradas del menú y a `FProyectosParcial`.
+- Los diez últimos salen de `proyecto_equipo` (2.15.0): son los mismos en todas las computadoras.
+- Traer (`engine/traer_proyecto.sh`) pide el repositorio a la cuenta a la que GitHub dice que pertenece la clave SSH: solo baja lo propio. Baja a una carpeta provisoria y la renombra al final.
+- El equipo se reconoce por el nombre de la máquina más un resumen de `/etc/machine-id`. Se calcula y no se guarda: dos discos pueden repetir el nombre.
+
+AL ABRIR (`m_Sincronizar`, `FSincronizar`, `engine/sincronizar_proyecto.sh`)
+- Corre en el apartado 6.5 de `AbrirProyectoMD`: con el proyecto tomado, antes de soltar el anterior y antes de que la apertura escriba en la carpeta. Cancelar deja todo como estaba.
+- Si GitHub no tiene nada más nuevo, la ventana se cierra sola. Un commit que solo toca `.github-ids.json` es del Action y no cuenta.
+- Si lo hay, lo muestra y actualiza. Se comparan tres versiones: la última común, el disco tal como está y GitHub. Lo que cambió en un solo lado queda; lo que cambió igual en los dos no se pregunta.
+- El mismo archivo cambiado en los dos: elige la persona, viendo las diferencias por palabra. El otro va a `~/.gbpublisher/resguardos/<proyecto>/<fecha>/`, fuera del proyecto: adentro viajaría a GitHub y sus `.md` se tomarían por piezas.
+- Lo generado (`jats/`, `latex/`, `salidas/`, `docs/`, `tmp/`) no se pregunta: queda el de GitHub. Un canónico que no corresponde a su `.md` lo detecta la vigencia (SC-75).
+- Los commits sin empujar se conservan con su autor, en un commit de dos padres. No se usa `git merge` ni `git pull`: frenan con derivados sin commitear (GV-249) y dejarían marcas de conflicto en los `.md`.
+- Sin conexión con GitHub no se frena: se avisa, y si la base sabe que otro equipo empujó un commit que acá falta, lo dice.
+
+AL DEJARLO (abrir otro, cerrar, salir, desconectarse)
+- Una sola pregunta: empujar y seguir, seguir sin empujar o cancelar. Reemplaza a la confirmación anterior, que queda solo cuando no hay nada que empujar. Lo que la aplicación escribe sola (`tmp/`, `.estado-proyecto.json`) no cuenta.
+- No poder empujar no impide cerrar.
+- Seguir sin empujar se anota (`sin_empujar`, `sin_empujar_desde`) y se avisa en la lista y al abrir en otro equipo: git no lo puede saber. Se busca por equipo y no por usuario: la misma persona puede entrar con otro usuario en cada computadora.
+
+EL EMPUJE NO PISA (`engine/empujar_remoto.sh`)
+- Hasta el 23/12/2026, con la integración activa hacía `reset --mixed` al remoto sin mirar qué traía: una máquina atrasada borraba en GitHub lo de la otra, y el empuje salía bien. Ahora compara antes de commitear y sale con 4 si falta traer algo; la aplicación lo trae y empuja de nuevo.
+
+NO INTERVIENE con el colaborador de una etapa: trae y entrega por SC-122.
+
+PROBADO: 66 casos del script de sincronización, 42 del empuje y 12 de la traída, con un GitHub simulado; la aplicación completa en el contenedor.
+
+**Relaciones:** vinculo:SC-122,vinculo:SC-130,vinculo:SC-82,vinculo:SC-17,vinculo:SC-06,vinculo:SC-07,vinculo:SC-13,vinculo:SC-53,vinculo:SC-75,vinculo:SC-103,vinculo:SC-118,vinculo:GV-249
+
+**PENDIENTE:** El recorrido completo entre dos computadoras reales de Alberto, en Mint.
 
 ---
 

@@ -1,0 +1,689 @@
+' Gambas class file
+
+' ==========================================================
+' FORMULARIO : FSincronizar
+' PROPÓSITO  : Compara la carpeta de un proyecto con GitHub y, si allá hay algo
+'              más nuevo, lo avisa y lo trae. Si el mismo archivo cambió en los
+'              dos lados, la persona elige cuál queda, viendo las diferencias;
+'              el otro se copia a la carpeta de resguardo.
+' ALCANCE    : LA ABRE SOLO m_Sincronizar.Controlar. Devuelve 1 si se puede
+'              seguir y 0 si se canceló.
+' SI NO HAY NADA NUEVO se cierra sola.
+' ==========================================================
+
+' EL ALTO DE LA VENTANA SIN Y CON LA LISTA DE ARCHIVOS PARA DECIDIR
+Private Const ALTO_AVISO As Integer = 290
+Private Const ALTO_CONFLICTOS As Integer = 648
+' CUÁNTOS ARCHIVOS SE NOMBRAN EN EL AVISO
+Private Const TOPE_NOMBRES As Integer = 6
+' LOS COLORES DE LA COMPARACIÓN
+Private Const COLOR_LOCAL As String = "#1B7F3B"
+Private Const COLOR_GITHUB As String = "#1F5FBF"
+
+' --- EL SCRIPT EN CURSO ---
+Private $hProc As Process
+Private $sAccion As String
+Private $sErrores As String
+' EL ARCHIVO DE RESULTADO, EN /tmp
+Private $sTrabajo As String
+' ADÓNDE VA LO QUE SE DESCARTA
+Private $sResguardo As String
+
+' --- LO QUE RESPONDIÓ ---
+Private $sEstado As String
+Private $sUltimo As String
+Private $sDetalle As String
+Private $aCambios As New String[]
+Private $iGenerados As Integer
+Private $iConserva As Integer
+Private $aFaltan As New String[]
+' LOS ARCHIVOS POR DECIDIR: RUTA, FECHA ACÁ, FECHA EN GitHub Y LO DECIDIDO
+' («aca», «github» O VACÍO). LA FILA DE LA GRILLA ES EL ÍNDICE
+Private $aRuta As New String[]
+Private $aLocal As New String[]
+Private $aGitHub As New String[]
+Private $aDecision As New String[]
+' LO QUE LA BASE SABE DE LOS OTROS EQUIPOS
+Private $aEquipos As Collection[]
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Prepara la ventana y consulta GitHub
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim cEquipo As Collection
+  Dim aCommits As New String[]
+
+  ' --- 2. LA GRILLA ---
+  gvConflictos.Columns.Count = 4
+  gvConflictos.Columns[0].Title = "Archivo"
+  gvConflictos.Columns[0].Width = 330
+  gvConflictos.Columns[1].Title = "En este equipo"
+  gvConflictos.Columns[1].Width = 150
+  gvConflictos.Columns[2].Title = "En GitHub"
+  gvConflictos.Columns[2].Width = 150
+  gvConflictos.Columns[3].Title = "Queda"
+  gvConflictos.Columns[3].Width = 150
+
+  ' --- 3. LO QUE EMPUJARON LOS OTROS EQUIPOS ---
+  ' SI NO HAY RED, ES LO ÚNICO QUE DICE SI FALTA ALGO
+  $aEquipos = m_Sincronizar.EnOtrosEquipos(m_Sincronizar.IdProyecto)
+  For Each cEquipo In $aEquipos
+    If cEquipo["commit"] <> "" Then aCommits.Add(cEquipo["commit"])
+  Next
+
+  ' --- 4. LA CONSULTA ---
+  ' EN /tmp Y NO EN EL PROYECTO: REVISAR NO CAMBIA NADA DE LA CARPETA
+  $sTrabajo = Temp$("gbp-sincronizar")
+  Me.H = ALTO_AVISO
+  btnSeguir.Visible = False
+  Escribir("Comprobando si " & m_Sincronizar.NombreProyecto & " tiene algo más nuevo en GitHub…")
+  Lanzar("revisar", [m_Sincronizar.RutaProyecto, $sTrabajo, If(aCommits.Count = 0, "-", aCommits.Join(","))])
+
+End
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Quita los botones del marco (SC-20). La salida es Cancelar o Escape
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : No deja cerrar mientras se escriben los archivos, y corta la
+'             consulta si se cancela antes de que termine
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Close()
+
+  If $sAccion = "aplicar" Then
+    Stop Event
+    Return
+  Endif
+  If $hProc Then
+    ' CORTAR LA CONSULTA NO DEJA NADA A MEDIAS: SOLO BAJA LO DE GitHub
+    Object.Detach($hProc)
+    Try $hProc.Kill()
+    $hProc = Null
+  Endif
+  Try Kill $sTrabajo
+  Try Kill $sTrabajo & ".decisiones"
+
+End
+
+' ============================================
+' Función   : Escribir
+' Propósito : Cambia el texto del aviso
+' Parámetros: sTexto As String — en texto plano, con saltos de línea
+' Retorna   : nada
+' ============================================
+Private Sub Escribir(sTexto As String)
+
+  ' TextLabel INTERPRETA HTML (RC-GM-22)
+  lblAviso.Text = Replace(Html$(sTexto), gb.NewLine, "<br>")
+
+End
+
+' ============================================
+' Función   : Lanzar
+' Propósito : Lanza engine/sincronizar_proyecto.sh en segundo plano
+' Parámetros: sAccion As String — el subcomando
+'             aArgumentos As String[] — sus argumentos
+' Retorna   : nada
+' ============================================
+Private Sub Lanzar(sAccion As String, aArgumentos As String[])
+
+  Dim aComando As String[]
+
+  ' CON Exec Y NO CON LA LANZADORA (SC-53): AL ABRIR, EL PROYECTO TODAVÍA NO
+  ' ESTÁ ABIERTO Y NO TIENE TERMINAL
+  $sAccion = sAccion
+  $sErrores = ""
+  aComando = ["bash", m_Sincronizar.RutaScript(), sAccion]
+  aComando.Insert(aArgumentos)
+  Try $hProc = Exec aComando For Read As "ProcSinc"
+  If Error Then
+    $sErrores = Error.Text
+    $sAccion = ""
+    $hProc = Null
+    MostrarFalla("No se pudo iniciar la comprobación.")
+  Endif
+
+End
+
+' ============================================
+' Función   : ProcSinc_Read
+' Propósito : Lee la salida del script para que no se llene el canal
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ProcSinc_Read()
+
+  Dim sTrozo As String
+
+  Try sTrozo = Read #Last, -4096
+
+End
+
+' ============================================
+' Función   : ProcSinc_Error
+' Propósito : Junta los errores del script, para mostrarlos si falla
+' Parámetros: sDatos As String — trozo de stderr
+' Retorna   : nada
+' ============================================
+Public Sub ProcSinc_Error(sDatos As String)
+
+  $sErrores &= sDatos
+
+End
+
+' ============================================
+' Función   : ProcSinc_Kill
+' Propósito : Al terminar el script: muestra lo que encontró o cierra
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ProcSinc_Kill()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iCodigo As Integer
+  Dim sAccion As String
+
+  iCodigo = Last.Value
+  sAccion = $sAccion
+  $sAccion = ""
+  $hProc = Null
+
+  ' --- 2. LA CONSULTA ---
+  If sAccion = "revisar" Then
+    If iCodigo <> m_Lanzadora.SALIDA_OK Or If Not LeerRevision() Then
+      MostrarFalla("No se pudo comparar el proyecto con GitHub.")
+      Return
+    Endif
+    MostrarRevision()
+    Return
+  Endif
+
+  ' --- 3. LA ACTUALIZACIÓN ---
+  btnCancelar.Enabled = True
+  If iCodigo = m_Lanzadora.SALIDA_OK Then
+    m_Sincronizar.HuboCambios = True
+    AvisarResguardo()
+    Me.Close(1)
+  Else If iCodigo = m_Lanzadora.SALIDA_AVISOS Then
+    ' UN ARCHIVO CAMBIÓ ENTRE LA PREGUNTA Y LA RESPUESTA: SE EMPIEZA DE NUEVO
+    m_Sonido.sonar("Warning")
+    Message.Warning("Un archivo del proyecto cambió mientras tanto. No se tocó nada: se compara de nuevo.")
+    Lanzar("revisar", [m_Sincronizar.RutaProyecto, $sTrabajo, "-"])
+  Else
+    MostrarFalla("No se pudo actualizar el proyecto.")
+  Endif
+
+End
+
+' ============================================
+' Función   : LeerRevision
+' Propósito : Lee lo que encontró el script
+' Parámetros: ninguno
+' Retorna   : Boolean — True si el resultado tiene un estado
+' ============================================
+Private Function LeerRevision() As Boolean
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTexto As String
+  Dim sLinea As String
+  Dim aCampos As String[]
+
+  $sEstado = ""
+  $sUltimo = ""
+  $sDetalle = ""
+  $iGenerados = 0
+  $iConserva = 0
+  $aCambios.Clear()
+  $aFaltan.Clear()
+  $aRuta.Clear()
+  $aLocal.Clear()
+  $aGitHub.Clear()
+  $aDecision.Clear()
+
+  ' --- 2. LECTURA ---
+  Try sTexto = File.Load($sTrabajo)
+  If Error Then Return False
+  For Each sLinea In Split(sTexto, gb.NewLine)
+    aCampos = Split(sLinea, gb.Tab)
+    If aCampos.Count < 2 Then Continue
+    Select Case aCampos[0]
+      Case "estado"
+        $sEstado = aCampos[1]
+      Case "ultimo"
+        $sUltimo = aCampos[1]
+      Case "detalle"
+        $sDetalle = aCampos[1]
+      Case "cambio"
+        $aCambios.Add(aCampos[1])
+      Case "generados"
+        $iGenerados = CInt(aCampos[1])
+      Case "conserva"
+        $iConserva = CInt(aCampos[1])
+      Case "falta"
+        $aFaltan.Add(aCampos[1])
+      Case "conflicto"
+        $aRuta.Add(aCampos[1])
+        $aLocal.Add(aCampos[2])
+        $aGitHub.Add(aCampos[3])
+        $aDecision.Add("")
+    End Select
+  Next
+
+  Return $sEstado <> ""
+
+End
+
+' ============================================
+' Función   : MostrarRevision
+' Propósito : Decide qué decir según el estado. Sin nada que decir, cierra
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarRevision()
+
+  Dim sOtros As String
+
+  sOtros = AvisoOtrosEquipos()
+  Select Case $sEstado
+
+    Case "atrasado"
+      MostrarNovedades(sOtros)
+
+    Case "sin_conexion"
+      MostrarSinConexion(sOtros)
+
+    Case "ajeno"
+      MostrarAviso("La carpeta de " & m_Sincronizar.NombreProyecto & " y su repositorio de GitHub no tienen una historia en común: " &
+        "no se puede saber cuál es más nuevo." & sOtros)
+
+    Case "trabado"
+      MostrarAviso("En la carpeta de " & m_Sincronizar.NombreProyecto & " quedó una operación de git sin terminar, hecha fuera de gbpublisher. " &
+        "Hasta que se termine no se puede comparar con GitHub." & sOtros)
+
+    Case Else
+      If sOtros = "" Then
+        Me.Close(1)
+      Else
+        MostrarAviso("Esta copia de " & m_Sincronizar.NombreProyecto & " está al día con GitHub, pero falta algo." & sOtros)
+      Endif
+
+  End Select
+
+End
+
+' ============================================
+' Función   : AvisoOtrosEquipos
+' Propósito : El aviso del trabajo que quedó sin empujar en otros equipos: git no
+'             lo puede ver, lo sabe la base
+' Parámetros: ninguno
+' Retorna   : String — el aviso, con sus saltos adelante; vacío si no hay
+' ============================================
+Private Function AvisoOtrosEquipos() As String
+
+  Dim cEquipo As Collection
+  Dim sAviso As String
+
+  ' SI SE ESTÁ EMPUJANDO, NO ES EL MOMENTO: YA SE AVISÓ AL ABRIR
+  If m_Sincronizar.ParaEmpujar Then Return ""
+  For Each cEquipo In $aEquipos
+    If IsNull(cEquipo["desde"]) Then Continue
+    sAviso &= gb.NewLine & gb.NewLine & "En " & cEquipo["equipo"] & " quedó trabajo sin empujar (" & Format(cEquipo["desde"], "dd/mm/yyyy hh:nn") &
+      "). Si sigue acá con los mismos archivos, después va a tener que elegir cuál queda."
+  Next
+
+  Return sAviso
+
+End
+
+' ============================================
+' Función   : MostrarNovedades
+' Propósito : Avisa que GitHub es más nuevo y ofrece actualizar. Si hay archivos
+'             que cambiaron en los dos lados, muestra la lista para decidir
+' Parámetros: sOtros As String — el aviso de los otros equipos
+' Retorna   : nada
+' ============================================
+Private Sub MostrarNovedades(sOtros As String)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sTexto As String
+  Dim i As Integer
+
+  ' --- 2. SOLO CAMBIÓ LO QUE YA ES IGUAL: SE CIERRA LA HISTORIA SIN PREGUNTAR ---
+  If $aCambios.Count + $aRuta.Count + $iGenerados = 0 Then
+    If sOtros = "" Then
+      btnSeguir_Click()
+      Return
+    Endif
+  Endif
+
+  ' --- 3. QUÉ HAY DE NUEVO ---
+  sTexto = "GitHub tiene una versión más nueva de " & m_Sincronizar.NombreProyecto & ", del " & $sUltimo & "."
+  If $aCambios.Count > 0 Then
+    sTexto &= gb.NewLine & gb.NewLine & "Cambió en GitHub: "
+    For i = 0 To Min($aCambios.Max, TOPE_NOMBRES - 1)
+      If i > 0 Then sTexto &= ", "
+      sTexto &= $aCambios[i]
+    Next
+    If $aCambios.Count > TOPE_NOMBRES Then sTexto &= " y " & CStr($aCambios.Count - TOPE_NOMBRES) & " más"
+    sTexto &= "."
+  Endif
+  If $iGenerados > 0 Then sTexto &= " También las salidas y los archivos generados (" & CStr($iGenerados) & ")."
+  If $iConserva > 0 Then sTexto &= gb.NewLine & gb.NewLine & "Lo que cambió solo en este equipo se conserva."
+
+  ' --- 4. LO QUE HAY QUE DECIDIR ---
+  If $aRuta.Count > 0 Then
+    sTexto &= gb.NewLine & gb.NewLine & If($aRuta.Count = 1, "Un archivo cambió", CStr($aRuta.Count) & " archivos cambiaron") &
+      " en los dos lados. Elija cuál queda: el otro se guarda aparte."
+    gvConflictos.Rows.Count = $aRuta.Count
+    For i = 0 To $aRuta.Max
+      gvConflictos[i, 0].Text = $aRuta[i]
+      gvConflictos[i, 1].Text = $aLocal[i]
+      gvConflictos[i, 2].Text = $aGitHub[i]
+    Next
+    lblComparar.Text = "Diferencias: <font color=""" & COLOR_LOCAL & """><b>solo en este equipo</b></font>, <font color=""" & COLOR_GITHUB & """><b>solo en GitHub</b></font>"
+  Endif
+  Me.H = If($aRuta.Count > 0, ALTO_CONFLICTOS, ALTO_AVISO)
+  Me.Center()
+  gvConflictos.Visible = $aRuta.Count > 0
+  hbxElegir.Visible = $aRuta.Count > 0
+  lblComparar.Visible = $aRuta.Count > 0
+  txtComparar.Visible = $aRuta.Count > 0
+
+  ' --- 5. LOS BOTONES ---
+  Escribir(sTexto & sOtros)
+  btnSeguir.Text = If(m_Sincronizar.ParaEmpujar, "Actualizar y empujar", "Actualizar y abrir")
+  btnSeguir.Visible = True
+  m_Sonido.sonar("Question")
+  ActualizarDecisiones()
+  If $aRuta.Count > 0 Then
+    gvConflictos.Row = 0
+    Comparar()
+  Endif
+
+End
+
+' ============================================
+' Función   : MostrarSinConexion
+' Propósito : No se pudo consultar GitHub: dice por qué, y lo que se sabe por la
+'             base
+' Parámetros: sOtros As String — el aviso de los otros equipos
+' Retorna   : nada
+' ============================================
+Private Sub MostrarSinConexion(sOtros As String)
+
+  Dim cEquipo As Collection
+  Dim sFalta As String
+
+  For Each cEquipo In $aEquipos
+    If cEquipo["commit"] = "" Then Continue
+    If $aFaltan.Exist(cEquipo["commit"]) Then sFalta &= If(sFalta = "", "", ", ") & cEquipo["equipo"]
+  Next
+
+  If sFalta <> "" Then
+    sFalta = "Esta copia de " & m_Sincronizar.NombreProyecto & " está atrasada: falta lo que se empujó desde " & sFalta & "."
+  Else
+    sFalta = "No se pudo comprobar si " & m_Sincronizar.NombreProyecto & " tiene algo más nuevo en GitHub."
+  Endif
+  MostrarAviso($sDetalle & gb.NewLine & gb.NewLine & sFalta & sOtros)
+
+End
+
+' ============================================
+' Función   : MostrarFalla
+' Propósito : Algo falló: muestra el motivo y deja seguir o cancelar
+' Parámetros: sQue As String — qué no se pudo hacer
+' Retorna   : nada
+' ============================================
+Private Sub MostrarFalla(sQue As String)
+
+  MostrarAviso(sQue & gb.NewLine & gb.NewLine & Trim($sErrores))
+
+End
+
+' ============================================
+' Función   : MostrarAviso
+' Propósito : Un aviso sin nada que actualizar: se abre igual o se cancela. AL
+'             EMPUJAR NO SE PUEDE SEGUIR: SOLO QUEDA CERRAR
+' Parámetros: sTexto As String — el aviso
+' Retorna   : nada
+' ============================================
+Private Sub MostrarAviso(sTexto As String)
+
+  gvConflictos.Visible = False
+  hbxElegir.Visible = False
+  lblComparar.Visible = False
+  txtComparar.Visible = False
+  Me.H = ALTO_AVISO
+  Me.Center()
+  Escribir(sTexto)
+  $sEstado = "aviso"
+  btnSeguir.Text = "Abrir igual"
+  btnSeguir.Enabled = True
+  btnSeguir.Visible = Not m_Sincronizar.ParaEmpujar
+  btnCancelar.Enabled = True
+  m_Sonido.sonar("Warning")
+
+End
+
+' ============================================
+' Función   : gvConflictos_Change
+' Propósito : Al elegir un archivo, muestra sus diferencias
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvConflictos_Change()
+
+  Comparar()
+
+End
+
+' ============================================
+' Función   : Comparar
+' Propósito : Muestra las diferencias del archivo elegido, palabra por palabra
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Comparar()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iFila As Integer
+  Dim sSalida As String
+  Dim sLinea As String
+  Dim sTexto As String
+  Dim sHTML As String
+  Dim bPegado As Boolean
+
+  ' --- 2. LO QUE NO SE PUEDE COMPARAR ---
+  iFila = gvConflictos.Row
+  If iFila < 0 Or iFila > $aRuta.Max Then Return
+  If $aLocal[iFila] = "borrado" Then
+    txtComparar.Text = "En este equipo se borró. Si queda la de este equipo, el archivo se borra también del proyecto."
+    Return
+  Endif
+  If $aGitHub[iFila] = "borrado" Then
+    txtComparar.Text = "En el otro equipo se borró. Si queda la de GitHub, el archivo se borra también acá."
+    Return
+  Endif
+  Try Exec ["bash", m_Sincronizar.RutaScript(), "comparar", m_Sincronizar.RutaProyecto, $aRuta[iFila]] To sSalida
+  If Error Or If sSalida = "" Then
+    txtComparar.Text = "No es un archivo de texto: no se pueden mostrar las diferencias."
+    Return
+  Endif
+
+  ' --- 3. DE LA FORMA porcelain DE git A HTML ---
+  ' LA PRIMERA LETRA DICE DE QUIÉN ES EL TROZO; «~» ES EL FIN DE UNA LÍNEA. git
+  ' COMPARA PALABRAS ENTERAS Y OMITE EL ESPACIO ENTRE DOS TROZOS: SE REPONE
+  For Each sLinea In Split(sSalida, gb.NewLine)
+    sTexto = Html$(Mid(sLinea, 2))
+    If bPegado Then
+      If Left(sTexto) <> " " Then sHTML &= " "
+    Endif
+    bPegado = Left(sLinea) <> "~" And Left(sLinea) <> "@" And Right(sTexto) <> " "
+    Select Case Left(sLinea)
+      Case "+"
+        sHTML &= "<font color=""" & COLOR_LOCAL & """><b>" & sTexto & "</b></font>"
+      Case "-"
+        sHTML &= "<font color=""" & COLOR_GITHUB & """><b>" & sTexto & "</b></font>"
+      Case "~"
+        sHTML &= "<br>"
+      Case "@"
+        If sHTML <> "" Then sHTML &= "<br>…<br>"
+      Case " "
+        sHTML &= sTexto
+    End Select
+  Next
+  txtComparar.RichText = sHTML
+
+End
+
+' ============================================
+' Función   : btnQuedaLocal_Click
+' Propósito : Del archivo elegido, queda la versión de este equipo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnQuedaLocal_Click()
+
+  Decidir("aca")
+
+End
+
+' ============================================
+' Función   : btnQuedaGitHub_Click
+' Propósito : Del archivo elegido, queda la versión de GitHub
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnQuedaGitHub_Click()
+
+  Decidir("github")
+
+End
+
+' ============================================
+' Función   : Decidir
+' Propósito : Anota cuál queda y pasa al siguiente sin decidir
+' Parámetros: sQuien As String — «aca» o «github»
+' Retorna   : nada
+' ============================================
+Private Sub Decidir(sQuien As String)
+
+  Dim iFila As Integer
+
+  iFila = gvConflictos.Row
+  If iFila < 0 Or iFila > $aRuta.Max Then Return
+  $aDecision[iFila] = sQuien
+  ActualizarDecisiones()
+  iFila = $aDecision.Find("")
+  If iFila >= 0 Then gvConflictos.Row = iFila
+
+End
+
+' ============================================
+' Función   : ActualizarDecisiones
+' Propósito : Muestra lo decidido y habilita seguir solo cuando está todo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ActualizarDecisiones()
+
+  Dim i As Integer
+
+  For i = 0 To $aRuta.Max
+    Select Case $aDecision[i]
+      Case "aca"
+        gvConflictos[i, 3].Text = "Este equipo"
+      Case "github"
+        gvConflictos[i, 3].Text = "GitHub"
+      Case Else
+        gvConflictos[i, 3].Text = "(sin elegir)"
+    End Select
+  Next
+  btnSeguir.Enabled = Not $aDecision.Exist("")
+
+End
+
+' ============================================
+' Función   : btnSeguir_Click
+' Propósito : Actualiza la carpeta, o sigue sin actualizar si no se podía
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnSeguir_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sDecisiones As String
+  Dim i As Integer
+
+  ' --- 2. NO HABÍA NADA QUE ACTUALIZAR ---
+  If $sEstado <> "atrasado" Then
+    Me.Close(1)
+    Return
+  Endif
+
+  ' --- 3. LAS DECISIONES ---
+  For i = 0 To $aRuta.Max
+    sDecisiones &= $aDecision[i] & gb.Tab & $aRuta[i] & gb.NewLine
+  Next
+  Try File.Save($sTrabajo & ".decisiones", sDecisiones)
+  If Error Then
+    $sErrores = Error.Text
+    MostrarFalla("No se pudo actualizar el proyecto.")
+    Return
+  Endif
+
+  ' --- 4. LA ACTUALIZACIÓN ---
+  btnSeguir.Enabled = False
+  btnCancelar.Enabled = False
+  hbxElegir.Enabled = False
+  $sResguardo = m_Sincronizar.CarpetaResguardo()
+  Lanzar("aplicar", [m_Sincronizar.RutaProyecto, $sTrabajo, $sTrabajo & ".decisiones", $sResguardo])
+
+End
+
+' ============================================
+' Función   : AvisarResguardo
+' Propósito : Si se guardó aparte algo que la persona eligió descartar, dice
+'             dónde
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub AvisarResguardo()
+
+  ' LOS GENERADOS TAMBIÉN SE GUARDAN, PERO NO SE AVISAN: SE VUELVEN A GENERAR
+  If $aRuta.Count = 0 Then Return
+  If Not Exist($sResguardo) Then Return
+  m_Sonido.sonar("Info")
+  Message.Info("Las versiones que no quedaron se guardaron en:" & gb.NewLine & $sResguardo)
+
+End
+
+' ============================================
+' Función   : btnCancelar_Click
+' Propósito : Cierra sin tocar nada
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCancelar_Click()
+
+  If $sAccion = "aplicar" Then Return
+  Me.Close(0)
+
+End

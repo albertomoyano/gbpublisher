@@ -1,0 +1,248 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_Sincronizar
+' Propósito : UNA PERSONA CON VARIAS COMPUTADORAS (Alberto, 23/12/2026): AL ABRIR
+'             UN PROYECTO, QUE LA COPIA DE ESTE EQUIPO NO QUEDE MÁS VIEJA QUE
+'             GitHub, Y AL DEJARLO, QUE EL TRABAJO NO QUEDE SOLO ACÁ.
+'             Acá vive lo que decide y lo que se anota en la base
+'             (proyecto_equipo). git lo maneja engine/sincronizar_proyecto.sh
+'             (SC-13) y la ventana es FSincronizar.
+' Alcance   : NO INTERVIENE CON EL COLABORADOR DE UNA ETAPA (SC-122): ESE TRAE Y
+'             ENTREGA POR TRABAJO COMPARTIDO
+' ============================================
+
+Private Const SCRIPT As String = "engine/sincronizar_proyecto.sh"
+
+' EL CÓDIGO CON EL QUE empujar_remoto.sh DICE «FALTA TRAER LO DE OTRO EQUIPO»
+Public Const SALIDA_ATRASADO As Integer = 4
+
+' --- ¿HAY TRABAJO SIN EMPUJAR? (VALORES DE Pendiente) ---
+Public Const PENDIENTE_NADA As Integer = 0
+Public Const PENDIENTE_SI As Integer = 1
+Public Const PENDIENTE_SIN_REMOTO As Integer = 2
+Public Const PENDIENTE_ERROR As Integer = 3
+
+' --- LO QUE RESPONDIÓ LA PREGUNTA DE EMPUJAR (VALORES DE OfrecerEmpuje) ---
+' SIN_PREGUNTA: NO HABÍA NADA QUE EMPUJAR Y NO SE PREGUNTÓ NADA
+Public Const EMPUJE_CANCELADO As Integer = 0
+Public Const EMPUJE_RESUELTO As Integer = 1
+Public Const EMPUJE_SIN_PREGUNTA As Integer = 2
+
+' --- LO QUE RECIBE Y DEVUELVE FSincronizar (RC-GM-13) ---
+Public RutaProyecto As String
+Public NombreProyecto As String
+Public IdProyecto As Integer
+' False: SE ABRE EL PROYECTO. True: SE ESTÁ EMPUJANDO Y FALTA TRAER LO DE OTRO
+Public ParaEmpujar As Boolean
+' True SI SE CAMBIARON ARCHIVOS DE LA CARPETA
+Public HuboCambios As Boolean
+
+' ============================================
+' Función   : RutaScript
+' Propósito : El script de sincronización
+' Parámetros: ninguno
+' Retorna   : String — ruta absoluta
+' ============================================
+Public Function RutaScript() As String
+
+  Return m_InicioCierre.RutaRecursos() &/ SCRIPT
+
+End
+
+' ============================================
+' Función   : Controlar
+' Propósito : Compara la carpeta de un proyecto con GitHub y, si allá hay algo
+'             más nuevo, lo avisa y lo trae
+' Parámetros: sRaiz As String — la carpeta del proyecto
+'             iIdProyecto As Integer — proyectos.id
+'             sNombre As String — nombre del .md
+'             bParaEmpujar As Boolean — True si es para poder empujar
+' Retorna   : Boolean — True: se puede seguir; False: se canceló
+' ============================================
+Public Function Controlar(sRaiz As String, iIdProyecto As Integer, sNombre As String, bParaEmpujar As Boolean) As Boolean
+
+  HuboCambios = False
+  ' UN PROYECTO QUE NO ESTÁ EN GitHub NO TIENE CON QUÉ COMPARARSE
+  If m_TrabajoCompartido.UrlRemoto(sRaiz) = "" Then Return True
+
+  RutaProyecto = sRaiz
+  IdProyecto = iIdProyecto
+  NombreProyecto = sNombre
+  ParaEmpujar = bParaEmpujar
+  Return FSincronizar.ShowModal() = 1
+
+End
+
+' ============================================
+' Función   : CarpetaResguardo
+' Propósito : Dónde se copia lo que se descarta al juntar dos versiones. FUERA
+'             DEL PROYECTO: ADENTRO VIAJARÍA A GitHub Y SUS .md SE TOMARÍAN POR
+'             PIEZAS
+' Parámetros: ninguno
+' Retorna   : String — ruta de una carpeta con la fecha; la crea el script si
+'             hace falta
+' ============================================
+Public Function CarpetaResguardo() As String
+
+  Return User.Home &/ ".gbpublisher/resguardos" &/ File.BaseName(NombreProyecto) &/ Format(Now, "yyyy-mm-dd_hhnnss")
+
+End
+
+' ============================================
+' Función   : EnOtrosEquipos
+' Propósito : Lo que la base sabe de un proyecto en los OTROS equipos: el último
+'             commit que empujó cada uno y si dejó trabajo sin empujar.
+'             POR EQUIPO Y NO POR USUARIO: UNA PERSONA PUEDE ENTRAR CON UN
+'             USUARIO DISTINTO EN CADA COMPUTADORA
+' Parámetros: iIdProyecto As Integer — proyectos.id
+' Retorna   : Collection[] — equipo, commit (puede ir vacío) y desde (la fecha
+'             del trabajo sin empujar, o Null). Vacío si no hay o si falló
+' ============================================
+Public Function EnOtrosEquipos(iIdProyecto As Integer) As Collection[]
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aEquipos As New Collection[]
+  Dim cEquipo As Collection
+  Dim rDatos As Result
+
+  ' --- 2. CONSULTA ---
+  ' SI FALLA NO SE FRENA LA APERTURA: ES UN AVISO MÁS, Y EL CONTROL CONTRA
+  ' GitHub SE HACE IGUAL
+  Try rDatos = m_ConexionBD.mConn.Exec("SELECT equipo, commit_empujado, sin_empujar_desde FROM proyecto_equipo " &
+    "WHERE id_proyecto = &1 AND equipo <> &2 AND (commit_empujado IS NOT NULL OR sin_empujar = 1) " &
+    "ORDER BY ultimo_acceso DESC", iIdProyecto, m_AbrirProyecto.Equipo())
+  If Error Then Return aEquipos
+
+  ' --- 3. LAS FILAS ---
+  For Each rDatos
+    cEquipo = New Collection
+    cEquipo["equipo"] = rDatos!equipo
+    cEquipo["commit"] = ""
+    If Not IsNull(rDatos!commit_empujado) Then cEquipo["commit"] = rDatos!commit_empujado
+    cEquipo["desde"] = rDatos!sin_empujar_desde
+    aEquipos.Add(cEquipo)
+  Next
+
+  Return aEquipos
+
+End
+
+' ============================================
+' Función   : Pendiente
+' Propósito : ¿Hay trabajo en la carpeta que GitHub no tiene? No usa la red
+' Parámetros: sRaiz As String — la carpeta del proyecto
+' Retorna   : Integer — PENDIENTE_*
+' ============================================
+Public Function Pendiente(sRaiz As String) As Integer
+
+  Dim sSalida As String
+
+  Try Exec ["bash", RutaScript(), "pendiente", sRaiz] To sSalida
+  If Error Then Return PENDIENTE_ERROR
+  If Process.LastValue <> 0 Then Return PENDIENTE_ERROR
+
+  Select Case Trim(sSalida)
+    Case "nada"
+      Return PENDIENTE_NADA
+    Case "pendiente"
+      Return PENDIENTE_SI
+    Case "sin_remoto"
+      Return PENDIENTE_SIN_REMOTO
+  End Select
+  Return PENDIENTE_ERROR
+
+End
+
+' ============================================
+' Función   : OfrecerEmpuje
+' Propósito : Al dejar el proyecto abierto, ofrece empujar lo que GitHub no
+'             tiene. Si no hay nada, no pregunta. LA PREGUNTA REEMPLAZA A LA
+'             CONFIRMACIÓN DEL LLAMADOR: UNA SOLA
+' Parámetros: sAccion As String — lo que se va a hacer: «cerrar», «abrir»,
+'             «salir» o «desconectarse»
+' Retorna   : Integer — EMPUJE_CANCELADO (no seguir), EMPUJE_RESUELTO o
+'             EMPUJE_SIN_PREGUNTA
+' ============================================
+Public Function OfrecerEmpuje(sAccion As String) As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iPendiente As Integer
+  Dim iRespuesta As Integer
+  Dim sAccionMayuscula As String
+
+  ' --- 2. ¿HAY ALGO QUE OFRECER? ---
+  ' EN MODO PARCIAL NO HAY CARPETA, Y EL COLABORADOR NO EMPUJA (SC-122)
+  If m_InicioCierre.RutaProyectoEnCurso = "" Then Return EMPUJE_SIN_PREGUNTA
+  If m_InicioCierre.ColaboradorEnCurso Then Return EMPUJE_SIN_PREGUNTA
+  iPendiente = Pendiente(m_InicioCierre.RutaProyectoEnCurso)
+  If iPendiente = PENDIENTE_NADA Then
+    AnotarAlDia(m_InicioCierre.IdProyectoEnCurso, "")
+    Return EMPUJE_SIN_PREGUNTA
+  Endif
+  If iPendiente <> PENDIENTE_SI Then Return EMPUJE_SIN_PREGUNTA
+
+  ' --- 3. LA PREGUNTA ---
+  sAccionMayuscula = String.UCaseFirst(sAccion)
+  m_Sonido.sonar("Question")
+  iRespuesta = Message.Question(m_InicioCierre.NombreProyectoEnCurso & " tiene trabajo que todavía no está en GitHub." & gb.NewLine & gb.NewLine &
+    "Si no lo empuja, no lo va a encontrar en sus otras computadoras.",
+    "Empujar y " & sAccion, sAccionMayuscula & " sin empujar", "Cancelar")
+
+  ' --- 4. LA RESPUESTA ---
+  Select Case iRespuesta
+    Case 1
+      If m_GitHub.EmpujarRemoto("Trabajo del " & Format(Now, "dd/mm/yyyy hh:nn") & " en " & System.Host, "", True) Then Return EMPUJE_RESUELTO
+      ' EL MOTIVO YA SE MOSTRÓ. NO PODER EMPUJAR NO PUEDE IMPEDIR CERRAR
+      m_Sonido.sonar("Question")
+      If Message.Question("El trabajo quedó solo en este equipo.", sAccionMayuscula & " sin empujar", "Cancelar") <> 1 Then Return EMPUJE_CANCELADO
+    Case 2
+      ' SIGUE ABAJO
+    Case Else
+      Return EMPUJE_CANCELADO
+  End Select
+
+  ' --- 5. QUEDA SIN EMPUJAR: SE ANOTA PARA AVISARLO EN LOS OTROS EQUIPOS ---
+  AnotarSinEmpujar(m_InicioCierre.IdProyectoEnCurso)
+  Return EMPUJE_RESUELTO
+
+End
+
+' ============================================
+' Función   : AnotarAlDia
+' Propósito : Anota que en este equipo no queda trabajo sin empujar
+' Parámetros: iIdProyecto As Integer — proyectos.id
+'             sCommit As String — el commit recién empujado; vacío si no se
+'             empujó ahora (se conserva el anotado)
+' Retorna   : nada
+' ============================================
+Public Sub AnotarAlDia(iIdProyecto As Integer, sCommit As String)
+
+  ' NO ES CRÍTICO: SI FALLA, EN OTRO EQUIPO APARECE UN AVISO DE MÁS. TODAS LAS
+  ' FILAS DE ESTE EQUIPO: LA CARPETA ES UNA AUNQUE ENTREN DOS USUARIOS
+  Try m_ConexionBD.mConn.Exec("UPDATE proyecto_equipo SET commit_empujado = IF(&3 = '', commit_empujado, &3), " &
+    "sin_empujar = 0, sin_empujar_desde = NULL WHERE id_proyecto = &1 AND equipo = &2",
+    iIdProyecto, m_AbrirProyecto.Equipo(), sCommit)
+  If Error Then Return
+  Try m_ConexionBD.mConn.Commit()
+
+End
+
+' ============================================
+' Función   : AnotarSinEmpujar
+' Propósito : Anota que en este equipo quedó trabajo sin empujar. Si ya lo
+'             había, conserva la fecha
+' Parámetros: iIdProyecto As Integer — proyectos.id
+' Retorna   : nada
+' ============================================
+Public Sub AnotarSinEmpujar(iIdProyecto As Integer)
+
+  ' MySQL ASIGNA DE IZQUIERDA A DERECHA: LA FECHA VA ANTES QUE LA MARCA, QUE
+  ' TODAVÍA TIENE SU VALOR ANTERIOR
+  Try m_ConexionBD.mConn.Exec("UPDATE proyecto_equipo SET sin_empujar_desde = COALESCE(sin_empujar_desde, &3), sin_empujar = 1 " &
+    "WHERE id_proyecto = &1 AND equipo = &2 AND id_usuario = &4",
+    iIdProyecto, m_AbrirProyecto.Equipo(), Now, m_InicioCierre.IdUsuarioEnCurso)
+  If Error Then Return
+  Try m_ConexionBD.mConn.Commit()
+
+End
