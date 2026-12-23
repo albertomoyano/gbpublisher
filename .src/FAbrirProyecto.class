@@ -1,1 +1,702 @@
 ' Gambas class file
+
+' ==========================================================
+' FORMULARIO : FAbrirProyecto
+' PROPÓSITO  : La única puerta para abrir un proyecto (decisión de Alberto,
+'              23/12/2026), con la idea de la ventana de inicio del IDE de
+'              Gambas: los últimos proyectos a la vista, la búsqueda, y Nuevo,
+'              En local y Traer para lo que no está en la lista.
+' ALCANCE    : ELIGE, NO ABRE. Devuelve lo elegido por m_AbrirProyecto
+'              (RC-GM-13) con Me.Close(1), y FMain.menuAbrirProyecto_Click lo
+'              abre con esta ventana ya cerrada.
+' PARCIAL    : lista los proyectos activos de la base. No necesita los
+'              archivos: Nuevo, En local y Traer quedan apagados.
+' ==========================================================
+
+' EL ALTO DEL ÍCONO, EN PÍXELES (iconos/proyecto-libro.png Y -revista.png)
+Private Const ALTO_ICONO As Integer = 48
+
+' LO QUE MUESTRA LA LISTA (m_AbrirProyecto.Listar). LA CLAVE DE CADA ÍTEM ES EL
+' ÍNDICE EN ESTE ARRAY
+Private $aLista As Collection[]
+' LOS PROYECTOS DE LA CARPETA DE ESTE EQUIPO: NOMBRE → RUTAS
+Private $cIndice As Collection
+
+' --- LO QUE SE ESTÁ TRAYENDO DE GitHub ---
+Private $hProc As Process
+Private $sTrayendo As String
+Private $bAbrirAlTraer As Boolean
+Private $sSalida As String
+Private $bCierrePermitido As Boolean
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Pide la carpeta de proyectos la primera vez y carga la lista
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  m_AbrirProyecto.ElegidoRuta = ""
+  m_AbrirProyecto.ElegidoId = 0
+  m_AbrirProyecto.ElegidoNuevo = False
+  ' SE PUEDE CONTESTAR «AHORA NO»: LA APERTURA PARCIAL Y «EN LOCAL» ANDAN IGUAL
+  m_AbrirProyecto.AsegurarCarpeta()
+  Refrescar()
+
+End
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Quita los botones del marco (SC-20). La salida es Salir o Escape
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+  txtBuscar.SetFocus()
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : No deja cerrar mientras se trae un proyecto
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Close()
+
+  If $bCierrePermitido Then Return
+  If $sTrayendo <> "" Then Stop Event
+
+End
+
+' ============================================
+' Función   : Refrescar
+' Propósito : Vuelve a leer la carpeta y la base, y arma la lista según el modo
+'             y lo que se busca
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Refrescar()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim bParcial As Boolean
+  Dim sBuscar As String
+  Dim i As Integer
+
+  bParcial = rbParcial.Value
+  sBuscar = Trim(txtBuscar.Text)
+  $cIndice = m_AbrirProyecto.Indice()
+  btnNuevo.Enabled = Not bParcial
+  btnLocal.Enabled = Not bParcial
+  btnTraer.Enabled = Not bParcial
+  MostrarCarpeta()
+
+  ' --- 2. LOS PROYECTOS ---
+  lstProyectos.Clear()
+  $aLista = m_AbrirProyecto.Listar(sBuscar, bParcial)
+  If IsNull($aLista) Then
+    $aLista = New Collection[]
+    lblLista.Text = "No se pudo leer la lista"
+    Return
+  Endif
+  MostrarRotulo(sBuscar, bParcial)
+
+  ' --- 3. LOS ÍTEMS ---
+  For i = 0 To $aLista.Max
+    AgregarItem(i, bParcial)
+  Next
+
+  ' EL PRIMERO QUEDA ELEGIDO: LO HABITUAL ES SEGUIR CON EL ÚLTIMO PROYECTO
+  If $aLista.Count > 0 Then lstProyectos.Key = "0"
+
+End
+
+' ============================================
+' Función   : MostrarRotulo
+' Propósito : Dice qué contiene la lista
+' Parámetros: sBuscar As String — lo que se busca
+'             bParcial As Boolean — el modo
+' Retorna   : nada
+' ============================================
+Private Sub MostrarRotulo(sBuscar As String, bParcial As Boolean)
+
+  If sBuscar <> "" Then
+    If $aLista.Count = 0 Then
+      lblLista.Text = "Ningún proyecto tiene «" & sBuscar & "» en el nombre ni en el título"
+    Else If $aLista.Count = m_AbrirProyecto.TOPE_BUSQUEDA Then
+      lblLista.Text = "Los primeros " & CStr($aLista.Count) & " con «" & sBuscar & "». Escriba algo más para acotar"
+    Else
+      lblLista.Text = "Proyectos con «" & sBuscar & "»: " & CStr($aLista.Count)
+    Endif
+  Else If bParcial Then
+    lblLista.Text = "Proyectos activos: " & CStr($aLista.Count)
+  Else
+    lblLista.Text = "Últimos " & CStr(m_AbrirProyecto.TOPE_ULTIMOS) & " proyectos"
+  Endif
+
+End
+
+' ============================================
+' Función   : MostrarCarpeta
+' Propósito : Muestra la carpeta de proyectos de este equipo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarCarpeta()
+
+  Dim sCarpeta As String
+
+  sCarpeta = m_AbrirProyecto.CarpetaProyectos()
+  If sCarpeta = "" Then
+    lblCarpeta.Text = "Este equipo no tiene carpeta de proyectos"
+  Else
+    lblCarpeta.Text = "Carpeta de proyectos: " & RutaCorta(sCarpeta)
+  Endif
+
+End
+
+' ============================================
+' Función   : AgregarItem
+' Propósito : Agrega un proyecto a la lista: el ícono y tres líneas (nombre y
+'             último acceso, título, y dónde está o quién lo usa). En gris, el que
+'             no se puede abrir así como está
+' Parámetros: i As Integer — su lugar en $aLista
+'             bParcial As Boolean — el modo
+' Retorna   : nada
+' ============================================
+Private Sub AgregarItem(i As Integer, bParcial As Boolean)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim cFila As Collection
+  Dim hItem As Object
+  Dim sNombre As String
+  Dim sFecha As String
+  Dim sLugar As String
+  Dim sIcono As String
+  Dim bGris As Boolean
+  Dim aRutas As String[]
+  Dim iAncho As Integer
+
+  cFila = $aLista[i]
+  sNombre = cFila["nombre"]
+
+  ' --- 2. LA FECHA DEL ÚLTIMO ACCESO ---
+  sFecha = "sin accesos anotados"
+  If Not IsNull(cFila["acceso"]) Then sFecha = Format(cFila["acceso"], "dd/mm/yyyy hh:nn")
+
+  ' --- 3. LA TERCERA LÍNEA ---
+  If Not cFila["activo"] Then
+    sLugar = "Archivado: el editor tiene que reactivarlo"
+    bGris = True
+  Else If bParcial Then
+    ' MODO PARCIAL: EL LUGAR NO IMPORTA; IMPORTA QUIÉN LO TIENE ABIERTO
+    sLugar = "Libre"
+    If cFila["ocupado"] Then sLugar = "Abierto por " & cFila["usuario"]
+  Else
+    aRutas = m_AbrirProyecto.RutasDe(sNombre, $cIndice)
+    Select Case aRutas.Count
+      Case 0
+        sLugar = "No está en este equipo"
+        bGris = True
+      Case 1
+        sLugar = RutaCorta(aRutas[0])
+      Case Else
+        sLugar = "Está repetido: " & CStr(aRutas.Count) & " copias en la carpeta de proyectos"
+    End Select
+    If cFila["ocupado"] Then
+      If sNombre <> m_InicioCierre.NombreProyectoEnCurso Then sLugar &= " — abierto por " & cFila["usuario"]
+    Endif
+  Endif
+
+  ' --- 4. EL ÍTEM ---
+  ' EL TEXTO SE CORTA CON «…»: UNA LÍNEA LARGA AGREGA UNA BARRA HORIZONTAL. EL
+  ' MARCADO ESCAPA CADA VALOR (RC-GM-22)
+  sIcono = If(cFila["tipo"] = m_Constantes.TIPO_REVISTA_MD, "revista", "libro")
+  ' EL ANCHO SALE DE LA VENTANA: AL ABRIRSE, LA LISTA TODAVÍA NO TIENE EL SUYO
+  iAncho = Me.W - ALTO_ICONO - Desktop.Scale * 10
+  hItem = lstProyectos.Add(CStr(i), sNombre, Picture["iconos/proyecto-" & sIcono & ".png"])
+  hItem.RichText = "<b>" & Html$(sNombre) & "</b> (" & sFecha & ")<br>" &
+    Html$(Recortar(cFila["titulo"], iAncho)) & "<br><i>" & Html$(Recortar(sLugar, iAncho)) & "</i>"
+  If bGris Then hItem.Foreground = Color.Gray
+  hItem.H = Max(ALTO_ICONO, lstProyectos.Font.Height * 3) + Desktop.Scale * 2
+
+End
+
+' ============================================
+' Función   : Recortar
+' Propósito : Corta un texto con «…» para que entre en un ancho
+' Parámetros: sTexto As String — el texto, en una línea
+'             iAncho As Integer — píxeles disponibles
+' Retorna   : String — el texto, entero o cortado
+' ============================================
+Private Function Recortar(sTexto As String, iAncho As Integer) As String
+
+  Dim iLargo As Integer
+
+  If lstProyectos.Font.TextWidth(sTexto) <= iAncho Then Return sTexto
+
+  ' SE EMPIEZA CERCA DEL LARGO FINAL Y SE QUITA DE A UN CARÁCTER. EN CARACTERES
+  ' Y NO EN BYTES: PARTIR UN ACENTO DEJA UN SÍMBOLO ROTO (RC-GM-12)
+  iLargo = Min(String.Len(sTexto), CInt(iAncho / Max(1, lstProyectos.Font.TextWidth("i"))))
+  While iLargo > 1
+    If lstProyectos.Font.TextWidth(String.Left(sTexto, iLargo) & "…") <= iAncho Then Break
+    Dec iLargo
+  Wend
+
+  Return String.Left(sTexto, iLargo) & "…"
+
+End
+
+' ============================================
+' Función   : RutaCorta
+' Propósito : Una ruta con ~ en lugar de la carpeta personal
+' Parámetros: sRuta As String — ruta absoluta
+' Retorna   : String — la ruta para mostrar
+' ============================================
+Private Function RutaCorta(sRuta As String) As String
+
+  If Left(sRuta, Len(User.Home) + 1) = User.Home & "/" Then Return "~" & Mid(sRuta, Len(User.Home) + 1)
+  Return sRuta
+
+End
+
+' ============================================
+' Función   : rbCompleta_Click
+' Propósito : Pasa a la apertura completa
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub rbCompleta_Click()
+
+  Refrescar()
+
+End
+
+' ============================================
+' Función   : rbParcial_Click
+' Propósito : Pasa a la apertura parcial
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub rbParcial_Click()
+
+  Refrescar()
+
+End
+
+' ============================================
+' Función   : btnBuscar_Click
+' Propósito : Busca por nombre o por título en todos los proyectos
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnBuscar_Click()
+
+  Refrescar()
+
+End
+
+' ============================================
+' Función   : txtBuscar_Activate
+' Propósito : Enter en el campo busca
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub txtBuscar_Activate()
+
+  Refrescar()
+
+End
+
+' ============================================
+' Función   : btnLimpiar_Click
+' Propósito : Borra la búsqueda y vuelve a los últimos proyectos
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnLimpiar_Click()
+
+  txtBuscar.Text = ""
+  Refrescar()
+  txtBuscar.SetFocus()
+
+End
+
+' ============================================
+' Función   : btnCarpeta_Click
+' Propósito : Cambia la carpeta de proyectos de este equipo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCarpeta_Click()
+
+  Dim sAnterior As String
+
+  sAnterior = m_AbrirProyecto.CarpetaProyectos()
+  If Not m_AbrirProyecto.ElegirCarpeta() Then Return
+  Refrescar()
+  If sAnterior = "" Then Return
+  If sAnterior = m_AbrirProyecto.CarpetaProyectos() Then Return
+  m_Sonido.sonar("Info")
+  Message.Info("Los proyectos de la carpeta anterior no se movieron:" & gb.NewLine & sAnterior)
+
+End
+
+' ============================================
+' Función   : lstProyectos_Activate
+' Propósito : Doble clic o Enter sobre un proyecto lo abre
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub lstProyectos_Activate()
+
+  btnAbrir_Click()
+
+End
+
+' ============================================
+' Función   : btnAbrir_Click
+' Propósito : Abre el proyecto elegido. Si no está en este equipo, ofrece
+'             traerlo de GitHub
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAbrir_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim cFila As Collection
+  Dim sNombre As String
+  Dim aRutas As String[]
+
+  ' --- 2. LO ELEGIDO ---
+  If $sTrayendo <> "" Then Return
+  If lstProyectos.Key = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Elija un proyecto de la lista.")
+    Return
+  Endif
+  cFila = $aLista[CInt(lstProyectos.Key)]
+  sNombre = cFila["nombre"]
+  If Not cFila["activo"] Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El proyecto " & sNombre & " está archivado. " &
+      "El editor tiene que reactivarlo para poder abrirlo.")
+    Return
+  Endif
+
+  ' --- 3. PARCIAL: ALCANZA CON LA BASE ---
+  If rbParcial.Value Then
+    m_AbrirProyecto.ElegidoModo = m_AbrirProyecto.MODO_PARCIAL
+    m_AbrirProyecto.ElegidoId = cFila["id"]
+    Cerrar(1)
+    Return
+  Endif
+
+  ' --- 4. COMPLETA: HACEN FALTA LOS ARCHIVOS, Y UNA SOLA COPIA ---
+  aRutas = m_AbrirProyecto.RutasDe(sNombre, $cIndice)
+  If aRutas.Count = 1 Then
+    Devolver(aRutas[0])
+    Return
+  Endif
+  If aRutas.Count > 1 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Hay más de una copia de " & sNombre & ":" & gb.NewLine & gb.NewLine & aRutas.Join(gb.NewLine) & gb.NewLine & gb.NewLine &
+      "Deje una sola en la carpeta de proyectos, o elija cuál abrir con «En local».")
+    Return
+  Endif
+  m_Sonido.sonar("Question")
+  If Message.Question(sNombre & " no está en este equipo." & gb.NewLine & gb.NewLine &
+      "¿Lo traigo de su cuenta de GitHub?", "Traer y abrir", "Cancelar") <> 1 Then Return
+  Traer(sNombre, True)
+
+End
+
+' ============================================
+' Función   : Devolver
+' Propósito : Devuelve la ruta de un proyecto para la apertura completa
+' Parámetros: sRuta As String — ruta absoluta del .md
+' Retorna   : nada
+' ============================================
+Private Sub Devolver(sRuta As String)
+
+  m_AbrirProyecto.ElegidoModo = m_AbrirProyecto.MODO_COMPLETO
+  m_AbrirProyecto.ElegidoRuta = sRuta
+  Cerrar(1)
+
+End
+
+' ============================================
+' Función   : Cerrar
+' Propósito : Cierra el formulario
+' Parámetros: iValor As Integer — 1 si se eligió un proyecto; 0 si no
+' Retorna   : nada
+' ============================================
+Private Sub Cerrar(iValor As Integer)
+
+  $bCierrePermitido = True
+  Me.Close(iValor)
+
+End
+
+' ============================================
+' Función   : btnNuevo_Click
+' Propósito : Crea un libro o una revista en la carpeta de proyectos y lo abre
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnNuevo_Click()
+
+  Dim sNombre As String
+  Dim sRuta As String
+
+  If Not AsegurarCarpeta() Then Return
+  sNombre = m_AbrirProyecto.PedirNombre(False)
+  If sNombre = "" Then Return
+  sRuta = m_AbrirProyecto.CrearProyecto(sNombre)
+  If sRuta = "" Then Return
+
+  ' EL REGISTRO EN LA BASE Y EL VÍNCULO DE LA REVISTA LOS HACE LA APERTURA
+  m_AbrirProyecto.ElegidoNuevo = True
+  Devolver(sRuta)
+
+End
+
+' ============================================
+' Función   : AsegurarCarpeta
+' Propósito : Pide la carpeta de proyectos si falta, y actualiza la lista
+' Parámetros: ninguno
+' Retorna   : Boolean — True si hay carpeta
+' ============================================
+Private Function AsegurarCarpeta() As Boolean
+
+  If m_AbrirProyecto.CarpetaProyectos() <> "" Then Return True
+  If Not m_AbrirProyecto.AsegurarCarpeta() Then Return False
+  Refrescar()
+  Return True
+
+End
+
+' ============================================
+' Función   : btnLocal_Click
+' Propósito : Abre un proyecto buscándolo en el disco: uno viejo, o uno que
+'             todavía no está en la base
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnLocal_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sRuta As String
+  Dim sMotivo As String
+
+  ' --- 2. DIÁLOGO ---
+  ' RC-GM-19: EL FILTRO ES COMODIDAD VISUAL Y NO VALIDACIÓN
+  Dialog.Title = "Abrir un proyecto de este equipo"
+  Dialog.Filter = ["l-*.md;r-*.md", "Proyectos (libros y revistas)"]
+  Dialog.AutoExt = False
+  ' CON LA BARRA FINAL: SIN ELLA, EL DIÁLOGO TOMA LA CARPETA POR UN ARCHIVO Y
+  ' ABRE LA DE ARRIBA
+  sRuta = m_AbrirProyecto.CarpetaProyectos()
+  If sRuta = "" Then sRuta = User.Home
+  Dialog.Path = sRuta & "/"
+  ' OpenFile DEVUELVE True AL CANCELAR
+  If Dialog.OpenFile() Then Return
+  sRuta = Dialog.Path
+
+  ' --- 3. EL NOMBRE, ANTES DE OFRECER MOVER LA CARPETA ---
+  sMotivo = m_FuncionesGenericas.MotivoNombreProyectoInvalido(File.Name(sRuta))
+  If sMotivo <> "" Then
+    m_Sonido.sonar("Error")
+    Message.Error("Ese archivo no es el principal de un proyecto:" & gb.NewLine & File.Name(sRuta) & gb.NewLine & gb.NewLine & sMotivo & gb.NewLine & gb.NewLine &
+      "Un libro se llama, por ejemplo, l-ALGO.md, y una revista, r-ALGO-V99-N01.md.")
+    Return
+  Endif
+
+  ' --- 4. SI ESTÁ AFUERA, SE OFRECE LLEVARLO A LA CARPETA ---
+  sRuta = m_AbrirProyecto.OfrecerMudanza(sRuta)
+  If sRuta = "" Then Return
+  Devolver(sRuta)
+
+End
+
+' ============================================
+' Función   : btnTraer_Click
+' Propósito : Trae de GitHub el proyecto elegido en la lista si no está en este
+'             equipo; si está, o no hay ninguno elegido, pregunta cuál
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnTraer_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim cFila As Collection
+  Dim sNombre As String
+
+  ' --- 2. ¿EL DE LA LISTA? ---
+  If lstProyectos.Key <> "" Then
+    cFila = $aLista[CInt(lstProyectos.Key)]
+    If cFila["activo"] Then
+      If m_AbrirProyecto.RutasDe(cFila["nombre"], $cIndice).Count = 0 Then sNombre = cFila["nombre"]
+    Endif
+  Endif
+  If sNombre = "" Then sNombre = m_AbrirProyecto.PedirNombre(True)
+  If sNombre = "" Then Return
+
+  ' --- 3. A TRAER ---
+  Traer(sNombre, False)
+
+End
+
+' ============================================
+' Función   : Traer
+' Propósito : Lanza engine/traer_proyecto.sh en segundo plano. El dueño lo
+'             comprueba el script: solo trae de la cuenta de la clave SSH
+' Parámetros: sNombre As String — nombre completo del .md
+'             bAbrir As Boolean — True: al terminar, abrirlo
+' Retorna   : nada
+' ============================================
+Private Sub Traer(sNombre As String, bAbrir As Boolean)
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aIdentidad As String[]
+  Dim aRutas As String[]
+
+  ' --- 2. VALIDACIÓN ---
+  If Not AsegurarCarpeta() Then Return
+  aRutas = m_AbrirProyecto.RutasDe(sNombre, $cIndice)
+  If aRutas.Count > 0 Then
+    m_Sonido.sonar("Info")
+    Message.Info(sNombre & " ya está en este equipo:" & gb.NewLine & aRutas[0])
+    Return
+  Endif
+  ' EL DE OTRA PERSONA VA POR TRABAJO COMPARTIDO, CON SU CLAVE (SC-122)
+  Select Case m_AbrirProyecto.EsAjeno(sNombre)
+    Case m_TrabajoCompartido.CONSULTA_ERROR
+      Return
+    Case m_TrabajoCompartido.CONSULTA_SI
+      m_Sonido.sonar("Info")
+      Message.Info("En " & sNombre & " usted es colaborador: el repositorio es del titular." & gb.NewLine & gb.NewLine &
+        "Bájelo con Archivo → Trabajo compartido.")
+      Return
+  End Select
+  aIdentidad = m_TrabajoCompartido.IdentidadGit(m_InicioCierre.IdUsuarioEnCurso)
+  If aIdentidad = Null Then Return
+
+  ' --- 3. LANZAMIENTO ---
+  ' CON Exec Y NO CON LA LANZADORA (SC-53): TODAVÍA NO HAY PROYECTO ABIERTO NI,
+  ' POR LO TANTO, SU TERMINAL. ES EL CASO DEL PRIMER CLON DE SC-122
+  $sTrayendo = sNombre
+  $bAbrirAlTraer = bAbrir
+  $sSalida = ""
+  lblLista.Text = "Trayendo " & sNombre & " de GitHub. Puede tardar varios minutos…"
+  Habilitar(False)
+  Try $hProc = Exec ["bash", m_InicioCierre.RutaRecursos() &/ "engine/traer_proyecto.sh", sNombre,
+    m_AbrirProyecto.CarpetaProyectos(), aIdentidad[0], aIdentidad[1]] For Read As "ProcTraer"
+  If Error Then
+    $sTrayendo = ""
+    Habilitar(True)
+    Refrescar()
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo iniciar la descarga:" & gb.NewLine & Error.Text)
+  Endif
+
+End
+
+' ============================================
+' Función   : Habilitar
+' Propósito : Prende o apaga los controles mientras se trae un proyecto
+' Parámetros: bSi As Boolean — True: prendidos
+' Retorna   : nada
+' ============================================
+Private Sub Habilitar(bSi As Boolean)
+
+  hbxModo.Enabled = bSi
+  hbxBuscar.Enabled = bSi
+  lstProyectos.Enabled = bSi
+  hbxPie.Enabled = bSi
+
+End
+
+' ============================================
+' Función   : ProcTraer_Read
+' Propósito : Lee la salida del script para que no se llene el canal
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ProcTraer_Read()
+
+  Dim sTrozo As String
+
+  Try sTrozo = Read #Last, -4096
+
+End
+
+' ============================================
+' Función   : ProcTraer_Error
+' Propósito : Junta los errores del script, para mostrarlos si falla. La firma
+'             con parámetro es la verificada en m_AuditarJats
+' Parámetros: sDatos As String — trozo de stderr
+' Retorna   : nada
+' ============================================
+Public Sub ProcTraer_Error(sDatos As String)
+
+  $sSalida &= sDatos
+
+End
+
+' ============================================
+' Función   : ProcTraer_Kill
+' Propósito : Al terminar: abre el proyecto traído, o dice por qué no se pudo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ProcTraer_Kill()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim iCodigo As Integer
+  Dim sNombre As String
+  Dim aRutas As String[]
+  Dim i As Integer
+
+  iCodigo = Last.Value
+  sNombre = $sTrayendo
+  $sTrayendo = ""
+  Habilitar(True)
+  Refrescar()
+
+  ' --- 2. NO SE PUDO ---
+  aRutas = m_AbrirProyecto.RutasDe(sNombre, $cIndice)
+  If iCodigo <> m_Lanzadora.SALIDA_OK Or aRutas.Count = 0 Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo traer " & sNombre & "." & gb.NewLine & gb.NewLine & Trim($sSalida))
+    Return
+  Endif
+
+  ' --- 3. ABRIR, O DEJARLO ELEGIDO EN LA LISTA ---
+  If $bAbrirAlTraer Then
+    Devolver(aRutas[0])
+    Return
+  Endif
+  For i = 0 To $aLista.Max
+    If $aLista[i]["nombre"] = sNombre Then lstProyectos.Key = CStr(i)
+  Next
+  m_Sonido.sonar("Question")
+  If Message.Question(sNombre & " quedó en:" & gb.NewLine & aRutas[0], "Abrir", "Más tarde") = 1 Then Devolver(aRutas[0])
+
+End
+
+' ============================================
+' Función   : btnSalir_Click
+' Propósito : Cierra sin abrir nada
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnSalir_Click()
+
+  If $sTrayendo <> "" Then Return
+  Cerrar(0)
+
+End

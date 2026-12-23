@@ -148,6 +148,22 @@ trabaja solo tiene que saber tres cosas:
 - **El servidor queda a su cargo:** contratarlo, configurar la VPN,
   mantenerlo actualizado y respaldarlo (sección 6).
 
+**La carpeta de proyectos.** En cada computadora, los proyectos van todos en
+una sola carpeta. gbpublisher la pide la primera vez que se usa «Abrir
+proyecto» y propone `~/00_proyectos`; puede llamarse de otra forma, estar en
+otro disco y tener subcarpetas. La ruta se guarda en
+`~/.gbpublisher/gbpublisher.conf`, porque es de cada computadora. La base
+guarda solo cuándo se abrió cada proyecto y en qué equipo: por eso los
+últimos proyectos son los mismos en todas.
+
+**Un proyecto no puede estar en Dropbox**, ni en Google Drive, Nextcloud u
+otra carpeta que se sincronice sola. Esos programas copian los archivos de
+`.git` uno por uno y en cualquier orden, y si las dos computadoras cambian
+algo pueden dañar la historia del proyecto. De una computadora a otra se va
+por GitHub: se empuja en una y se trae en la otra. gbpublisher no acepta una
+carpeta de proyectos dentro de Dropbox, y cuando abre un proyecto que está
+ahí ofrece moverlo.
+
 La base local de cada computadora no se pierde ni cambia: al iniciar sesión
 se elige con cuál trabajar.
 

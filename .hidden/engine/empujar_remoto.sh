@@ -13,7 +13,9 @@
 #                  o «-» si Gambas no tiene el usuario. Solo se usa si el
 #                  proyecto todavía no tiene «origin»
 #   integracion    «si» o «no»: si el proyecto usa la integración con GitHub
-#                  Actions. La decide Gambas, que lee la base (SC-13)
+#                  Actions. La decide Gambas, que lee la base (SC-13). Desde el
+#                  23/12/2026 solo se valida: el apartado 7 mira el remoto en
+#                  los dos casos. Se conserva para no cambiar a quien lo llama
 #   mensaje        el mensaje del commit
 #
 # QUÉ HACE
@@ -21,6 +23,11 @@
 #   terminal con Input() sin recibir el resultado (deuda de SC-13). El JSON de
 #   la integración lo escribe Gambas ANTES de lanzar este script, porque sale
 #   de la base. El commit lo hace commit_local.sh, anidado (apartado 8).
+#
+# NUNCA PISA LO DE OTRO EQUIPO
+#   Si el remoto tiene cambios que esta carpeta no tiene, no commitea ni
+#   empuja (apartado 7). La excepción es .github-ids.json, que lo escribe el
+#   Action.
 #
 # SOLO SSH (decisión de Alberto, 21/11/2026)
 #   Un remoto que no es SSH no se corrige: el script se detiene y muestra el
@@ -130,19 +137,68 @@ if [[ "$RAMA_ACTUAL" != "$RAMA" ]]; then
     tenue "Rama renombrada a $RAMA"
 fi
 
-# --- 7. INTEGRACIÓN: SINCRONIZAR CON LOS COMMITS DEL ACTION ---
-# fetch DESCARGA LOS COMMITS DEL ACTION (INCLUIDO .github-ids.json); reset
-# --mixed MUEVE HEAD AL REMOTO CONSERVANDO EL DIRECTORIO DE TRABAJO. EL
-# COMMIT QUEDA ENCIMA DEL REMOTO Y EL push ES FAST-FORWARD. SI EL REMOTO
-# TODAVÍA NO TIENE LA RAMA (PRIMER EMPUJE), NO HAY CON QUÉ SINCRONIZAR
-if [[ "$INTEGRACION" == "si" ]]; then
-    paso "Sincronización con el remoto (integración con GitHub)"
-    if git ls-remote --exit-code --heads origin "$RAMA" >/dev/null 2>&1; then
-        git fetch origin || morir "No se pudo descargar el remoto"
-        git reset --mixed "origin/$RAMA" >/dev/null || morir "No se pudo sincronizar con origin/$RAMA"
-        ok "Sincronizado con origin/$RAMA"
+# --- 7. LO QUE EL REMOTO TIENE Y ESTA CARPETA NO ---
+# HASTA EL 23/12/2026, CON INTEGRACIÓN, ACÁ HABÍA UN reset --mixed AL REMOTO SIN
+# MIRAR QUÉ TRAÍA: SI OTRO EQUIPO HABÍA EMPUJADO, EL COMMIT SIGUIENTE BORRABA SU
+# TRABAJO DEL REMOTO Y EL EMPUJE SALÍA BIEN. TAMBIÉN APLASTABA LOS COMMITS SIN
+# EMPUJAR, CON EL AUTOR DE LAS ENTREGAS ACEPTADAS (SC-122). AHORA SE MIRA PRIMERO:
+#   solo cambió .github-ids.json   es el Action: se incorpora solo
+#   cambió cualquier otra cosa     es trabajo de otro equipo: NO SE EMPUJA
+# VALE CON Y SIN INTEGRACIÓN: SIN ELLA, GitHub YA RECHAZABA EL EMPUJE, PERO
+# DESPUÉS DE HACER EL COMMIT Y SIN DECIR POR QUÉ
+paso "Comparación con el remoto"
+git ls-remote --exit-code --heads origin "$RAMA" >/dev/null
+CODIGO_REMOTO=$?
+# ls-remote --exit-code SALE CON 2 SI EL REMOTO RESPONDE Y NO TIENE LA RAMA
+if (( CODIGO_REMOTO == 2 )); then
+    tenue "El remoto todavía no tiene la rama $RAMA: primer empuje"
+elif (( CODIGO_REMOTO != 0 )); then
+    morir "No se pudo leer el repositorio remoto. El motivo está arriba"
+else
+    git fetch origin || morir "No se pudo descargar el remoto"
+    REMOTO="origin/$RAMA"
+    git rev-parse -q --verify HEAD >/dev/null \
+        || morir "El repositorio remoto ya tiene contenido y esta carpeta no viene de él. No se empujó ni se cambió nada"
+    BASE=$(git merge-base HEAD "$REMOTO") \
+        || morir "El repositorio remoto y esta carpeta no tienen una historia en común. No se empujó ni se cambió nada"
+
+    if [[ "$BASE" == "$(git rev-parse "$REMOTO")" ]]; then
+        ok "Esta carpeta tiene todo lo del remoto"
     else
-        tenue "El remoto todavía no tiene la rama $RAMA: primer empuje"
+        # 7.1 LO QUE CAMBIÓ EN EL REMOTO, SIN CONTAR EL ARCHIVO DEL ACTION
+        # LA LISTA SALE DE LOS COMMITS Y NO DEL DIFF DE PUNTAS: UN CAMBIO DE
+        # OTRO EQUIPO QUE DESPUÉS SE DESHIZO TAMBIÉN ES TRABAJO QUE FALTA VER
+        mapfile -t AJENOS < <(git -c core.quotePath=false log -m --format= --name-only "$BASE..$REMOTO" \
+            | sed '/^$/d' | sort -u | grep -vxF '.github-ids.json')
+        if (( ${#AJENOS[@]} > 0 )); then
+            aviso "El remoto tiene cambios que esta carpeta no tiene:"
+            for ARCHIVO in "${AJENOS[@]:0:10}"; do tenue "$ARCHIVO"; done
+            (( ${#AJENOS[@]} > 10 )) && tenue "… y $(( ${#AJENOS[@]} - 10 )) más"
+            morir "Se empujó desde otro equipo y esta carpeta está atrasada. No se empujó ni se cambió nada: primero hay que traer esos cambios"
+        fi
+
+        # 7.2 SOLO EL ACTION: SE INCORPORA SIN TOCAR LA CARPETA DE TRABAJO
+        if [[ "$BASE" != "$(git rev-parse HEAD)" ]]; then
+            # HAY COMMITS SIN EMPUJAR: SE CONSERVAN, CON SU AUTOR. UN COMMIT DE
+            # UNIÓN CON EL ÁRBOL DE HEAD Y EL .github-ids.json DEL REMOTO
+            INDICE="$(git rev-parse --git-dir)/gbp-indice-empuje"
+            rm -f "$INDICE"
+            trap 'rm -f "$INDICE"' EXIT
+            GIT_INDEX_FILE="$INDICE" git read-tree HEAD || morir "No se pudo preparar la unión con el remoto"
+            BLOB=$(git rev-parse -q --verify "$REMOTO:.github-ids.json") || BLOB=""
+            if [[ -n "$BLOB" ]]; then
+                GIT_INDEX_FILE="$INDICE" git update-index --add --cacheinfo "100644,$BLOB,.github-ids.json" \
+                    || morir "No se pudo preparar la unión con el remoto"
+            fi
+            ARBOL=$(GIT_INDEX_FILE="$INDICE" git write-tree) || morir "No se pudo preparar la unión con el remoto"
+            UNION=$(git commit-tree "$ARBOL" -p HEAD -p "$REMOTO" -m "Unión con el seguimiento de GitHub") \
+                || morir "No se pudo unir con el remoto"
+        else
+            UNION="$REMOTO"
+        fi
+        # --mixed: MUEVE HEAD, NO TOCA NINGÚN ARCHIVO DE LA CARPETA
+        git reset -q --mixed "$UNION" || morir "No se pudo sincronizar con $REMOTO"
+        ok "Incorporado el seguimiento de GitHub"
     fi
 fi
 

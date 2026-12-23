@@ -697,17 +697,38 @@ Public Sub menuSalir_Click()
 
 End
 
-Public Sub menuAbrirRevista_Click()
+' ============================================
+' Función   : menuAbrirProyecto_Click
+' Propósito : La única entrada para abrir un proyecto, completo o parcial, de
+'             libro o de revista: FAbrirProyecto elige y acá se abre
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub menuAbrirProyecto_Click()
 
-  TipoProyectoActual = m_Constantes.TIPO_REVISTA_MD
-  AbrirProyecto(m_Constantes.TIPO_REVISTA_MD)
+  ' --- 1. ELECCIÓN ---
+  ' EL FORMULARIO NO CAMBIA NADA DEL PROYECTO ABIERTO. LO ELEGIDO VUELVE POR
+  ' m_AbrirProyecto (RC-GM-13)
+  m_Sonido.sonar("Info")
+  If FAbrirProyecto.ShowModal() <> 1 Then Return
 
-End
+  ' --- 2. GUARD: CAMBIOS SIN GUARDAR EN EL PROYECTO PREVIO (SC-06) ---
+  ' DESPUÉS DE ELEGIR Y ANTES DE TOCAR NADA: SALIR DEL FORMULARIO SIN ABRIR NO
+  ' TIENE QUE PREGUNTAR NI DAR POR DESCARTADOS LOS CAMBIOS
+  If Not ConfirmarDescartarCambios() Then
+    If m_AbrirProyecto.ElegidoNuevo Then m_AbrirProyecto.DescartarNuevo(m_AbrirProyecto.ElegidoRuta)
+    Return
+  Endif
 
-Public Sub menuAbrirLibroMD_Click()
+  ' --- 3. APERTURA ---
+  If m_AbrirProyecto.ElegidoModo = m_AbrirProyecto.MODO_PARCIAL Then
+    m_AbrirProyecto.AbrirParcial(m_AbrirProyecto.ElegidoId)
+    Return
+  Endif
+  If AbrirProyecto(m_AbrirProyecto.ElegidoRuta) Then Return
 
-  TipoProyectoActual = m_Constantes.TIPO_LIBRO_MD
-  AbrirProyecto(m_Constantes.TIPO_LIBRO_MD)
+  ' UN PROYECTO NUEVO QUE NO LLEGÓ A REGISTRARSE NO DEJA SU CARPETA
+  If m_AbrirProyecto.ElegidoNuevo Then m_AbrirProyecto.DescartarNuevo(m_AbrirProyecto.ElegidoRuta)
 
 End
 
@@ -732,7 +753,7 @@ End
 '             embebida. Reintenta Kill hasta 20 veces con pausas de 50 ms,
 '             avisa si no lo logra y anula siempre la referencia.
 '             Reemplaza las cuatro copias que existían en FMain,
-'             m_ConexionBD, m_InicioCierre y FProyectosParcial.
+'             m_ConexionBD, m_InicioCierre y m_AbrirProyecto.AbrirParcial.
 ' Parámetros: (ninguno)
 ' Retorna   : nada
 ' ============================================
@@ -1624,12 +1645,6 @@ Public Sub ButtonLogin_Click()
 
   m_Sonido.sonar("Info")
   FLogin.ShowModal()
-
-End
-
-Public Sub MenuProyectoParcial_Click()
-
-  AbrirFormularioModoMedia()
 
 End
 
@@ -3363,7 +3378,7 @@ End
 ' Función   : HabilitarSiglas
 ' Propósito : Prende el botón de siglas solo con un libro abierto. Lo llaman
 '             AbrirProyectoMD (12), m_InicioCierre.ResetearEstadoDeProyecto y
-'             FProyectosParcial (6.B), después de fijar EsLibroEnCurso
+'             m_AbrirProyecto.AbrirParcial (6.B), después de fijar EsLibroEnCurso
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -4130,103 +4145,32 @@ Public Function ConfirmarDescartarCambios() As Boolean
 End
 
 ' ============================================
-' Función   : AbrirFormularioModoMedia
-' Propósito : Punto de entrada al modo parcial (solo BBDD, sin editor).
-'             Antes de abrir el formulario de selección de proyecto parcial,
-'             verifica que no haya cambios sin guardar en el proyecto actual.
-' Parámetros: (ninguno)
-' Retorna   : (Sub, sin retorno)
-' ============================================
-Public Sub AbrirFormularioModoMedia()
-
-  Dim rs As Result
-  Dim sSQL As String
-  Dim iCantidadProyectos As Integer
-
-  ' --- 1. GUARD: CAMBIOS SIN GUARDAR EN EL PROYECTO PREVIO ---
-  ' SE EVALÚA ANTES DE TOCAR NADA. SI EL USUARIO CANCELA, EL FLUJO ABORTA
-  ' SIN ABRIR NI EL FORMULARIO DE SELECCIÓN NI HACER CONSULTAS A BD
-  If Not ConfirmarDescartarCambios() Then Return
-
-  ' --- 2. VERIFICAR QUE EXISTEN PROYECTOS ACTIVOS EN BD ---
-  sSQL = "SELECT COUNT(*) AS total FROM proyectos WHERE activo = 1"
-  Try rs = m_ConexionBD.mConn.Exec(sSQL)
-  If Error Then
-    m_Sonido.sonar("Error")
-    Message.Error("No se pudo consultar la base de datos:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
-    Return
-  Endif
-
-  iCantidadProyectos = rs["total"]
-  If iCantidadProyectos = 0 Then
-    m_Sonido.sonar("Warning")
-    Message.Warning("No hay proyectos activos para abrir en modo parcial.")
-    Return
-  Endif
-
-  ' --- 3. ABRIR EL FORMULARIO DE SELECCIÓN DE PROYECTO PARCIAL ---
-  FProyectosParcial.ShowModal()
-
-End
-
-' ============================================
 ' Función   : AbrirProyecto
-' Propósito : Punto de entrada único para abrir un proyecto desde el menú.
-'             Verifica cambios sin guardar del proyecto previo, configura el
-'             diálogo según el tipo, y delega la carga al handler específico.
-' Parámetros: nTipoProyecto As Integer — uno de m_Constantes.TIPO_*
-' Retorna   : (Sub, sin retorno)
+' Propósito : Abre en modo completo el proyecto elegido en FAbrirProyecto y
+'             prepara las pestañas. El aviso de cambios sin guardar (SC-06) ya
+'             lo hizo menuAbrirProyecto_Click
+' Parámetros: sRuta As String — ruta absoluta del .md principal
+' Retorna   : Boolean — True si quedó abierto; False si se abortó (ya avisado)
 ' ============================================
-Public Sub AbrirProyecto(nTipoProyecto As Integer)
+Public Function AbrirProyecto(sRuta As String) As Boolean
 
-  ' --- 1. GUARD: CAMBIOS SIN GUARDAR EN EL PROYECTO PREVIO ---
-  ' SE VERIFICA ANTES DE TODO LO DEMÁS PARA QUE LA PREGUNTA APAREZCA
-  ' EN EL CONTEXTO CORRECTO (PROYECTO ANTERIOR, NO EL NUEVO)
-  If Not ConfirmarDescartarCambios() Then Return
-
-  ' --- 2. CONFIGURAR EL DIÁLOGO SEGÚN EL TIPO DE PROYECTO ---
-  ' RC-GM-19: EL FILTRO ES COMODIDAD VISUAL Y NO VALIDACIÓN. EN Qt5 ES
-  ' CASE-INSENSITIVE, ASÍ QUE l-*.md LISTA TAMBIÉN l-LIBRO.MD.
-  Select Case nTipoProyecto
-    Case m_Constantes.TIPO_REVISTA_MD
-      Dialog.Title = "Abrir proyecto en Markdown"
-      Dialog.Filter = ["r-*.md", "Markdown"]
-    Case m_Constantes.TIPO_LIBRO_MD
-      Dialog.Title = "Abrir libro (Markdown)"
-      Dialog.Filter = ["l-*.md", "Libro en Markdown"]
-    Case Else
-      m_Sonido.sonar("Error")
-      Message.Error("Tipo de proyecto no contemplado: " & CStr(nTipoProyecto))
-      Return
-  End Select
-
-  m_Sonido.sonar("Info")
-  Dialog.AutoExt = False
-  Dialog.Path = User.Home
-
-  ' --- 3. MOSTRAR EL DIÁLOGO Y MANEJAR CANCELACIÓN ---
-  ' Dialog.OpenFile RETORNA True CUANDO EL USUARIO CANCELA
-  If Dialog.OpenFile() Then Return
-
-  ' --- 4. GUARDAR EL TIPO ELEGIDO PARA QUE OTRAS RUTINAS LO USEN ---
-  TipoProyectoActual = nTipoProyecto
-
-  ' --- 5. ACTIVAR LA BANDERA DE APERTURA EN CURSO ---
+  ' --- 1. ACTIVAR LA BANDERA DE APERTURA EN CURSO ---
   ' EVITA QUE EL Click DE cmbArticulosRevista DISPARE OTRA VEZ EL GUARD
   ' CUANDO CargarListaArticulosMD ASIGNE EL Index DEL COMBOBOX
   bAbriendoProyecto = True
 
-  ' --- 6. DELEGAR LA CARGA AL HANDLER ESPECÍFICO DEL TIPO ---
+  ' --- 2. CARGAR EL PROYECTO ---
   ' SI LA APERTURA ABORTÓ, SE SALE SIN TOCAR NADA DE LA UI: EL USUARIO SIGUE
   ' EN SU PROYECTO ANTERIOR Y LOS PANELES DEBEN SEGUIR DESCRIBIÉNDOLO.
-  ' bAbriendoProyecto SE APAGA ACÁ PORQUE ESTE Return SALTEA EL APARTADO 8:
+  ' bAbriendoProyecto SE APAGA ACÁ PORQUE ESTE Return SALTEA EL APARTADO 5:
   ' SI QUEDARA EN True, EL PRÓXIMO cmbArticulosRevista_Click SUPRIMIRÍA EL
   ' GUARD DE CAMBIOS SIN GUARDAR Y EL USUARIO PERDERÍA TRABAJO SIN AVISO
-  If Not AbrirProyectoMD(nTipoProyecto) Then
+  If Not AbrirProyectoMD(sRuta) Then
     bAbriendoProyecto = False
-    Return
+    Return False
   Endif
 
+  ' --- 3. LAS PESTAÑAS Y LAS HERRAMIENTAS ---
   m_Shortcodes.InicializarTabShortcodes(cmbShortcodes, lbDefiniciones, txtAyudaShortcode)
   m_BuscarRegex.InicializarTabRegex()
   m_RegexResultados.InicializarTab()
@@ -4238,7 +4182,7 @@ Public Sub AbrirProyecto(nTipoProyecto As Integer)
   ' PREVIA LAS OCULTÓ
   MostrarHerramientasDelEditor(True)
 
-  ' --- 7. COPIA DE RECURSOS LaTeX (SOLO LIBROS) ---
+  ' --- 4. COPIA DE RECURSOS LaTeX (SOLO LIBROS) ---
   ' LA SALIDA PDF DE REVISTAS NO SALE DE LA APP Y NO NECESITA LOS PREÁMBULOS
   ' EN LA CARPETA DEL PROYECTO.
   ' SE COPIA TAMBIÉN AL GENERAR EL main.tex, PORQUE UNA ACTUALIZACIÓN DE
@@ -4247,7 +4191,7 @@ Public Sub AbrirProyecto(nTipoProyecto As Integer)
   ' VIEJA PERO CONSISTENTE.
   ' NO SE ABORTA SI FALLA: EL PROYECTO SE ABRE IGUAL Y EL PROBLEMA SE DETECTA
   ' AL GENERAR, QUE ES DONDE IMPORTA.
-  If nTipoProyecto = m_Constantes.TIPO_LIBRO_MD Then
+  If TipoProyectoActual = m_Constantes.TIPO_LIBRO_MD Then
     m_InicioCierre.CopiarRecursosLatex(m_InicioCierre.RutaProyectoEnCurso &/ "latex", True)
   Endif
 
@@ -4257,8 +4201,16 @@ Public Sub AbrirProyecto(nTipoProyecto As Integer)
   ' --- REFRESCAMOS EL COMBOBOX ---
   cmbArticulosRevista.Refresh
 
-  ' --- 8. DESACTIVAR LA BANDERA AL TERMINAR LA APERTURA ---
+  ' --- 5. DESACTIVAR LA BANDERA AL TERMINAR LA APERTURA ---
   bAbriendoProyecto = False
+
+  ' --- 6. ANOTAR EL ACCESO, PARA LA LISTA DE ÚLTIMOS PROYECTOS ---
+  ' LA FECHA EN LA BASE; EL LUGAR, SOLO SI ESTÁ FUERA DE LA CARPETA DE
+  ' PROYECTOS, EN ESTE EQUIPO (SC-82)
+  m_AbrirProyecto.RegistrarAcceso(m_InicioCierre.IdProyectoEnCurso)
+  m_AbrirProyecto.AnotarLugar(sRuta)
+
+  Return True
 
 End
 
@@ -4823,9 +4775,8 @@ End
 '             Centraliza el flujo común y despacha por tipo en los pocos puntos
 '             donde el comportamiento difiere (IDs, metadatos, lista de
 '             artículos, menú de salidas, configuración de botones).
-' Parámetros: iTipoEsperado As Integer — m_Constantes.TIPO_REVISTA_MD o
-'             m_Constantes.TIPO_LIBRO_MD; valida que el archivo elegido
-'             coincida con el tipo que disparó el menú.
+' Parámetros: sRutaSeleccionada As String — ruta absoluta del .md principal.
+'             El tipo sale del nombre (l- o r-).
 ' Retorna   : Boolean — True si el proyecto quedó efectivamente abierto y
 '             cargado en el editor; False si la apertura abortó por cualquier
 '             motivo (nomenclatura, tipo, BD, lock, archivo ilegible). EL
@@ -4870,7 +4821,7 @@ End
 ' 7. RENUMERACIÓN: EL VIEJO 7 (VERIFICAR EN BD) ES AHORA EL 6, Y EL VIEJO 6
 '    (LIBERAR PREVIO) ES AHORA EL 7. DEL 8 EN ADELANTE LA NUMERACIÓN NO CAMBIA.
 ' ============================================
-Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
+Public Sub AbrirProyectoMD(sRutaSeleccionada As String) As Boolean
 
   Dim iTipoSeleccionado As Integer
   Dim sProyectoPrevio As String
@@ -4879,14 +4830,12 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   Dim rLast As Result
   Dim nuevoID As Integer
   Dim sContenidoArchivo As String
-  Dim sRutaSeleccionada As String
   Dim sMotivoInvalido As String
   Dim sNombreProyectoNuevo As String
   Dim sArchivoBiblio As String
   Dim iColaborador As Integer
 
-  ' --- 1. CAPTURAR LA RUTA ELEGIDA EN EL DIÁLOGO ---
-  sRutaSeleccionada = Dialog.Path
+  ' --- 1. VALIDAR LA ENTRADA ---
   If sRutaSeleccionada = "" Then Return False
 
   ' --- 2. CAPTURAR EL PROYECTO PREVIO ---
@@ -4931,15 +4880,14 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
       iTipoSeleccionado = m_Constantes.TIPO_REVISTA_MD
   End Select
 
-  ' --- 5. VERIFICAR QUE EL TIPO DETECTADO COINCIDE CON EL ESPERADO ---
-  ' SI EL USUARIO ENTRÓ POR "ABRIR REVISTA" Y ELIGIÓ UN l-*.md, AVISAR Y ABORTAR
-  If iTipoSeleccionado <> iTipoEsperado Then
+  ' --- 5. SIN TIPO NO SE SIGUE ---
+  ' EL TIPO SALE SOLO DEL NOMBRE: YA NO SE ELIGE ANTES EN EL MENÚ
+  If iTipoSeleccionado = -1 Then
     m_Sonido.sonar("Error")
-    Message.Error("El archivo elegido no corresponde al tipo de proyecto solicitado." & gb.NewLine &
-      "Se esperaba: " & ObtenerDescripcionTipo(iTipoEsperado) & gb.NewLine &
-      "Se encontró: " & ObtenerDescripcionTipo(iTipoSeleccionado))
+    Message.Error("No se pudo determinar si es un libro o una revista:" & gb.NewLine & sNombreProyectoNuevo)
     Return False
   Endif
+
   ' --- 6. BUSCAR EL NUEVO PROYECTO EN BD O CREAR REGISTRO NUEVO ---
   ' TODA LA VERIFICACIÓN DEL PROYECTO NUEVO OCURRE ANTES DE TOCAR NADA DEL
   ' PROYECTO ANTERIOR: SI ALGO ACÁ ABORTA, EL USUARIO SE QUEDA EXACTAMENTE
@@ -5140,6 +5088,9 @@ Public Sub AbrirProyectoMD(iTipoEsperado As Integer) As Boolean
   m_InicioCierre.NombreProyectoEnCurso = sNombreProyectoNuevo
   m_InicioCierre.RutaProyectoEnCurso = File.Dir(sRutaSeleccionada)
   m_InicioCierre.IdProyectoEnCurso = nuevoID
+  ' RECIÉN ACÁ: ANTES SE FIJABA AL ELEGIR EN EL MENÚ, Y UNA APERTURA ABORTADA
+  ' DEJABA EL TIPO EQUIVOCADO PARA EL PROYECTO QUE SEGUÍA ABIERTO
+  TipoProyectoActual = iTipoSeleccionado
   ' DESPUÉS DEL RESET, QUE LO APAGA (SC-122)
   m_InicioCierre.ColaboradorEnCurso = (iColaborador = m_TrabajoCompartido.CONSULTA_SI)
   If m_InicioCierre.ColaboradorEnCurso Then

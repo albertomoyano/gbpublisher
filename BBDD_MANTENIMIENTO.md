@@ -396,6 +396,16 @@ cambia ningún dato. Va junto con la aplicación nueva, en todos los puestos:
 `libros_md` pasa de 84 a 85 columnas. La vuelta atrás borra la columna; el
 script muestra el comando.
 
+**2.15.0.** Crea `proyecto_equipo`: cuándo abrió cada usuario cada proyecto,
+y en qué equipo. Con ella, la ventana «Abrir proyecto» muestra los mismos
+últimos diez en todas las computadoras de una persona. No guarda rutas:
+dónde está la carpeta es de cada equipo. Tres de sus columnas
+(`commit_empujado`, `sin_empujar` y `sin_empujar_desde`) quedan listas para
+avisar que en otra computadora hay trabajo sin empujar. No toca ninguna tabla
+existente. Se aplica **antes** de instalar la aplicación nueva, también en el
+servidor si lo hay: la anterior ignora la tabla que sobra y la nueva no abre
+una base sin ella. La vuelta atrás borra la tabla y pierde solo esas fechas.
+
 ---
 
 ## 4. Cuándo conviene rebasear
