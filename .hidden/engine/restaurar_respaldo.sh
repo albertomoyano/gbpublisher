@@ -34,7 +34,8 @@
 #   6. Borra la base y la crea de nuevo, con su juego de caracteres: cargar
 #      encima no borraría lo creado después del volcado (GV-169). Los permisos
 #      de app_user y de la cuenta de gbWeb están en mysql.db y no se pierden.
-#   7. Carga el volcado y repone lo guardado en el paso 5.
+#   7. Carga el volcado y repone lo guardado en el paso 5. Mientras tanto MySQL
+#      acepta paquetes más grandes; al salir vuelve a su tope (subir_tope).
 #   8. Verifica: el nivel de esquema es el del volcado y los disparadores son
 #      los de antes.
 #
@@ -84,13 +85,20 @@ SELLO="$(date '+%Y%m%d-%H%M%S')"
 PREVIO="$DIR_RESPALDOS/gbpublisher-antes-de-restaurar-$SELLO.sql"
 PROGRAMABLES="$DIR_RESPALDOS/gbpublisher-disparadores-$SELLO.sql"
 
-# AL SALIR, POR DONDE SEA, LOS RESPALDOS QUEDAN A NOMBRE DE ESE USUARIO
-entregar_respaldos() {
+# EL TOPE DE PAQUETE DEL SERVIDOR ANTES DE SUBIRLO. VACÍO: NO SE CAMBIÓ
+TOPE_ANTERIOR=""
+
+# AL SALIR, POR DONDE SEA, LOS RESPALDOS QUEDAN A NOMBRE DE ESE USUARIO Y EL
+# TOPE DE PAQUETE VUELVE A SU VALOR
+al_salir() {
+    if [[ -n "$TOPE_ANTERIOR" ]]; then
+        mysql -e "SET GLOBAL max_allowed_packet=$TOPE_ANTERIOR;" || true
+    fi
     if [[ -n "$USUARIO" && "$(id -u)" -eq 0 && -d "$DIR_RESPALDOS" ]]; then
         chown -R "$USUARIO:" "$DIR_RESPALDOS" 2>/dev/null || true
     fi
 }
-trap entregar_respaldos EXIT
+trap al_salir EXIT
 
 # ============================================================================
 # FUNCIONES
@@ -155,6 +163,33 @@ recrear_base() {
 }
 
 # ============================================================================
+# Función   : cargar
+# Propósito : Carga un archivo SQL en la base. --max-allowed-packet: EL TOPE
+#             DEL CLIENTE; EL DEL SERVIDOR LO SUBE subir_tope
+# Parámetros: $1 el archivo
+# ============================================================================
+cargar() {
+    mysql --default-character-set=utf8mb4 --max-allowed-packet=1G "$BASE" < "$1"
+}
+
+# ============================================================================
+# Función   : subir_tope
+# Propósito : Una entrega del trabajo compartido (hasta 60 MB) ocupa en el
+#             volcado un 20 % más que en la base: una de 58 MB pasa los 64 MB
+#             que MySQL acepta y la carga falla (medido el 22/12/2026, MySQL
+#             8.0.46). Sube el tope a 256 MB hasta que el script termine; lo
+#             repone al_salir
+# ============================================================================
+subir_tope() {
+    local actual
+    actual="$(sql "SELECT @@GLOBAL.max_allowed_packet;")"
+    [[ "$actual" =~ ^[0-9]+$ ]] || return 1
+    (( actual < 268435456 )) || return 0
+    sql "SET GLOBAL max_allowed_packet=268435456;" || return 1
+    TOPE_ANTERIOR="$actual"
+}
+
+# ============================================================================
 # Función   : volver_al_previo
 # Propósito : Después de un fallo con la base ya borrada: la recrea desde el
 #             respaldo del paso 4 y muere diciendo qué pasó.
@@ -163,7 +198,7 @@ recrear_base() {
 volver_al_previo() {
     aviso "$1"
     paso "Volviendo al estado anterior"
-    if recrear_base && mysql --default-character-set=utf8mb4 "$BASE" < "$PREVIO"; then
+    if recrear_base && cargar "$PREVIO"; then
         morir "$1 La base volvió al estado anterior a la restauración ($PREVIO)."
     fi
     morir "$1 Y NO SE PUDO VOLVER al estado anterior. El respaldo completo está en $PREVIO: cárguelo a mano con «sudo mysql $BASE < $PREVIO» (BBDD_LEEME.md §3.5)."
@@ -227,7 +262,7 @@ ok "Ninguna"
 paso "Respaldo del estado actual"
 mkdir -p "$DIR_RESPALDOS" || morir "No se pudo crear $DIR_RESPALDOS. No se tocó nada."
 if ! mysqldump --single-transaction --routines --triggers --events \
-        --default-character-set=utf8mb4 "$BASE" > "$PREVIO" \
+        --max-allowed-packet=1G --default-character-set=utf8mb4 "$BASE" > "$PREVIO" \
         || [[ "$(tail -c 200 "$PREVIO")" != *"Dump completed"* ]]; then
     morir "El respaldo del estado actual falló o quedó incompleto ($PREVIO). No se tocó nada."
 fi
@@ -246,12 +281,13 @@ ok "Disparadores, rutinas y eventos: $(echo "$ANTES" | grep -c . )"
 paso "Restauración"
 JUEGO="$(sql "SELECT DEFAULT_CHARACTER_SET_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='$BASE';")"
 COTEJO="$(sql "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='$BASE';")"
+subir_tope || morir "No se pudo preparar MySQL para la carga. No se tocó nada."
 recrear_base || morir "No se pudo borrar la base (¿alguien la está usando?). La base quedó como estaba."
 ok "Base vacía ($JUEGO, $COTEJO)"
 
-mysql --default-character-set=utf8mb4 "$BASE" < "$VOLCADO" || volver_al_previo "La carga del volcado falló."
+cargar "$VOLCADO" || volver_al_previo "La carga del volcado falló."
 ok "Volcado cargado"
-mysql --default-character-set=utf8mb4 "$BASE" < "$PROGRAMABLES" || volver_al_previo "No se pudieron reponer los disparadores."
+cargar "$PROGRAMABLES" || volver_al_previo "No se pudieron reponer los disparadores."
 ok "Disparadores, rutinas y eventos repuestos"
 
 # --- 8. VERIFICACIÓN ---

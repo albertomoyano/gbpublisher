@@ -36,6 +36,10 @@ Public Const ARCHIVO_CONEXION As String = ".gbpublisher/conexion.conf"
 ' LOCAL NO LO TIENE Y EL INSTALADOR NO LO CONOCE
 Public Const PREFIJO_CONEXION_SERVIDOR As String = ".gbpublisher/conexion-"
 
+' EL ESQUEMA QUE USA ESTA VERSIÓN: EL actualizar-esquema-X.Y.Z.sh MÁS ALTO. SE
+' CAMBIA JUNTO CON ObtenerEsquemaEsperado; publicar.sh FRENA SI NO COINCIDEN
+Public Const ESQUEMA_ESPERADO As String = "2.14.0"
+
 ' --- PLAZOS DE UNA CONEXIÓN POR RED, EN SEGUNDOS ---
 ' SIN PLAZO DE LECTURA, UNA CONSULTA CON LA RED CORTADA CONGELA LA VENTANA
 ' HASTA QUE VUELVA (GV-110; VISTO EN MINT, 22/12/2026: MÁS DE 5 MINUTOS)
@@ -577,6 +581,117 @@ Private Function ObtenerEsquemaEsperado() As Collection
   Return hEsquema
 
 End Function
+
+' ============================================
+' Función   : NivelEsquemaBD
+' Propósito : La versión del esquema de la base: la más alta que registra
+'             esquema_version (baseline-X.Y.Z o actualizacion-X.Y.Z)
+' Parámetros: (ninguno)
+' Retorna   : String — X.Y.Z; cadena vacía si no se pudo leer
+' ============================================
+Public Function NivelEsquemaBD() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim rParches As Result
+  Dim sParche As String
+  Dim sVersion As String
+  Dim sNivel As String = ""
+  Dim iGuion As Integer
+
+  ' --- 2. LOS PASOS REGISTRADOS ---
+  Try rParches = mConn.Exec("SELECT parche FROM esquema_version")
+  If Error Then Return ""
+
+  ' --- 3. EL MÁS ALTO, POR PARTES NUMÉRICAS (2.10.0 ES MAYOR QUE 2.9.0) ---
+  For Each rParches
+    sParche = rParches["parche"]
+    iGuion = RInStr(sParche, "-")
+    If iGuion = 0 Then Continue
+    sVersion = Mid$(sParche, iGuion + 1)
+    If sNivel = "" Then
+      sNivel = sVersion
+    Else If m_Version.CompararVersiones(sVersion, sNivel) > 0 Then
+      sNivel = sVersion
+    Endif
+  Next
+
+  ' --- 4. RETORNO ---
+  Return sNivel
+
+End
+
+' ============================================
+' Función   : RevisarEsquema
+' Propósito : Si esta versión de gbpublisher puede trabajar con la base, y si
+'             no, qué tiene que hacer la persona: poner al día este equipo o
+'             la base. La llama FLogin después de conectarse
+' Parámetros: (ninguno)
+' Retorna   : String — el aviso; cadena vacía si se puede entrar
+' Nota      : DECIDEN LAS COLUMNAS, COMO HASTA AHORA; LA VERSIÓN SOLO DICE QUÉ
+'             LADO ESTÁ ATRASADO. HAY ACTUALIZACIONES QUE VAN ANTES QUE LA
+'             APLICACIÓN Y OTRAS DESPUÉS (SC-22): CON LAS MISMAS COLUMNAS SE
+'             ENTRA, Y AvisoEsquema ADVIERTE SI LA BASE ESTÁ ATRASADA
+' ============================================
+Public Function RevisarEsquema() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sErrores As String
+  Dim sNivel As String
+  Dim iCompara As Integer = 0
+  Dim sAviso As String
+
+  ' --- 2. LAS COLUMNAS, Y SI NO COINCIDEN, LA VERSIÓN REGISTRADA ---
+  sErrores = ValidarEsquemaBD()
+  If sErrores = "" Then Return ""
+  sNivel = NivelEsquemaBD()
+  If sNivel <> "" Then iCompara = m_Version.CompararVersiones(sNivel, ESQUEMA_ESPERADO)
+
+  ' --- 3. LA BASE ES MÁS NUEVA: FALTA ACTUALIZAR ESTE EQUIPO ---
+  If iCompara > 0 Then
+    Return "La base de datos ya está actualizada y este equipo tiene una versión anterior de gbpublisher." &
+      gb.NewLine & gb.NewLine & "Instale en este equipo la versión nueva de gbpublisher y vuelva a entrar."
+  Endif
+
+  ' --- 4. LA BASE ES MÁS VIEJA: FALTA ACTUALIZARLA ---
+  If iCompara < 0 Then
+    sAviso = "Este equipo tiene una versión de gbpublisher más nueva que la base de datos." & gb.NewLine & gb.NewLine
+    If EsLocal(ipServidorActual) Then
+      Return sAviso & "Vuelva a ejecutar el instalador de gbpublisher: actualiza la base de este equipo."
+    Endif
+    Return sAviso & "Falta actualizar el servidor. Avise a quien lo administra; mientras tanto no se puede trabajar con esa base desde este equipo."
+  Endif
+
+  ' --- 5. LA VERSIÓN COINCIDE Y LAS TABLAS NO: ALGO SE TOCÓ A MANO ---
+  Return "Las tablas de la base de datos no son las que espera esta versión de gbpublisher:" &
+    gb.NewLine & gb.NewLine & sErrores & gb.NewLine & "Avise a quien administra la base."
+
+End
+
+' ============================================
+' Función   : AvisoEsquema
+' Propósito : La advertencia cuando se puede entrar, pero a la base le falta
+'             una actualización que no cambia la cantidad de columnas (por
+'             ejemplo la 2.1.0, que cambia un CHECK)
+' Parámetros: (ninguno)
+' Retorna   : String — la advertencia; cadena vacía si no hay nada que avisar
+' ============================================
+Public Function AvisoEsquema() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sNivel As String
+
+  ' --- 2. ¿LA BASE ESTÁ ATRASADA? ---
+  sNivel = NivelEsquemaBD()
+  If sNivel = "" Then Return ""
+  If m_Version.CompararVersiones(sNivel, ESQUEMA_ESPERADO) >= 0 Then Return ""
+
+  ' --- 3. QUIÉN LA ACTUALIZA ---
+  If EsLocal(ipServidorActual) Then
+    Return "A la base de este equipo le falta una actualización. Puede trabajar, pero conviene cerrar gbpublisher y volver a ejecutar el instalador."
+  Endif
+  Return "A la base del servidor le falta una actualización. Puede trabajar, pero avise a quien administra el servidor."
+
+End
 
 ' ============================================
 ' Función   : ValidarEsquemaBD

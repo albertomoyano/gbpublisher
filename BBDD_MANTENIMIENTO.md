@@ -224,6 +224,14 @@ distancia.
 4. **Salida sin efecto si ya está aplicado.** Detecta el estado y termina
    sin tocar nada cuando no hay trabajo pendiente.
 
+### Lo que se cambia en la aplicación junto con el script
+
+En `m_ConexionBD`, dos cosas: las columnas de `ObtenerEsquemaEsperado` y la
+constante `ESQUEMA_ESPERADO`, con el número del script nuevo. Las columnas
+deciden si se puede entrar; el número, si el aviso pide actualizar la
+aplicación o la base. `distribucion/publicar.sh` no publica si la constante
+no coincide con el último script.
+
 ### Detalles de la ejecución
 
 **Dónde quedan los respaldos.** En `~/gbpublisher-respaldos/` de quien

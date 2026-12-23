@@ -170,6 +170,9 @@ BASELINE="$(cd "$DIR_REPO" && ls gbpublisher-baseline-*.sql | sed 's/^gbpublishe
 grep -q '^-- Verificación: tablas=[0-9]*$' "${DIR_REPO}/gbpublisher-baseline-${BASELINE}.sql" \
   || frenar "El baseline ${BASELINE} no declara sus números de verificación (generar-baseline.sh)."
 [ -f "$PLANTILLA" ] || frenar "Falta la plantilla ${PLANTILLA}."
+# LA APLICACIÓN DICE CON ESE NÚMERO SI HAY QUE ACTUALIZAR EL EQUIPO O LA BASE
+grep -q "^Public Const ESQUEMA_ESPERADO As String = \"${ESQUEMA}\"" "${DIR_REPO}/.src/m_ConexionBD.module" \
+  || frenar "ESQUEMA_ESPERADO, en m_ConexionBD, no es ${ESQUEMA}: corríjalo junto con ObtenerEsquemaEsperado y genere de nuevo el .deb."
 ok "Esquema exigido: ${ESQUEMA} (baseline ${BASELINE})"
 
 # --- 4 BIS. LOS INFORMES DE LA BASE CORREN CONTRA EL ESQUEMA EXIGIDO ---

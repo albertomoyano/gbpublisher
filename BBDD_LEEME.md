@@ -78,8 +78,28 @@ respaldo completo previo en `~/gbpublisher-respaldos/`. Antes, conviene
 confirmar que el último respaldo diario existe (sección 5.3) y que nadie
 tiene gbpublisher abierto.
 
-En una base compartida, el instalador no sirve para el servidor: las
-actualizaciones se aplican a mano, en el servidor, con los scripts del
+En una base compartida, el instalador no actualiza el servidor. Si el
+servidor se preparó como en la sección 3.4, lo hace un comando, desde la
+computadora de quien lo administra, con la VPN activa, la clave SSH de
+`root` y la carpeta del repositorio en la versión nueva:
+
+```bash
+bash servidor/actualizar-servidor.sh 10.86.47.1 PUERTO_SSH
+```
+
+La dirección y el puerto hacen falta la primera vez; después los recuerda.
+Muestra qué falta y quién está conectado, pide escribir `SI` una sola vez,
+hace una copia completa y aplica lo que falte, en orden. Si un paso falla,
+la base vuelve sola a esa copia. Si se corta la VPN, la actualización sigue
+en el servidor: al repetir el comando se ve cómo terminó.
+
+Conviene hacerlo el mismo día en que se instala la versión nueva en todas
+las computadoras. Si las tablas no coinciden con las que espera la
+aplicación, no deja entrar y dice de qué lado falta actualizar. Si solo
+falta registrar una actualización y las tablas coinciden, avisa y deja
+trabajar.
+
+En otro servidor, las actualizaciones se aplican a mano con los scripts del
 paquete de la base de la versión (`gbpublisher-base-X.Y.Z.tar.gz`, en la
 página de versiones del repositorio):
 
@@ -151,14 +171,17 @@ metadatos se guardan cuando vuelve a verde. La conexión se repone sola. Si
 gbpublisher se cierra sin red, el usuario y su proyecto se liberan solos al
 volver a entrar desde el mismo equipo; desde otro, pregunta antes.
 
-**Los scripts.** La carpeta `servidor/` del repositorio trae dos, que se
-corren en el servidor como `root`, con MySQL ya instalado y la VPN
-funcionando:
+**Los scripts.** La carpeta `servidor/` del repositorio trae cinco.
+Piden MySQL ya instalado y la VPN funcionando. Los del servidor se corren
+como `root`; los de la computadora de quien lo administra, sin `sudo`:
 
-| Script | Qué hace |
-|---|---|
-| `preparar-servidor.sh <dirección> <rango>` | Crea la cuenta `app_user` para el rango de la VPN y escribe el archivo de conexión que se copia a cada computadora (puntos 2 y 4) |
-| `cargar-base.sh <volcado.sql>` | Carga en el servidor un volcado completo de la base, con disparadores. Si ya había una, la respalda antes |
+| Script | Dónde | Qué hace |
+|---|---|---|
+| `preparar-servidor.sh <dirección> <rango>` | Servidor | Crea la cuenta `app_user` para el rango de la VPN y escribe el archivo de conexión que se copia a cada computadora (puntos 2 y 4) |
+| `cargar-base.sh <volcado.sql>` | Servidor | Carga en el servidor un volcado completo de la base, con disparadores. Si ya había una, la respalda antes |
+| `respaldar-servidor.sh` | Servidor | Hace una copia completa por noche y conserva las últimas |
+| `traer-respaldos.sh` | Computadora | Trae esas copias, con una clave SSH que solo permite leerlas |
+| `actualizar-servidor.sh` | Computadora | Lleva la base del servidor al esquema de la versión nueva (sección 3.2) |
 
 La red y la configuración de MySQL (puntos 1 y 3) quedan a cargo de quien
 administra el servidor. Si el servidor es una computadora que ya tiene su

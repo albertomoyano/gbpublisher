@@ -11,7 +11,9 @@
 #             bash cargar-base.sh <copia.sql.xz>     una copia nocturna
 # Qué hace  : 1. Controla que el volcado esté completo, que sea de esta base
 #                y que traiga los disparadores.
-#             2. Corta si hay alguien conectado a la base.
+#             2. Corta si hay alguien conectado a la base. Si todas las
+#                conexiones llevan más de 10 minutos quietas, pueden ser
+#                restos de un corte de red: las muestra y ofrece cerrarlas.
 #             3. Si ya hay una base, la muestra, pide escribir SI y la
 #                respalda completa en /root/gbpublisher/respaldos/.
 #             4. La borra, la crea, carga el volcado y verifica la cantidad de
@@ -31,6 +33,8 @@ DIR_RESPALDOS="${GBP_DIR_SERVIDOR:-/root/gbpublisher}/respaldos"
 VOLCADO="${1:-}"
 PREVIO=""
 TEMPORAL=""
+# SEGUNDOS SIN ACTIVIDAD PARA OFRECER CERRAR UNA CONEXIÓN
+QUIETA=600
 # UNA COPIA COMPRIMIDA SE ABRE EN UN TEMPORAL QUE SE BORRA SIEMPRE AL SALIR
 TOPE=""
 trap al_salir EXIT
@@ -83,6 +87,15 @@ contar() {
   valor "SELECT CONCAT((SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${DB}' AND TABLE_TYPE='BASE TABLE'),' ',(SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='${DB}'),' ',(SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='${DB}'));"
 }
 
+# ============================================
+# Función   : conexiones
+# Propósito : Las conexiones abiertas a la base, sin contar la de este script
+# Retorna   : una por línea: número, usuario, origen, estado y segundos quieta
+# ============================================
+conexiones() {
+  valor "SELECT ID, USER, HOST, COMMAND, TIME FROM information_schema.PROCESSLIST WHERE DB='${DB}' AND ID <> CONNECTION_ID() ORDER BY ID;"
+}
+
 # --- 1. VALIDACIÓN DEL VOLCADO ---
 [ "$(id -u)" -eq 0 ] || morir "Este script se corre como root, en el servidor."
 [ -r "$VOLCADO" ] || morir "Uso: bash cargar-base.sh <volcado.sql | copia.sql.xz>"
@@ -105,8 +118,39 @@ DISPARADORES="$(grep -cE '^/\*!50003 CREATE\*/.*TRIGGER' "$VOLCADO")"
 valor "SELECT 1;" >/dev/null 2>&1 || morir "MySQL no responde: systemctl status mysql"
 
 # --- 2. NADIE CONECTADO ---
-CONECTADOS="$(valor "SELECT CONCAT(USER,'@',SUBSTRING_INDEX(HOST,':',1)) FROM information_schema.PROCESSLIST WHERE DB='${DB}' AND ID <> CONNECTION_ID();")"
-[ -z "$CONECTADOS" ] || morir "Hay conexiones abiertas a la base. Cierre gbpublisher en todos los puestos: ${CONECTADOS//$'\n'/, }"
+CONECTADOS="$(conexiones)"
+if [ -n "$CONECTADOS" ]; then
+  echo "Hay conexiones abiertas a la base:"
+  while IFS=$'\t' read -r _ QUIEN ORIGEN_CONEXION ESTADO SEGUNDOS; do
+    if [ "$ESTADO" = "Sleep" ]; then
+      echo "  ${QUIEN} desde ${ORIGEN_CONEXION%:*}, sin actividad hace $((SEGUNDOS / 60)) min $((SEGUNDOS % 60)) s"
+    else
+      echo "  ${QUIEN} desde ${ORIGEN_CONEXION%:*}, trabajando ahora"
+    fi
+  done <<<"$CONECTADOS"
+  # gbpublisher USA SU CONEXIÓN CADA 15 s. UNA QUIETA HACE RATO PUEDE SER UN
+  # RESTO DE UN CORTE, PERO TAMBIÉN LA ADMINISTRACIÓN ABIERTA O UN EQUIPO
+  # SUSPENDIDO: POR ESO SE PREGUNTA Y NO SE CIERRAN SOLAS
+  if awk -F'\t' -v q="$QUIETA" '$4 != "Sleep" || $5 < q {exit 1}' <<<"$CONECTADOS"; then
+    echo "Pueden ser restos de un corte de red o de un cierre forzado."
+    echo "Antes de cerrarlas, compruebe que gbpublisher esté cerrado en todos los puestos."
+    RESPUESTA=""
+    read -r -p "Escriba CERRAR para cerrarlas y seguir: " RESPUESTA
+    [ "$RESPUESTA" = "CERRAR" ] || morir "Cancelado. No se tocó nada."
+    while IFS=$'\t' read -r ID QUIEN ORIGEN_CONEXION ESTADO SEGUNDOS; do
+      # SOLO SI SIGUE SIENDO LA MISMA Y SIGUE QUIETA: PUDO CAMBIAR MIENTRAS SE
+      # CONTESTABA
+      if [ -n "$(valor "SELECT ID FROM information_schema.PROCESSLIST WHERE ID=${ID} AND HOST='${ORIGEN_CONEXION}' AND COMMAND='Sleep' AND TIME >= ${QUIETA};")" ]; then
+        mysql -e "KILL ${ID};" 2>/dev/null
+      fi
+    done <<<"$CONECTADOS"
+    sleep 1
+    [ -z "$(conexiones)" ] || morir "Quedan conexiones en uso: hay alguien trabajando. No se tocó la base."
+    ok "Conexiones cerradas."
+  else
+    morir "Cierre gbpublisher en todos los puestos y repita. No se tocó nada."
+  fi
+fi
 
 # --- 3. LA BASE QUE YA ESTÉ: CONFIRMAR Y RESPALDAR ---
 if [ -n "$(valor "SHOW DATABASES LIKE '${DB}';")" ] && [ "$(contar)" != "0 0 0" ]; then

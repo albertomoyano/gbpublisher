@@ -22,6 +22,9 @@
 #             2. Si no: genera una contraseña, crea o corrige la cuenta
 #                app_user del rango, con los permisos de SC-101, y escribe
 #                /root/gbpublisher/conexion-<dirección>.conf (600).
+#             3. En los dos casos: que el servidor suelte en unos 12 minutos
+#                las conexiones de un puesto que desapareció (un corte de luz
+#                o de red). Con los valores de Linux tarda más de dos horas.
 # Contraseña: la misma forma que configurar-conexion.sh (SC-106). No se
 #             muestra ni va en una línea de comandos: a MySQL llega por la
 #             entrada estándar.
@@ -71,6 +74,29 @@ generar_clave() {
   printf '%s' "$clave"
 }
 
+# ============================================
+# Función   : soltar_muertas
+# Propósito : El plazo con el que Linux comprueba si del otro lado de una
+#             conexión quieta sigue habiendo alguien. MySQL ya pide esa
+#             comprobación; el plazo es del sistema: 7200 s, más 9 intentos de
+#             75. Un puesto vivo contesta solo y no la pierde
+#             (https://docs.kernel.org/networking/ip-sysctl.html)
+# Retorna   : 0; si no se pudo, avisa y sigue: no impide trabajar
+# ============================================
+soltar_muertas() {
+  local archivo="/etc/sysctl.d/60-gbpublisher.conf"
+  if printf '%s\n' \
+      "# gbpublisher (preparar-servidor.sh): conexiones de puestos que ya no están" \
+      "net.ipv4.tcp_keepalive_time = 600" \
+      "net.ipv4.tcp_keepalive_intvl = 30" \
+      "net.ipv4.tcp_keepalive_probes = 5" > "$archivo" \
+      && chmod 644 "$archivo" && sysctl -q -p "$archivo"; then
+    ok "Las conexiones que deje un corte se sueltan solas en unos 12 minutos."
+  else
+    info "No se pudo cambiar el plazo de las conexiones caídas: seguirán más de dos horas."
+  fi
+}
+
 # --- 1. VALIDACIÓN ---
 FORZAR=0
 if [ "${1:-}" = "--clave-nueva" ]; then FORZAR=1; shift; fi
@@ -87,7 +113,8 @@ CONF="${DIR_CONF}/conexion-${DIRECCION}.conf"
 
 # --- 2. SI YA ESTÁ EN REGLA, NO SE TOCA ---
 if [ "$FORZAR" -eq 0 ] && [ -f "$CONF" ] && abre_sesion "$CONF"; then
-  ok "La cuenta y el archivo de conexión ya funcionan: no se cambió nada."
+  ok "La cuenta y el archivo de conexión ya funcionan: la contraseña no cambia."
+  soltar_muertas
   info "Archivo para los puestos: ${CONF}"
   exit 0
 fi
@@ -124,5 +151,6 @@ mv -f "$NUEVO" "$CONF"
 # --- 5. VERIFICACIÓN ---
 abre_sesion "$CONF" || morir "El archivo quedó escrito, pero no abre una sesión por ${DIRECCION}. Revise bind-address y el rango. MySQL dice: ${MOTIVO}"
 ok "La conexión por ${DIRECCION} funciona."
+soltar_muertas
 info "Archivo para los puestos: ${CONF}"
 exit 0
