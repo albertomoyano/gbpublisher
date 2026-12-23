@@ -1,0 +1,167 @@
+' Gambas class file
+
+' ==========================================================
+' FORMULARIO : FNombreProyecto
+' PROPÓSITO  : Pide el tipo (libro o revista) y el nombre de un proyecto, para
+'              crearlo o para traerlo de GitHub. La persona escribe solo el
+'              nombre: el prefijo, las mayúsculas y la extensión los pone la
+'              aplicación, y se ve cómo queda.
+'              Se abre solo desde m_AbrirProyecto.PedirNombre (RC-GM-13).
+' ==========================================================
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Ajusta los textos a lo que se pidió
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  If m_AbrirProyecto.PedirParaTraer Then
+    Me.Text = "Traer un proyecto de GitHub"
+    btnAceptar.Text = "Traer"
+  Else
+    Me.Text = "Proyecto nuevo"
+    btnAceptar.Text = "Crear"
+  Endif
+  MostrarArchivo()
+  txtNombre.SetFocus()
+
+End
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Quita los botones del marco (SC-20). La salida es Cancelar o Escape
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : NombreCompleto
+' Propósito : El nombre del .md con lo escrito y el tipo elegido. Acepta
+'             también el nombre completo (l-ALGO.md), por si se lo pega
+' Parámetros: ninguno
+' Retorna   : String — por ejemplo l-ALGO.md; vacío si no hay nada escrito
+' ============================================
+Private Function NombreCompleto() As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sCuerpo As String
+  Dim sPrefijo As String
+
+  ' --- 2. LO ESCRITO, EN MAYÚSCULAS Y SIN LO QUE PONE LA APLICACIÓN ---
+  sCuerpo = String.UCase(Trim(txtNombre.Text))
+  If Right(sCuerpo, 3) = ".MD" Then sCuerpo = Left(sCuerpo, -3)
+  sPrefijo = If(rbRevista.Value, "r-", "l-")
+  If Left(sCuerpo, 2) = UCase(sPrefijo) Then sCuerpo = Mid(sCuerpo, 3)
+  If sCuerpo = "" Then Return ""
+
+  Return sPrefijo & sCuerpo & ".md"
+
+End
+
+' ============================================
+' Función   : MostrarArchivo
+' Propósito : Muestra cómo queda el nombre y borra el aviso anterior
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarArchivo()
+
+  Dim sNombre As String
+
+  sNombre = NombreCompleto()
+  lblArchivo.Text = If(sNombre = "", "", "Archivo: " & sNombre)
+  lblAviso.Text = ""
+
+End
+
+' ============================================
+' Función   : txtNombre_Change
+' Propósito : Actualiza el nombre a medida que se escribe
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub txtNombre_Change()
+
+  MostrarArchivo()
+
+End
+
+' ============================================
+' Función   : rbLibro_Click
+' Propósito : Actualiza el nombre con el prefijo de libro
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub rbLibro_Click()
+
+  MostrarArchivo()
+
+End
+
+' ============================================
+' Función   : rbRevista_Click
+' Propósito : Actualiza el nombre con el prefijo de revista
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub rbRevista_Click()
+
+  MostrarArchivo()
+
+End
+
+' ============================================
+' Función   : btnAceptar_Click
+' Propósito : Controla el nombre y, si sirve, lo devuelve por el módulo. Si no,
+'             muestra el motivo y sigue abierto
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAceptar_Click()
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim sNombre As String
+  Dim sMotivo As String
+
+  ' --- 2. LA NOMENCLATURA Y, SI ES NUEVO, QUE ESTÉ LIBRE ---
+  sNombre = NombreCompleto()
+  If sNombre = "" Then
+    sMotivo = "Escriba el nombre."
+  Else
+    sMotivo = m_FuncionesGenericas.MotivoNombreProyectoInvalido(sNombre)
+    If sMotivo = "" Then
+      If Not m_AbrirProyecto.PedirParaTraer Then sMotivo = m_AbrirProyecto.MotivoNombreOcupado(sNombre)
+    Endif
+  Endif
+  If sMotivo <> "" Then
+    m_Sonido.sonar("Warning")
+    lblAviso.Text = sMotivo
+    ' SIGUE ESCRIBIENDO: EL FOCO VUELVE AL CAMPO (RC-GM-07)
+    txtNombre.SetFocus()
+    Return
+  Endif
+
+  ' --- 3. RETORNO ---
+  m_AbrirProyecto.NombrePedido = sNombre
+  Me.Close(1)
+
+End
+
+' ============================================
+' Función   : btnCancelar_Click
+' Propósito : Cierra sin devolver nombre
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnCancelar_Click()
+
+  Me.Close(0)
+
+End
