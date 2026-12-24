@@ -23,12 +23,13 @@
 #   trabajo_compartido.sh importar  <raiz> <paquete> <id> <email_autor> <piezas.txt> <resultado.tsv>
 #   trabajo_compartido.sh aceptar   <raiz> <id> <autor> <archivos.txt> <nota.txt> <md_principal>
 #   trabajo_compartido.sh descartar <raiz> <id>
-#   trabajo_compartido.sh diferencias <raiz> <id> <archivo>
+#   trabajo_compartido.sh diferencias <raiz> <id> <archivos.txt>
 #
 #   piezas.txt     una ruta por línea, relativa a la raíz (articulos/a-01-X.md):
 #                  las piezas asignadas a ESE colaborador (etapa_pieza)
 #   modo           revisar | conservar | remoto (ver «traer»)
-#   archivos.txt   las rutas aceptadas, una por línea (puede estar vacío)
+#   archivos.txt   las rutas aceptadas (o las que se quieren comparar), una
+#                  por línea (puede estar vacío)
 #   nota.txt       el texto que se agrega al final del .md principal, o «-»
 #   autor          «Nombre <email>» del colaborador, para --author
 #
@@ -44,6 +45,13 @@
 #   y la versión nueva hay un commit que la toca con un autor distinto del
 #   colaborador. Lo que el titular aceptó de B lleva a B como autor
 #   (--author): no cuenta como cambio ajeno ni en un lado ni en el otro.
+#
+# LO QUE B PISÓ A SABIENDAS («LA MÍA» AL TRAER)
+#   Al traer, la base avanza y pasa a incluir el cambio del titular; si B deja
+#   su versión, la entrega siguiente lo deshace y mirando desde la base nueva
+#   nadie más tocó la pieza. Por eso «traer conservar» anota en
+#   .git/gbp-pisados.tsv el archivo y la base ANTERIOR, la entrega lo lleva en
+#   el mensaje del commit («Gbp-Pisa: SHA RUTA») e «importar» mira desde ahí.
 #
 # REFERENCIAS PROPIAS
 #   refs/gbp/base             (B) el remoto sobre el que trabaja B: el último
@@ -72,6 +80,8 @@ RAMA="main"
 REF_BASE="refs/gbp/base"
 REF_ENTREGA="refs/gbp/entrega"
 PREFIJO_ENTREGAS="refs/gbp/entregas"
+PISADOS=".git/gbp-pisados.tsv"
+MARCA_PISA="Gbp-Pisa: "
 TAB=$'\t'
 
 # ============================================================================
@@ -148,6 +158,54 @@ cambiados_por_otro() {
     done
 }
 
+# ----------------------------------------------------------------------------
+# base_pisada <ruta>: la base anterior anotada para esa ruta, o nada
+# ----------------------------------------------------------------------------
+base_pisada() {
+    [[ -f "$PISADOS" ]] || return 0
+    awk -F'\t' -v r="$1" '$2 == r { print $1; exit }' "$PISADOS"
+}
+
+# ----------------------------------------------------------------------------
+# olvidar_pisado <ruta>: borra la anotación de esa ruta
+# ----------------------------------------------------------------------------
+olvidar_pisado() {
+    [[ -f "$PISADOS" ]] || return 0
+    awk -F'\t' -v r="$1" '$2 != r' "$PISADOS" > "$PISADOS.nuevo" && mv "$PISADOS.nuevo" "$PISADOS" \
+        || morir "No se pudo actualizar $PISADOS"
+}
+
+# ----------------------------------------------------------------------------
+# lo_ultimo_es_de_otro <desde> <hasta> <email> <ruta>: verdadero si el último
+# commit de desde..hasta que tocó la ruta no es de <email>. Si es de <email>,
+# el titular aceptó su versión después: lo pisado ya está decidido
+# ----------------------------------------------------------------------------
+lo_ultimo_es_de_otro() {
+    local autor
+    autor="$(git log -1 --format='%ae' "$1..$2" -- "$4" 2>/dev/null)"
+    [[ -n "$autor" && "$autor" != "$3" ]]
+}
+
+# ----------------------------------------------------------------------------
+# ya_incluye <desde> <entrega> <ruta>: verdadero si la entrega ya contiene
+# todo lo que cambió el titular (HEAD) desde <desde>: el mismo archivo, o un
+# texto que al juntarlo con el del titular queda igual. Ante la duda (se
+# superponen, es una imagen, no se puede leer) responde que no
+# ----------------------------------------------------------------------------
+ya_incluye() {
+    local desde="$1" entrega="$2" ruta="$3" dir rc=1
+    git cat-file -e "HEAD:$ruta" 2>/dev/null || return 1
+    [[ "$(git rev-parse "HEAD:$ruta")" == "$(git rev-parse "$entrega:$ruta")" ]] && return 0
+    git cat-file -e "$desde:$ruta" 2>/dev/null || return 1
+    dir="$(mktemp -d)" || return 1
+    if git show "$entrega:$ruta" > "$dir/entrega" && git show "$desde:$ruta" > "$dir/desde" \
+        && git show "HEAD:$ruta" > "$dir/titular" \
+        && git merge-file -p "$dir/entrega" "$dir/desde" "$dir/titular" > "$dir/junto" 2>/dev/null \
+        && cmp -s "$dir/junto" "$dir/entrega"; then rc=0; fi
+    rm -rf "$dir"
+    return "$rc"
+}
+
 exigir_repo() {
     [[ -d "$1/.git" ]] || morir "No hay un repositorio git en $1"
     cd "$1" || morir "No se pudo entrar a $1"
@@ -216,7 +274,7 @@ cmd_clonar() {
 cmd_traer() {
     local raiz="$1" piezas="$2" modo="$3" resultado="$4" email base nuevo
     local -a propios cambiados seguidos conflictos choques
-    local f tmp
+    local f tmp pisada
     exigir_repo "$raiz"
     : > "$resultado" || morir "No se pudo escribir $resultado"
     case "$modo" in revisar|conservar|remoto) ;; *) morir "Modo desconocido: $modo" ;; esac
@@ -239,6 +297,15 @@ cmd_traer() {
         printf 'sin_novedades\n' >> "$resultado"
         printf 'base\t%s\n' "$base" >> "$resultado"
         terminar
+    fi
+
+    # LO PISADO ANTES QUE YA NO CORRE: LA COPIA DE B ES IGUAL AL REMOTO, O EL
+    # TITULAR ACEPTÓ SU VERSIÓN DESPUÉS
+    if [[ -f "$PISADOS" ]]; then
+        while IFS="$TAB" read -r pisada f; do
+            if ! lo_ultimo_es_de_otro "$pisada" "$nuevo" "$email" "$f"; then olvidar_pisado "$f"
+            elif [[ -f "$f" ]] && [[ "$(git hash-object -- "$f")" == "$(git rev-parse -q --verify "$nuevo:$f")" ]]; then olvidar_pisado "$f"; fi
+        done < <(cat "$PISADOS")
     fi
 
     # CONFLICTO: UN ARCHIVO QUE B CAMBIÓ Y QUE OTRO TAMBIÉN CAMBIÓ EN EL REMOTO.
@@ -275,6 +342,15 @@ cmd_traer() {
         mkdir -p "$tmp/$(dirname "$f")" && cp -p -- "$f" "$tmp/$f" || morir "No se pudo resguardar $f"
     done
 
+    # SE ANOTA ANTES DE MOVER LA BASE: SI ALGO FALLA DESPUÉS, SOBRA UN AVISO Y
+    # NO FALTA. SI YA ESTABA ANOTADO QUEDA LA BASE MÁS VIEJA
+    for f in "${conflictos[@]}" "${choques[@]}"; do
+        if [[ "$modo" == "remoto" ]]; then olvidar_pisado "$f"
+        elif [[ -z "$(base_pisada "$f")" ]]; then
+            printf '%s\t%s\n' "$base" "$f" >> "$PISADOS" || morir "No se pudo escribir $PISADOS"
+        fi
+    done
+
     paso "Dejando todo igual al remoto"
     git reset -q --hard "$nuevo" || morir "No se pudo actualizar la copia (tus archivos están en $tmp)"
     git update-ref "$REF_BASE" "$nuevo" || morir "No se pudo marcar la base nueva"
@@ -300,7 +376,7 @@ cmd_traer() {
 # RESULTADO (TSV): base SHA · archivo RUTA · bytes N
 # ----------------------------------------------------------------------------
 cmd_entregar() {
-    local raiz="$1" piezas="$2" paquete="$3" resultado="$4" base indice arbol commit f
+    local raiz="$1" piezas="$2" paquete="$3" resultado="$4" base indice arbol commit f pisada mensaje
     local -a cambiados
     exigir_repo "$raiz"
     : > "$resultado" || morir "No se pudo escribir $resultado"
@@ -323,7 +399,13 @@ cmd_entregar() {
     GIT_INDEX_FILE="$indice" git read-tree "$base" || morir "No se pudo preparar el índice"
     GIT_INDEX_FILE="$indice" git update-index --add -- "${cambiados[@]}" || morir "No se pudieron agregar los archivos"
     arbol="$(GIT_INDEX_FILE="$indice" git write-tree)" || morir "No se pudo escribir el árbol"
-    commit="$(git commit-tree "$arbol" -p "$base" -m "Entrega de $(git config user.name)")" || morir "No se pudo hacer el commit"
+    # LO QUE B PISÓ AL TRAER VIAJA EN EL MENSAJE: EL TITULAR LO VE EN AMARILLO
+    mensaje="Entrega de $(git config user.name)"$'\n'
+    for f in "${cambiados[@]}"; do
+        pisada="$(base_pisada "$f")"
+        [[ -n "$pisada" ]] && mensaje+=$'\n'"$MARCA_PISA$pisada $f"
+    done
+    commit="$(git commit-tree "$arbol" -p "$base" -m "$mensaje")" || morir "No se pudo hacer el commit"
     git update-ref "$REF_ENTREGA" "$commit" || morir "No se pudo marcar la entrega"
 
     git bundle create -q "$paquete" "$REF_ENTREGA" "^$base" 2>/dev/null \
@@ -345,12 +427,13 @@ cmd_entregar() {
 #   pieza    RUTA  verde|amarillo
 #   adjunto  PIEZA RUTA verde|amarillo     (cuadro, imagen o fuente de gráfico)
 #   fuera    RUTA                          (no es de sus piezas: no se acepta)
-# amarillo: otro tocó ese archivo después de la base de la entrega, o el
-# titular tiene cambios sin commitear en él
+# amarillo: aceptarlo deshace un cambio de otro (posterior a la base de la
+# entrega, o que B pisó al traer), o el titular tiene cambios sin commitear en
+# él. Si la entrega ya incluye el cambio ajeno, no hay nada que deshacer
 # ----------------------------------------------------------------------------
 cmd_importar() {
     local raiz="$1" paquete="$2" id="$3" email="$4" piezas="$5" resultado="$6"
-    local ref padre f p estado
+    local ref padre f p estado desde
     local -a archivos asignadas
     exigir_repo "$raiz"
     : > "$resultado" || morir "No se pudo escribir $resultado"
@@ -374,12 +457,24 @@ cmd_importar() {
             < <(git show "$ref:$p" | referencias_de existe_en_entrega)
     done
 
+    # LO QUE EL AUTOR PISÓ AL TRAER: RUTA → BASE ANTERIOR
+    declare -A pisada=()
+    while read -r desde f; do [[ -n "$f" ]] && pisada["$f"]="$desde"; done \
+        < <(git log -1 --format=%B "$ref" | sed -n "s/^$MARCA_PISA//p")
+
     for f in "${archivos[@]}"; do
         if [[ -z "${duenio[$f]:-}" ]]; then
             printf 'fuera\t%s\n' "$f" >> "$resultado"; aviso "Fuera de su asignación: $f"; continue
         fi
         estado="verde"
-        if [[ -n "$(cambiados_por_otro "$padre" HEAD "$email" "$f")" ]]; then estado="amarillo"; fi
+        if [[ -n "$(cambiados_por_otro "$padre" HEAD "$email" "$f")" ]] \
+            && ! ya_incluye "$padre" "$ref" "$f"; then estado="amarillo"; fi
+        desde="${pisada[$f]:-}"
+        if [[ -n "$desde" ]]; then
+            # UNA BASE QUE ACÁ NO ESTÁ NO SE PUEDE MIRAR: SE AVISA IGUAL
+            if ! git cat-file -e "$desde^{commit}" 2>/dev/null; then estado="amarillo"
+            elif lo_ultimo_es_de_otro "$desde" HEAD "$email" "$f" && ! ya_incluye "$desde" "$ref" "$f"; then estado="amarillo"; fi
+        fi
         if [[ -n "$(git status --porcelain -- "$f")" ]]; then estado="amarillo"; fi
         if [[ "${duenio[$f]}" == "$f" ]]; then
             printf 'pieza\t%s\t%s\n' "$f" "$estado" >> "$resultado"
@@ -447,12 +542,30 @@ cmd_descartar() {
     terminar
 }
 
+# ----------------------------------------------------------------------------
+# diferencias <raiz> <id> <archivos.txt>
+# (A) LO QUE CAMBIARÍA AL ACEPTAR: DE LO QUE EL TITULAR TIENE HOY EN EL DISCO A
+# LO DE LA ENTREGA. NO SE COMPARA CONTRA LA BASE DE B: ASÍ NO SE VERÍA LO DEL
+# TITULAR QUE SE PIERDE. -R PORQUE git diff <commit> VA DEL COMMIT AL DISCO
+# ----------------------------------------------------------------------------
 cmd_diferencias() {
-    local ref padre
-    exigir_repo "$1"
-    ref="$PREFIJO_ENTREGAS/$2"
-    padre="$(git rev-parse -q --verify "$ref^")" || morir "No está importada la entrega $2"
-    git --no-pager diff --no-color "$padre" "$ref" -- "$3"
+    local raiz="$1" id="$2" lista="$3" ref f hubo=0
+    local -a archivos
+    exigir_repo "$raiz"
+    ref="$PREFIJO_ENTREGAS/$id"
+    git rev-parse -q --verify "$ref" >/dev/null || morir "No está importada la entrega $id"
+    mapfile -t archivos < <(leer_lista "$lista")
+    for f in "${archivos[@]}"; do
+        if ! [[ -f "$f" ]]; then hubo=1; tenue "Archivo nuevo: $f"; continue; fi
+        [[ "$(git hash-object -- "$f")" == "$(git rev-parse -q --verify "$ref:$f")" ]] && continue
+        hubo=1
+        if [[ "$(git diff --numstat "$ref" -- "$f")" == -* ]]; then
+            tenue "Se reemplaza el archivo que usted tiene: $f"
+        else
+            git --no-pager diff --no-color -R "$ref" -- "$f"
+        fi
+    done
+    (( hubo )) || tenue "Aceptar no cambia nada: usted ya tiene lo mismo."
     terminar
 }
 

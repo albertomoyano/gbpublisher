@@ -7348,6 +7348,19 @@ Lote 3, el formulario y el script:
 - Rechazar toda una entrega no escribe en la bitácora. Cerrar la etapa deja resueltas sin aceptar las pendientes y recuerda borrar las claves de despliegue.
 - `m_GitHub`: con `ColaboradorEnCurso` no hay commit local ni empuje. La clave de despliegue es de solo lectura, pero `empujar_remoto.sh` usa las claves de `~/.ssh`.
 
+UNA ENTREGA QUE DESHACE UN CAMBIO DEL TITULAR SE AVISA (Alberto, 24/12/2026)
+
+La falla: los dos tocaron la misma pieza, B elegía «La mía» al traer y volvía a entregar. Al traer, la base de B avanza y pasa a incluir el cambio de A; mirando desde ahí nadie más tocó la pieza, llegaba en verde y aceptarla deshacía lo de A sin aviso. Medido el 24/12/2026.
+
+- «Traer» en modo `conservar` anota en `.git/gbp-pisados.tsv` cada archivo en que ganó B y la base ANTERIOR. La entrega lo lleva en el mensaje de su commit (`Gbp-Pisa: SHA RUTA`), sin tocar el esquema. «Importar» mira los autores también desde ahí.
+- La anotación se borra cuando A acepta la versión de B, cuando B elige «La del titular» o cuando su copia queda igual al remoto.
+- Amarillo quiere decir «Deshace un cambio suyo», haya traído B o no. Llega sin marcar para aceptar.
+- Si la entrega ya incluye el cambio de A (B lo pasó a mano, o los dos hicieron el mismo), es verde: se comprueba con `git merge-file`, que solo compara y no escribe nada en el proyecto. Si se superponen, o es una imagen, queda amarillo.
+- «Ver cambios» compara contra lo que A tiene hoy en el disco, y no contra la base de B: así se ve también lo que A perdería. Incluye los adjuntos de la pieza.
+- Una entrega hecha con una versión anterior de la aplicación no lleva la anotación: hay que actualizar los dos equipos.
+
+DESCARTADO: frenar al titular en las piezas asignadas (suma un paso a cada corrección y no cubre lo editado fuera de la aplicación). POSTERGADO: que «Traer» junte los dos textos cuando tocaron párrafos distintos.
+
 **Relaciones:** vinculo:GV-249,vinculo:GV-250,vinculo:SC-07,vinculo:SC-06,vinculo:SC-18,vinculo:SC-32,vinculo:SC-53,vinculo:SC-66,vinculo:SC-104,vinculo:SC-118,vinculo:SC-121,vinculo:GV-168,vinculo:SC-13,vinculo:SC-70,vinculo:GV-43
 
 **PENDIENTE:** Recorrer en Mint el circuito completo con dos usuarios: abrir la etapa, clave, bajar el proyecto, traer, entregar, aceptar, empujar, traer de nuevo y cerrar. Verificar ahí: Clipboard.Copy con gb.qt6 (firma leída en gb.gui 3.19, no usada antes en el proyecto) y la primera conexión de un equipo sin github.com en known_hosts (StrictHostKeyChecking=accept-new).

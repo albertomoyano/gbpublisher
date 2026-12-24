@@ -203,7 +203,6 @@ Private Sub VistaTitular()
   tsCompartido[PESTANA_PIEZAS].Visible = True
   tsCompartido[PESTANA_ENTREGAS].Visible = True
   tsCompartido[PESTANA_MI_TRABAJO].Visible = False
-  tsCompartido.Index = PESTANA_MIEMBROS
   btnAbrirEtapa.Visible = True
   btnCerrarEtapa.Visible = True
   lblProyecto.Text = m_InicioCierre.NombreProyectoEnCurso
@@ -230,6 +229,9 @@ Private Sub CargarEtapa()
   btnAbrirEtapa.Enabled = False
   btnCerrarEtapa.Enabled = False
   tsCompartido.Enabled = False
+  ' DESPUÉS DE DESHABILITAR, NO ANTES: AL DESHABILITARSE, EL TabStrip SALTA SOLO
+  ' A LA ÚLTIMA PESTAÑA VISIBLE («Entregas»)
+  tsCompartido.Index = PESTANA_MIEMBROS
 
   ' --- 2. CONSULTA ---
   rEtapa = m_TrabajoCompartido.EtapaAbierta(m_InicioCierre.IdProyectoEnCurso)
@@ -739,8 +741,9 @@ End
 ' Función   : MostrarContenido
 ' Propósito : LLENA LA GRILLA DEL CONTENIDO CON EL RESULTADO DE «importar»,
 '             UNA FILA POR PIEZA. VERDE SE MARCA PARA ACEPTAR; AMARILLO NO
-'             (EL TITULAR LA TOCÓ DESPUÉS DE LA BASE DEL COLABORADOR); FUERA
-'             NO SE PUEDE ACEPTAR
+'             (ACEPTARLA DESHACE UN CAMBIO DEL TITULAR: LO HIZO DESPUÉS DE LA
+'             BASE DEL COLABORADOR, O ESTE ELIGIÓ «LA MÍA» AL TRAER); FUERA NO
+'             SE PUEDE ACEPTAR
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -769,7 +772,7 @@ Private Sub MostrarContenido()
         gvContenido[iFila, 2].Text = "Solo la cambió el colaborador"
         gvContenido[iFila, 2].Background = Color.RGB(200, 240, 200)
       Case "amarillo"
-        gvContenido[iFila, 2].Text = "Usted también la tocó"
+        gvContenido[iFila, 2].Text = "Deshace un cambio suyo"
         gvContenido[iFila, 2].Background = Color.RGB(255, 236, 160)
       Case Else
         gvContenido[iFila, 2].Text = "Fuera de su asignación"
@@ -839,8 +842,9 @@ End
 
 ' ============================================
 ' Función   : btnVerCambios_Click
-' Propósito : MUESTRA EN EL REGISTRO LOS CAMBIOS DE LA PIEZA ELEGIDA
-'             RESPECTO DE LA BASE DEL COLABORADOR. ES OPCIONAL (SC-122)
+' Propósito : MUESTRA EN EL REGISTRO QUÉ CAMBIARÍA AL ACEPTAR LA PIEZA ELEGIDA
+'             CON SUS ADJUNTOS, RESPECTO DE LO QUE EL TITULAR TIENE HOY: ASÍ SE
+'             VE TAMBIÉN LO SUYO QUE SE PIERDE. ES OPCIONAL (SC-122)
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -848,14 +852,24 @@ Public Sub btnVerCambios_Click()
 
   ' --- 1. INICIALIZACIÓN ---
   Dim iFila As Integer
+  Dim sCarpeta As String
+  Dim aArchivos As String[]
 
   ' --- 2. FILA ---
   iFila = FilaElegida(gvContenido, "una pieza de la entrega")
   If iFila < 0 Then Return
 
-  ' --- 3. LANZAMIENTO ---
+  ' --- 3. LA LISTA PARA EL SCRIPT ---
+  ' UN ARCHIVO FUERA DE LA ASIGNACIÓN NO ES DE NINGUNA PIEZA: VA SOLO
+  aArchivos = m_TrabajoCompartido.ArchivosDePiezas([$aFilaPieza[iFila]])
+  If aArchivos.Count = 0 Then aArchivos.Add($aFilaPieza[iFila])
+  sCarpeta = m_TrabajoCompartido.CarpetaTrabajo()
+  If sCarpeta = "" Then Return
+  If Not m_TrabajoCompartido.EscribirLista(aArchivos, sCarpeta &/ "comparar.txt") Then Return
+
+  ' --- 4. LANZAMIENTO ---
   txaRegistro.Clear()
-  Lanzar("diferencias", [m_InicioCierre.RutaProyectoEnCurso, CStr($iEntregaActual), $aFilaPieza[iFila]])
+  Lanzar("diferencias", [m_InicioCierre.RutaProyectoEnCurso, CStr($iEntregaActual), sCarpeta &/ "comparar.txt"])
 
 End
 
