@@ -8021,6 +8021,35 @@ PROBADO: 66 casos del script de sincronización, 42 del empuje y 12 de la traíd
 
 **PENDIENTE:** El recorrido completo entre dos computadoras reales de Alberto, en Mint.
 
+### SC-134 — Las marcas de trabajo del editor (INFO, FIXME, ERROR): una lista de todo el proyecto, el clic lleva a la marca y la mal separada se avisa
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.2 / gb.qt6 / Pandoc 3.1.3 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+DECISIÓN CERRADA (Alberto, 26/12/2026). Hasta entonces la pestaña «Marcadores» mostraba solo las del archivo abierto, el clic no hacía nada y nadie controlaba la separación.
+
+LA MARCA
+
+    [dd-mm-aaaa hh:nn usuario]: # (TIPO: texto)
+
+La inserta `m_FuncionesGenericas.InsertarFechaHoraComentario`, en una línea vacía y con su espacio. Lleva una línea en blanco antes y una después; entre dos marcas seguidas no hace falta.
+
+LA LISTA (`gvComentarios`, `m_GestorComentarios`)
+- Todos los archivos del combobox del editor, en su orden, INCLUIDO el `.md` principal: el cuaderno de notas del proyecto también lleva marcas. Por eso no usa la lista de «Reemplazar» (`m_BuscarRegex.ObtenerArchivosMD`), que lo deja afuera. Otro `.md` suelto en la raíz, como el README, no va: el clic no podría abrirlo.
+- Columnas: archivo, línea, tipo, fecha, usuario y texto.
+- Muestra lo que hay en el disco: una marca recién escrita aparece al guardar.
+- Se lee entera (`Construir`) al abrir el proyecto, al entrar en la pestaña, cuando cambia la lista de archivos y al traer algo por git; un archivo solo (`ActualizarArchivo`) al guardarlo, abrirlo, recargarlo o reemplazar en él. No hay botón de buscar.
+- Se saltean el YAML inicial y los bloques de código, donde una marca es un ejemplo.
+
+EL CLIC abre el archivo si hace falta, con el aviso de SC-06, y deja la marca seleccionada con su párrafo arriba (GV-52). La ubica por su texto y no por el número de línea: si se corrió, la encuentra; si ya no está, lo dice y pone la lista al día. Cuelga de `Click` y no de `Select` (GV-78).
+
+LA SEPARACIÓN SE AVISA, NO SE CORRIGE. Una marca pegada al párrafo de arriba sale impresa en el libro (GV-259). La fila va en rojo claro y el motivo delante del texto. «Sale impresa» es seguro; «puede salir impresa» depende de lo que haya alrededor, y se avisa igual. Corregirla al guardar cambiaría el texto sin que la persona lo vea.
+
+`m_Estructura.AbrirArchivo` compara con la ruta completa: con la relativa, abrir el archivo principal devolvía False aunque se abriera.
+
+**Relaciones:** vinculo:GV-259,vinculo:SC-33,vinculo:SC-06,vinculo:SC-18,vinculo:SC-51,vinculo:GV-52,vinculo:GV-53,vinculo:GV-78
+
+**PENDIENTE:** Probar la pestaña en Mint, con un proyecto real.
+
 ---
 
 ## RF — Referencia de API
@@ -12859,7 +12888,7 @@ Sí detecta un identificador desconocido dentro de la misma clase o un nombre de
 
 CONSECUENCIA: compilar no prueba que un borrado sea seguro. Después de borrar hay que buscar cada nombre borrado en el código vivo (SC-97).
 
-DESDE 3.22 (master). `gbc3 -p`, la compilación experimental en dos pasadas, sí detecta estos casos; pero su bytecode puede no arrancar y el botón del IDE se cuelga ante el error: sirve para verificar, no para ejecutar (GV-216).
+DESDE 3.22 (master). `gbc3 -p`, la compilación experimental en dos pasadas, sí detecta estos casos, con dos condiciones para que no se bloquee y para que el resultado arranque (GV-216).
 
 **Relaciones:** apoya:SC-97,vinculo:GV-216
 
@@ -12957,31 +12986,45 @@ EN EL PROYECTO (revisado el 19/11/2026, ningún error): todas las asignaciones d
 
 **Relaciones:** vinculo:GV-53,vinculo:GV-138,vinculo:SC-74
 
-### GV-216 — gbc3 -p (dos pasadas, experimental): detecta los símbolos que faltan en otras clases, pero el IDE se cuelga ante el error y el bytecode puede no arrancar
+### GV-216 — gbc3 -p (dos pasadas, experimental): detecta los símbolos que faltan en otras clases; se bloquea con un literal de controles en la línea del Dim, y desde la terminal necesita -fpublic-control -fpublic-module
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.2 dbe6434 (master) / gbc3 e IDE / gb.qt6 / Linux Mint / proyecto gbpublisher · **Verificado:** 2026-11
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.2 dbe6434 / gbc3, gbx3 e IDE / gb.qt6 / Linux Mint y contenedor Ubuntu 24.04 / proyecto gbpublisher · **Verificado:** 2026-12
 
-Medido el 20/11/2026 con `gbc3` 3.22.2 `dbe6434` (master) sobre el proyecto gbpublisher completo, en Mint.
+Medido el 20/11/2026 en Mint y el 25/12/2026 en el contenedor, con `gbc3` 3.22.2 `dbe6434` sobre el proyecto gbpublisher completo. Corregido el 25/12/2026: el bloqueo y el bytecode que no arrancaba tienen otra causa que la anotada antes.
 
 QUÉ ES. `-p` (`--two-pass`) es una compilación experimental en dos pasadas: la primera carga los componentes y escribe en `.desc/` la descripción de cada clase del proyecto; la segunda compila consultándolas. Por eso ve lo que la compilación normal no ve (GV-210): un miembro que no existe en OTRA clase. En el IDE es el botón «Compile all in two pass».
 
 LO QUE DETECTÓ. Una línea que el `Try` dejaba muda (RC-GM-02): `Process` no tiene `Terminate`.
 
-    gbc3 -a -p .
     m_ConexionBD.module:229:36: error: Unknown symbol 'Terminate' in class 'Process'
     (sale con 1; sin -p, el mismo proyecto sale con 0)
 
-Se detiene en el PRIMER error: la misma llamada en `m_InicioCierre`, sin `Try` y por lo tanto un error seguro al ejecutarse, no apareció hasta corregir la primera. Con `-v` la salida vuelca la carga de símbolos de cada componente y tapa el error; sin `-v` sale solo el error.
+Se detiene en el PRIMER error: hay que repetir hasta que dé 0. Con `-v` la salida vuelca la carga de símbolos de cada componente y tapa el error; sin `-v` sale solo el error.
 
-EL IDE SE CUELGA. Con ese mismo error, el botón del IDE no lo muestra: da «¡El compilador se ha bloqueado!». Desde la terminal, `gbc3 -a -p` lo informa limpio y sale con 1.
+SE BLOQUEA (signal 11; el IDE dice «¡El compilador se ha bloqueado!») cuando un `Dim` se inicializa con un literal cuyos elementos son controles u objetos de otra clase:
 
-EL BYTECODE PUEDE NO ARRANCAR. Corregido el código, `gbc3 -a -p .` dio `OK` y salió con 0, pero la aplicación no arrancó: símbolo desconocido `gvNotas`, el `GridView` de `FMain` que `m_Notas` usa como `FMain.gvNotas` (`ControlPublic=1`, GV-57). El control y el código estaban intactos (comparado contra la copia previa). Después de Proyecto → Limpiar y compilar SIN `-p`, arrancó.
+    Dim aCampos As TextBox[] = [FMain.txtAuthor, FMain.txtEditor]   ' SE BLOQUEA
+    
+    Dim aCampos As TextBox[]                                        ' ANDA
+    aCampos = [FMain.txtAuthor, FMain.txtEditor]
 
-REGLA. `-p` sirve para VERIFICAR, desde la terminal: `gbc3 -a -p . ; echo $?`, sin `-v`, repitiendo hasta que dé 0. Para EJECUTAR, siempre Limpiar y compilar sin `-p` (RC-GM-05): un `OK` de `-p` no prueba que el bytecode funcione. El botón de dos pasadas del IDE, no usarlo.
+Es un error de `gbc3`: `_type_array`, en `gbc_trans_expr.c`, tiene 18 lugares y se usa con el tipo 20 (`T_IOBJECT`). Está en 3.22.0, 3.22.1 y 3.22.2, y en master al 24/12/2026. Con un literal de nombres de clase (`[Clase, Clase]`) se bloquea también al asignarlo aparte. La compilación normal no se ve afectada.
+
+LAS OPCIONES. `gbc3` no lee `ControlPublic` ni `ModulePublic` del `.project`: el IDE se las pasa como `-fpublic-control -fpublic-module`. Sin ellas compila con `OK`, pero la aplicación no arranca, con `-p` o sin `-p`:
+
+    m_Notas.DisenarGrid.445: Unknown symbol 'gvNotas' in class 'Container'
+
+Con las dos opciones, el bytecode de `-p` llegó a la ventana principal igual que el de la compilación normal.
+
+REGLA. Para VERIFICAR desde la terminal, sobre una copia del proyecto:
+
+    gbc3 -a -p -fpublic-control -fpublic-module . ; echo $?
+
+Para DISTRIBUIR, compilar sin `-p`: con el bytecode de `-p` solo se probó el arranque.
 
 **Relaciones:** vinculo:GV-210,apoya:RC-GM-05,vinculo:RC-GM-02,vinculo:GV-57
 
-**PENDIENTE:** El punto del bytecode es una sola observación: repetirla (gbc3 -a -p, ejecutar; Limpiar, compilar sin -p, ejecutar) para confirmar que la causa es -p. Reportar al bugtracker de Gambas el cuelgue del IDE y el bytecode, con la versión y el commit de gbpublisher anterior a la consolidación de DetenerBashEnCurso. Revisar esta entrada cuando cambie la versión de master.
+**PENDIENTE:** Quitar el rodeo del Dim cuando una versión publicada de Gambas corrija _type_array.
 
 ### GV-217 — MySQL 8: un índice FULLTEXT creado antes de una carga masiva con INSERT … SELECT dio relevancia 0 hasta un OPTIMIZE; creado después de la carga, no
 
@@ -13983,6 +14026,30 @@ Visto el 22/12/2026 en el servidor de Alberto y medido en el contenedor.
 EN EL PROYECTO: `preparar-servidor.sh` lo escribe en `/etc/sysctl.d/60-gbpublisher.conf`. `cargar-base.sh` muestra cuánto hace que cada conexión está quieta y, si todas pasan los 10 minutos, ofrece cerrarlas: hay que escribir `CERRAR` (SC-130).
 
 **Relaciones:** apoya:SC-130
+
+### GV-259 — Pandoc 3.1.3: una marca [fecha usuario]: # (TIPO: texto) pegada al párrafo de arriba, o con texto después del paréntesis de cierre, sale impresa
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Pandoc 3.1.3 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+La marca de trabajo es una definición de vínculo que nadie usa, como el cierre nombrado de los bloques (SC-33). Pandoc la descarta solo si la reconoce como definición. Medido el 26/12/2026 con `pandoc -f markdown`:
+
+    pegada a un párrafo, a una lista o a una cita en bloque   SALE IMPRESA
+    pegada a la definición de una nota al pie                 SALE IMPRESA, dentro de la nota
+    con texto delante, en la misma línea                      SALE IMPRESA
+    con texto después del paréntesis que la cierra            SALE IMPRESA
+    con cuatro espacios o un tabulador delante                SALE como bloque de código
+    pegada a un título                                        se descarta
+    sin línea en blanco después                               se descarta
+    dos marcas seguidas, sin línea en blanco entre ellas      se descartan las dos
+    con paréntesis emparejados adentro: (ver (cap. 2) esto)   se descarta
+    con el texto en dos líneas                                se descarta
+    con un paréntesis sin cerrar, o con #( sin espacio        DEPENDE del texto que siga
+
+EL CASO QUE ENGAÑA es un paréntesis suelto en el texto: en `(FIXME: ver a) y b))` el primero cierra la marca, y lo que sigue es «texto después del cierre».
+
+CONTRASTADO: 2.500 combinaciones al azar de separación, sangría, texto y vecinos, leídas por Pandoc y por `m_GestorComentarios.ExtraerMarcas` (SC-134). Ninguna de las que Pandoc imprime quedó sin aviso, y ninguna de las avisadas como «sale impresa» se descartó.
+
+**Relaciones:** vinculo:SC-33,apoya:SC-134
 
 ---
 

@@ -123,7 +123,7 @@ Public Sub Form_Open()
   m_ResaltadoSintaxis.LlenarMenu(menuTheme)
 
   ' --- 6. Configuración del grid de comentarios ---
-  m_GestorComentarios.ConfigurarGridComentarios(gvComentarios)
+  m_GestorComentarios.Iniciar(gvComentarios)
 
   ' --- 7. Aplicar preferencias guardadas del usuario ---
   ' SOBREESCRIBE LOS VALORES POR DEFECTO SI EXISTEN PREFERENCIAS PERSISTIDAS
@@ -673,7 +673,7 @@ Public Sub btnGuardarCambiosEditor_Click()
     Message.Warning("El archivo se guardó, pero falló la extracción de referencias:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
   Endif
 
-  Try m_GestorComentarios.ActualizarGridComentarios(gvComentarios, sContenidoActual)
+  Try m_GestorComentarios.ActualizarArchivo(sRutaArchivoAbierto, sContenidoActual)
   If Error Then
     m_Sonido.sonar("Warning")
     Message.Warning("El archivo se guardó, pero falló la actualización del grid de comentarios:" & gb.NewLine & Error.Text)
@@ -2825,7 +2825,7 @@ Public Function RecargarArchivoAbierto() As Boolean
   ' --- 4. LO QUE DEPENDE DEL TEXTO: ÁRBOL, COMENTARIOS Y CONTADOR ---
   ' LO MISMO QUE HACE EL GUARDADO DESPUÉS DE ESCRIBIR (btnGuardarCambiosEditor_Click)
   m_Estructura.ActualizarArchivo(sRutaArchivoAbierto, sContenido)
-  Try m_GestorComentarios.ActualizarGridComentarios(gvComentarios, sContenido)
+  Try m_GestorComentarios.ActualizarArchivo(sRutaArchivoAbierto, sContenido)
   If Error Then
     m_Sonido.sonar("Warning")
     Message.Warning("El archivo se recargó, pero falló la actualización del grid de comentarios:" & gb.NewLine & Error.Text)
@@ -3056,8 +3056,9 @@ Public Sub hTimerRefrescarProyecto_Timer()
   ' SOLO RECARGAR SI LA CANTIDAD DE ARCHIVOS CAMBIÓ
   If iCantidadNueva <> iCantidadActual Then
     CargarListaArticulosMD(True)  ' PRESERVAR LA SELECCIÓN ACTUAL
-    ' CAMBIÓ LA LISTA DE ARCHIVOS: EL ÁRBOL SE ARMA DE NUEVO
+    ' CAMBIÓ LA LISTA DE ARCHIVOS: EL ÁRBOL Y LAS MARCAS SE ARMAN DE NUEVO
     m_Estructura.Construir()
+    m_GestorComentarios.Construir()
   Endif
 
 End
@@ -4279,8 +4280,8 @@ Public Sub cmbArticulosRevista_Click()
   If Not m_EditorPrincipal.Cargar(sContenido) Then Return
   sRutaArchivoAbierto = sRutaCompleta
 
-  ' LLENAR EL GRID CON LAS MARCAS EXISTENTES
-  m_GestorComentarios.ActualizarGridComentarios(gvComentarios, m_EditorPrincipal.Texto())
+  ' SUS MARCAS, POR SI EL ARCHIVO CAMBIÓ EN EL DISCO DESDE LA ÚLTIMA LECTURA
+  m_GestorComentarios.ActualizarArchivo(sRutaArchivoAbierto, m_EditorPrincipal.Texto())
 
   ' ACTUALIZAMOS EL CONTEO DE LINEAS
   ActualizarContadorLineas()
@@ -4831,6 +4832,9 @@ Public Sub RefrescarTrasActualizar()
       CargarListaArticulosMD()
       bAbriendoProyecto = False
     Endif
+    ' LOS DEMÁS ARCHIVOS TAMBIÉN PUDIERON CAMBIAR: ÁRBOL Y MARCAS, DESDE EL DISCO
+    m_Estructura.Construir()
+    m_GestorComentarios.Construir()
   Endif
 
   sBibliografia = m_EditorHTML.ArchivoAbierto()
@@ -5332,8 +5336,8 @@ Public Sub AbrirProyectoMD(sRutaSeleccionada As String) As Boolean
   ' ÁRBOL DE ESTRUCTURA DEL PROYECTO NUEVO, DESDE LOS ARCHIVOS EN DISCO
   m_Estructura.Construir()
 
-  ' --- 18. ACTUALIZAR GRID DE COMENTARIOS Y CONTADOR DE LÍNEAS ---
-  m_GestorComentarios.ActualizarGridComentarios(gvComentarios, m_EditorPrincipal.Texto())
+  ' --- 18. MARCAS DE TODOS LOS ARCHIVOS (SC-134) Y CONTADOR DE LÍNEAS ---
+  m_GestorComentarios.Construir()
   ActualizarContadorLineas()
   ' EL PANEL DERECHO ARRANCA OCULTO EN CADA APERTURA COMPLETA, CON SU BOTÓN A LA VISTA
   tbMostrarPanelDerecho.Visible = True
@@ -5528,6 +5532,39 @@ Public Sub btnRemBuscar_Click()
   Else
     txtRemBuscar.SetFocus()
   Endif
+
+End
+
+' ============================================
+' Función   : TabPanelIzquierdaInferior_Click
+' Propósito : AL ENTRAR EN «MARCADORES», RELEE LAS MARCAS DEL DISCO. CUBRE LO QUE
+'             ESCRIBE EN VARIOS .md SIN PASAR POR EL EDITOR (NOTAS AL PIE,
+'             SANITIZACIÓN) O DESDE FUERA DE LA APLICACIÓN
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub TabPanelIzquierdaInferior_Click()
+
+  If TabPanelIzquierdaInferior.Index <> m_Constantes.PESTANA_INFERIOR_MARCADORES Then Return
+  m_GestorComentarios.Construir()
+
+End
+
+' ============================================
+' Función   : gvComentarios_Click
+' Propósito : LLEVA EL EDITOR A LA MARCA DE LA FILA ELEGIDA, EN EL ARCHIVO QUE
+'             SEA. Click Y NO Select: ASIGNAR Row DESDE EL CÓDIGO NO DEBE
+'             NAVEGAR (GV-78)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvComentarios_Click()
+
+  m_GestorComentarios.IrAMarca()
+
+  ' EL Click LLEGA DIFERIDO, DESPUÉS DE QUE LA GRILLA TOMÓ EL FOCO: ESTE
+  ' SetFocus GANA (MISMO CASO QUE gvResultados_Click, RC-GM-07)
+  txtEditorProyecto.SetFocus()
 
 End
 

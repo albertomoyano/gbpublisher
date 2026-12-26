@@ -1,208 +1,592 @@
 ' Gambas module file
 
-' ============================================================================
-' MÓDULO: m_GestorComentarios
-' DESCRIPCIÓN: Gestiona la extracción, visualización y navegación de marcas
-'              de comentarios (INFO, FIXME, ERROR) en el editor de texto.
-' AUTOR: Alberto Moyano
-' FECHA: 09/12/2025
-' ============================================================================
+' ============================================
+' Módulo    : m_GestorComentarios
+' Propósito : PESTAÑA «MARCADORES» (gvComentarios, EN TabPanelIzquierdaInferior).
+'             Lista las marcas de trabajo INFO, FIXME y ERROR de TODOS los .md
+'             del proyecto, lleva el editor a la que se elige y avisa cuáles
+'             están mal separadas del texto (SC-134).
+'
+'             LA MARCA es una definición de vínculo de Markdown que nadie usa:
+'                 [dd-mm-aaaa hh:nn usuario]: # (TIPO: texto)
+'             Pandoc la descarta solo si empieza párrafo. Pegada al párrafo de
+'             arriba deja de ser una definición y SALE IMPRESA: por eso el
+'             control de separación. SOLO AVISA: el texto lo corrige la persona.
+'
+'             CUÁNDO SE LEE: todos los archivos al abrir el proyecto, al entrar en
+'             la pestaña y cuando cambia la lista de archivos o se trae algo por
+'             git (Construir); uno solo al guardarlo, reemplazar en él,
+'             recargarlo o abrirlo en el editor (ActualizarArchivo). Los mismos
+'             puntos que el árbol de m_Estructura (SC-18).
+'
+'             LAS MARCAS SE INSERTAN EN OTRO LADO:
+'             m_FuncionesGenericas.InsertarFechaHoraComentario
+' Autor     : Alberto Moyano
+' ============================================
 
-' ----------------------------------------------------------------------------
-' ESTRUCTURA: ComentarioMarca
-' DESCRIPCIÓN: Almacena los datos de una marca de comentario encontrada
-' ----------------------------------------------------------------------------
+' --- UNA MARCA ENCONTRADA ---
 Public Struct ComentarioMarca
-  Linea As Integer        ' Número de línea donde se encuentra (base 0)
-  Tipo As String          ' Tipo: INFO, FIXME, ERROR
-  FechaHora As String     ' Fecha y hora del comentario
-  Usuario As String       ' Usuario que creó la marca
-  TextoCompleto As String ' Línea completa para referencia
+  Ruta As String          ' RUTA ABSOLUTA DEL ARCHIVO
+  Linea As Integer        ' LÍNEA DONDE EMPIEZA, BASE 0
+  UltimaLinea As Integer  ' LÍNEA DONDE TERMINA: CASI SIEMPRE LA MISMA
+  Tipo As String          ' INFO, FIXME O ERROR (O EL QUE SE HAYA ESCRITO)
+  FechaHora As String     ' dd-mm-aaaa hh:nn, O "" SI SE ESCRIBIÓ A MANO SIN FECHA
+  Usuario As String       ' QUIÉN LA PUSO
+  Texto As String         ' LO QUE DICE, SIN EL TIPO
+  Cruda As String         ' DESDE EL CORCHETE HASTA EL FIN DE LA LÍNEA: LA UBICA AL SALTAR
+  Problema As String      ' "" SI ESTÁ BIEN; SI NO, QUÉ LE PASA
 End Struct
 
-' ----------------------------------------------------------------------------
-' FUNCIÓN: ExtraerMarcasComentarios
-' DESCRIPCIÓN: Analiza el texto del editor y extrae todas las marcas de
-'              comentarios que coincidan con el patrón establecido.
-' PARÁMETROS:
-'   - texto: String con el contenido completo del editor
-' RETORNA: Array de ComentarioMarca con todas las marcas encontradas
-' PATRÓN BUSCADO: [dd-mm-yyyy hh:nn USUARIO]: # (TIPO: ...)
-' ----------------------------------------------------------------------------
-Public Function ExtraerMarcasComentarios(texto As String) As ComentarioMarca[]
+' --- COLUMNAS DE LA GRILLA ---
+Private Const C_ARCHIVO As Integer = 0
+Private Const C_LINEA As Integer = 1
+Private Const C_TIPO As Integer = 2
+Private Const C_FECHA As Integer = 3
+Private Const C_USUARIO As Integer = 4
+Private Const C_TEXTO As Integer = 5
 
-  Dim marcas As New ComentarioMarca[]
-  Dim lineas As String[]
-  Dim linea As String
+' --- AVISOS DE SEPARACIÓN ---
+Private Const AVISO_DELANTE As String = "Tiene texto delante en la misma línea: sale impresa"
+Private Const AVISO_NUMERAL As String = "Falta el espacio entre # y el paréntesis: puede salir impresa"
+Private Const AVISO_SIN_CIERRE As String = "Falta cerrar un paréntesis: puede salir impresa"
+Private Const AVISO_DETRAS As String = "Tiene texto después del paréntesis que la cierra: sale impresa"
+Private Const AVISO_ANTES As String = "Falta la línea en blanco de antes: puede salir impresa"
+Private Const AVISO_SANGRIA As String = "Tiene sangría de cuatro espacios o más: puede salir impresa como código"
+Private Const AVISO_DESPUES As String = "Falta la línea en blanco de después"
+
+' --- ESTADO DE LA PESTAÑA ---
+Private $hGrilla As GridView
+' LOS ARCHIVOS EN ORDEN EDITORIAL; $cMarcas TIENE LAS DE CADA UNO, POR SU RUTA
+Private $aRutas As New String[]
+Private $cMarcas As New Collection
+' UNA MARCA POR FILA DE LA GRILLA, EN EL MISMO ORDEN
+Private $aFilas As New ComentarioMarca[]
+
+' ============================================
+' Función   : Iniciar
+' Propósito : Asociar el módulo a su grilla y darle forma. Una sola vez, al
+'             abrir FMain
+' Parámetros: hGrilla As GridView — FMain.gvComentarios
+' Retorna   : nada
+' ============================================
+Public Sub Iniciar(hGrilla As GridView)
+
+  $hGrilla = hGrilla
+
+  With $hGrilla
+    .Mode = Select.Single
+    .Grid = True
+    .Header = GridView.Horizontal
+    ' «Texto» ES LA ÚLTIMA COLUMNA Y PUEDE NO ENTRAR: HACE FALTA LA BARRA HORIZONTAL
+    .ScrollBar = Scroll.Both
+    .Columns.Count = 6
+    .Columns[C_ARCHIVO].Title = "Archivo"
+    .Columns[C_ARCHIVO].Width = 200
+    .Columns[C_LINEA].Title = "Línea"
+    .Columns[C_LINEA].Width = 60
+    .Columns[C_TIPO].Title = "Tipo"
+    .Columns[C_TIPO].Width = 70
+    .Columns[C_FECHA].Title = "Fecha"
+    .Columns[C_FECHA].Width = 140
+    .Columns[C_USUARIO].Title = "Usuario"
+    .Columns[C_USUARIO].Width = 110
+    .Columns[C_TEXTO].Title = "Texto"
+    .Columns[C_TEXTO].Width = 600
+  End With
+
+  Vaciar()
+
+End
+
+' ============================================
+' Función   : Vaciar
+' Propósito : Dejar la pestaña sin marcas. La llama m_InicioCierre al cerrar:
+'             las rutas de otro proyecto no pueden quedar en la grilla (RC-GM-16)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Vaciar()
+
+  $aRutas.Clear()
+  $cMarcas.Clear()
+  $aFilas.Clear()
+  If $hGrilla Then $hGrilla.Rows.Count = 0
+
+End
+
+' ============================================
+' Función   : Construir
+' Propósito : Leer del disco todos los .md del proyecto y listar sus marcas. Van
+'             los archivos del combobox del editor: el principal, front-matter,
+'             articulos y back-matter
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Construir()
+
+  Dim aRutas As New String[]
+  Dim aEtiquetas As New String[]
+  Dim aIlegibles As New String[]
+  Dim sContenido As String
   Dim i As Integer
-  Dim marca As ComentarioMarca
-  Dim posInicio As Integer
-  Dim posFin As Integer
-  Dim contenido As String
-  Dim restoCadena As String
 
-  ' Dividir el texto en líneas
-  lineas = Split(texto, "\n")
+  ' --- 1. INICIALIZACIÓN ---
+  Vaciar()
+  If Not m_FuncionesGenericas.ObtenerArchivosMD(aRutas, aEtiquetas) Then Return
 
-  ' Recorrer cada línea buscando el patrón de comentario
-  For i = 0 To lineas.Max
-    linea = Trim(lineas[i])
+  ' --- 2. LECTURA, ARCHIVO POR ARCHIVO ---
+  For i = 0 To aRutas.Max
+    ' DE LA RAÍZ VA SOLO EL PRINCIPAL: OTRO .md SUELTO (UN README) NO ESTÁ EN EL
+    ' COMBOBOX Y EL CLIC NO PODRÍA ABRIRLO. If ANIDADO (RC-GM-17)
+    If String.InStr(aEtiquetas[i], "/") = 0 Then
+      If aRutas[i] <> m_InicioCierre.ArchivoProyectoEnCurso Then Continue
+    Endif
 
-    ' Verificar si la línea contiene el patrón de marca
-    ' Patrón: [dd-mm-yyyy hh:nn USUARIO]: # (TIPO: ...)
-    If linea Like "\\[*\\]: # (*:*)" Then
+    Try sContenido = File.Load(aRutas[i])
+    If Error Then
+      aIlegibles.Add(aEtiquetas[i])
+      Continue
+    Endif
+    $aRutas.Add(aRutas[i])
+    $cMarcas[aRutas[i]] = ExtraerMarcas(sContenido, aRutas[i])
+  Next
 
-      marca = New ComentarioMarca
-      marca.Linea = i
-      marca.TextoCompleto = linea
+  ' --- 3. GRILLA ---
+  Pintar()
 
-      ' Extraer contenido entre corchetes [...]
-      posInicio = InStr(linea, "[")
-      posFin = InStr(linea, "]")
+  ' --- 4. LO QUE NO SE PUDO LEER SE DICE (GV-23), EN UN SOLO AVISO ---
+  If aIlegibles.Count > 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No se pudieron leer las marcas de:" & gb.NewLine & aIlegibles.Join(gb.NewLine))
+  Endif
 
-      If posInicio > 0 And posFin > posInicio Then
-        contenido = Mid(linea, posInicio + 1, posFin - posInicio - 1)
-        ' contenido = "dd-mm-yyyy hh:nn USUARIO"
+End
 
-        ' Extraer fecha/hora (primeros 16 caracteres: "dd-mm-yyyy hh:nn")
-        If Len(contenido) >= 16 Then
-          marca.FechaHora = Left(contenido, 16)
-          ' El resto es el usuario
-          marca.Usuario = Trim(Mid(contenido, 18))
-        Endif
+' ============================================
+' Función   : ActualizarArchivo
+' Propósito : Rehacer las marcas de un archivo desde su texto, sin releer los demás
+' Parámetros: sRuta As String — ruta absoluta
+'             sContenido As String — su texto
+' Retorna   : nada
+' ============================================
+Public Sub ActualizarArchivo(sRuta As String, sContenido As String)
+
+  ' UN ARCHIVO QUE NO ESTÁ EN LA LISTA NO SE AGREGA: DURANTE LA APERTURA LA LISTA
+  ' ES TODAVÍA LA DEL PROYECTO ANTERIOR, Y UNO NUEVO LO INCORPORA Construir
+  If Not $cMarcas.Exist(sRuta) Then Return
+  $cMarcas[sRuta] = ExtraerMarcas(sContenido, sRuta)
+  Pintar()
+
+End
+
+' ============================================
+' Función   : ExtraerMarcas
+' Propósito : Encontrar las marcas de un .md y controlar su separación. Saltea
+'             el encabezado YAML y los bloques de código, donde una marca es un
+'             ejemplo (mismo criterio que m_Estructura.AnalizarTitulos)
+' Parámetros: sTexto As String — contenido del .md
+'             sRuta As String — ruta absoluta, se copia en cada marca
+' Retorna   : ComentarioMarca[] — las marcas en orden de aparición
+' ============================================
+Public Function ExtraerMarcas(sTexto As String, sRuta As String) As ComentarioMarca[]
+
+  Dim aMarcas As New ComentarioMarca[]
+  Dim hMarca As ComentarioMarca
+  Dim aLineas As String[]
+  Dim sLinea As String
+  Dim sCerco As String
+  Dim bEnYaml As Boolean
+  Dim iLeidaHasta As Integer = -1
+  Dim iFinLimpio As Integer = -1
+  Dim i As Integer
+
+  ' --- 1. INICIALIZACIÓN: LÍNEAS CON SALTO LF, COMO LAS DEL EDITOR (GV-47) ---
+  If sTexto = "" Then Return aMarcas
+  sTexto = Replace(sTexto, Chr(13) & Chr(10), Chr(10))
+  aLineas = Split(sTexto, Chr(10))
+  bEnYaml = (aLineas[0] = "---")
+
+  For i = 0 To aLineas.Max
+    ' UNA LÍNEA QUE ES CONTINUACIÓN DE LA MARCA ANTERIOR YA ESTÁ LEÍDA
+    If i <= iLeidaHasta Then Continue
+    sLinea = aLineas[i]
+
+    ' --- 2. YAML: TERMINA EN --- O ... ---
+    If bEnYaml Then
+      If i > 0 Then
+        If sLinea = "---" Or If sLinea = "..." Then bEnYaml = False
       Endif
+      Continue
+    Endif
 
-      ' Extraer tipo de comentario entre paréntesis (TIPO: ...)
-      posInicio = InStr(linea, "(")
+    ' --- 3. BLOQUES DE CÓDIGO CERCADOS ---
+    If sCerco <> "" Then
+      If String.Left(LTrim(sLinea), 3) = sCerco Then sCerco = ""
+      Continue
+    Endif
+    If String.Left(LTrim(sLinea), 3) = "```" Then
+      sCerco = "```"
+      Continue
+    Endif
+    If String.Left(LTrim(sLinea), 3) = "~~~" Then
+      sCerco = "~~~"
+      Continue
+    Endif
 
-      If posInicio > 0 Then
-        ' Obtener el resto de la cadena desde "("
-        restoCadena = Mid(linea, posInicio + 1)
-        ' Buscar ":" en esa subcadena
-        posFin = InStr(restoCadena, ":")
-        If posFin > 0 Then
-          marca.Tipo = Trim(Left(restoCadena, posFin - 1))
-        Endif
+    ' --- 4. LA MARCA, SI LA HAY ---
+    hMarca = LeerMarca(aLineas, i, iFinLimpio)
+    If Not hMarca Then Continue
+    hMarca.Ruta = sRuta
+    aMarcas.Add(hMarca)
+    iLeidaHasta = hMarca.UltimaLinea
+
+    ' LA QUE SIGUE PUEDE IR PEGADA SOLO SI ESTA NO SE IMPRIME: PEGADA A UNA QUE
+    ' SALE COMO TEXTO, SALE TAMBIÉN
+    If hMarca.Problema = "" Or If hMarca.Problema = AVISO_DESPUES Then iFinLimpio = iLeidaHasta
+  Next
+
+  Return aMarcas
+
+End
+
+' ============================================
+' Función   : LeerMarca
+' Propósito : Leer la marca que empieza en una línea y decir qué problema tiene
+' Parámetros: aLineas As String[] — todas las líneas del archivo
+'             iLinea As Integer — la línea a mirar, base 0
+'             iFinAnterior As Integer — última línea de la marca anterior si no
+'                                       se imprime, o -1
+' Retorna   : ComentarioMarca — la marca, o Null si la línea no tiene una
+' ============================================
+Private Function LeerMarca(aLineas As String[], iLinea As Integer, iFinAnterior As Integer) As ComentarioMarca
+
+  Dim hMarca As ComentarioMarca
+  Dim sLinea As String
+  Dim sAntes As String
+  Dim sRotulo As String
+  Dim sCuerpo As String
+  Dim sResto As String
+  Dim iAbre As Integer
+  Dim iCierra As Integer
+  Dim iUltima As Integer
+  Dim iPos As Integer
+  Dim bConFecha As Boolean
+  Dim bPegada As Boolean
+
+  ' --- 1. EL RÓTULO: [ … ]: ---
+  ' DESCARTE RÁPIDO: LA GRAN MAYORÍA DE LAS LÍNEAS NO TIENE «]:»
+  ' InStr, Left Y Mid EN BYTES: SOLO SE CORTA EN CARACTERES ASCII, NUNCA EN MEDIO
+  ' DE UNO MULTIBYTE (RC-GM-12)
+  sLinea = aLineas[iLinea]
+  iCierra = InStr(sLinea, "]:")
+  If iCierra = 0 Then Return Null
+  iAbre = RInStr(sLinea, "[", iCierra)
+  If iAbre = 0 Then Return Null
+  sAntes = Left(sLinea, iAbre - 1)
+  sRotulo = Trim(Mid(sLinea, iAbre + 1, iCierra - iAbre - 1))
+  bConFecha = sRotulo Like "[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9] [0-9][0-9]:[0-9][0-9]*"
+
+  ' --- 2. EL DESTINO: # Y EL PARÉNTESIS, CON O SIN ESPACIOS ---
+  sCuerpo = LTrim(Mid(sLinea, iCierra + 2))
+  If Left(sCuerpo, 1) <> "#" Then Return Null
+  sCuerpo = Mid(sCuerpo, 2)
+  bPegada = (Left(sCuerpo, 1) = "(")
+  sCuerpo = LTrim(sCuerpo)
+  If Left(sCuerpo, 1) <> "(" Then Return Null
+  sCuerpo = Mid(sCuerpo, 2)
+
+  ' --- 3. EL TIPO: SIN «TIPO:» ES EL ANCLA DE CIERRE DE UN SHORTCODE (SC-33) ---
+  iPos = InStr(sCuerpo, ":")
+  If iPos = 0 Then Return Null
+  ' CON TEXTO DELANTE SE EXIGE LA FECHA: SIN ELLA PUEDE SER PROSA
+  If Trim(sAntes) <> "" Then
+    If Not bConFecha Then Return Null
+  Endif
+  hMarca = New ComentarioMarca
+  hMarca.Linea = iLinea
+  hMarca.Tipo = Trim(Left(sCuerpo, iPos - 1))
+  hMarca.Cruda = Mid(sLinea, iAbre)
+  sCuerpo = Mid(sCuerpo, iPos + 1)
+
+  ' --- 4. FECHA Y USUARIO ---
+  If bConFecha Then
+    hMarca.FechaHora = Left(sRotulo, 16)
+    hMarca.Usuario = Trim(Mid(sRotulo, 17))
+  Else
+    hMarca.Usuario = sRotulo
+  Endif
+
+  ' --- 5. EL TEXTO: PUEDE SEGUIR EN LAS LÍNEAS DE ABAJO HASTA UNA EN BLANCO ---
+  ' SI EL PARÉNTESIS NO CIERRA ANTES, LA MARCA ES LA PRIMERA LÍNEA SOLA
+  iUltima = iLinea
+  iPos = CierreDelParentesis(sCuerpo)
+  sResto = sCuerpo
+  While iPos = 0
+    If iUltima >= aLineas.Max Then Break
+    If Trim(aLineas[iUltima + 1]) = "" Then Break
+    Inc iUltima
+    sResto &= " " & Trim(aLineas[iUltima])
+    iPos = CierreDelParentesis(sResto)
+  Wend
+  If iPos = 0 Then
+    iUltima = iLinea
+    hMarca.Texto = Trim(sCuerpo)
+    sResto = ""
+  Else
+    hMarca.Texto = Trim(Left(sResto, iPos - 1))
+    sResto = Trim(Mid(sResto, iPos + 1))
+  Endif
+  hMarca.UltimaLinea = iUltima
+
+  ' --- 6. SEPARACIÓN: SE INFORMA EL PROBLEMA MÁS GRAVE ---
+  ' ENTRE DOS MARCAS SEGUIDAS NO HACE FALTA LÍNEA EN BLANCO
+  If Trim(sAntes) <> "" Then
+    hMarca.Problema = AVISO_DELANTE
+  Else If bPegada Then
+    hMarca.Problema = AVISO_NUMERAL
+  Else If iPos = 0 Then
+    hMarca.Problema = AVISO_SIN_CIERRE
+  Else If sResto <> "" Then
+    hMarca.Problema = AVISO_DETRAS
+  Else If FaltaBlancoAntes(aLineas, iLinea, iFinAnterior) Then
+    hMarca.Problema = AVISO_ANTES
+  Else If String.Len(Replace(sAntes, Chr(9), "    ")) >= 4 Then
+    hMarca.Problema = AVISO_SANGRIA
+  Else If FaltaBlancoDespues(aLineas, iUltima) Then
+    hMarca.Problema = AVISO_DESPUES
+  Endif
+
+  Return hMarca
+
+End
+
+' ============================================
+' Función   : CierreDelParentesis
+' Propósito : Encontrar el paréntesis que cierra la marca, contando los que se
+'             abren adentro. Uno precedido por \ no cuenta, como en Pandoc
+' Parámetros: sTexto As String — lo que sigue al paréntesis de apertura
+' Retorna   : Integer — posición en bytes, base 1; 0 si no cierra
+' ============================================
+Private Function CierreDelParentesis(sTexto As String) As Integer
+
+  Dim iNivel As Integer = 1
+  Dim i As Integer
+
+  ' BYTE A BYTE: LOS TRES CARACTERES QUE SE MIRAN SON ASCII (RC-GM-12)
+  i = 1
+  While i <= Len(sTexto)
+    Select Case Mid(sTexto, i, 1)
+      Case "\\"
+        Inc i
+      Case "("
+        Inc iNivel
+      Case ")"
+        Dec iNivel
+        If iNivel = 0 Then Return i
+    End Select
+    Inc i
+  Wend
+
+  Return 0
+
+End
+
+' ============================================
+' Función   : FaltaBlancoAntes
+' Propósito : Decir si la marca está pegada a lo que tiene arriba
+' Parámetros: aLineas As String[] — líneas del archivo
+'             iLinea As Integer — línea donde empieza la marca
+'             iFinAnterior As Integer — última línea de la marca anterior si no
+'                                       se imprime, o -1
+' Retorna   : Boolean — True si falta la línea en blanco
+' ============================================
+Private Function FaltaBlancoAntes(aLineas As String[], iLinea As Integer, iFinAnterior As Integer) As Boolean
+
+  If iLinea = 0 Then Return False
+  If iFinAnterior = iLinea - 1 Then Return False
+  Return Trim(aLineas[iLinea - 1]) <> ""
+
+End
+
+' ============================================
+' Función   : FaltaBlancoDespues
+' Propósito : Decir si la marca está pegada a lo que tiene abajo
+' Parámetros: aLineas As String[] — líneas del archivo
+'             iUltima As Integer — línea donde termina la marca
+' Retorna   : Boolean — True si falta la línea en blanco
+' ============================================
+Private Function FaltaBlancoDespues(aLineas As String[], iUltima As Integer) As Boolean
+
+  Dim hSiguiente As ComentarioMarca
+
+  If iUltima >= aLineas.Max Then Return False
+  If Trim(aLineas[iUltima + 1]) = "" Then Return False
+  ' OTRA MARCA A CONTINUACIÓN NO ES UN PROBLEMA, SALVO QUE LLEVE TEXTO DELANTE
+  hSiguiente = LeerMarca(aLineas, iUltima + 1, iUltima)
+  If Not hSiguiente Then Return True
+  Return hSiguiente.Problema = AVISO_DELANTE
+
+End
+
+' ============================================
+' Función   : Pintar
+' Propósito : Volcar las marcas a la grilla, en orden editorial. La que tiene un
+'             problema va con la fila en rojo claro y el motivo delante del texto
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Pintar()
+
+  Dim aMarcas As ComentarioMarca[]
+  Dim hMarca As ComentarioMarca
+  Dim sRuta As String
+  Dim iFilaActual As Integer
+  Dim i As Integer
+  Dim j As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  If Not $hGrilla Then Return
+  iFilaActual = $hGrilla.Row
+  $aFilas.Clear()
+
+  ' --- 2. UNA FILA POR MARCA ---
+  For Each sRuta In $aRutas
+    aMarcas = $cMarcas[sRuta]
+    For i = 0 To aMarcas.Max
+      $aFilas.Add(aMarcas[i])
+    Next
+  Next
+
+  ' --- 3. GRILLA. PASAR POR 0 BORRA LOS COLORES DE LA CARGA ANTERIOR ---
+  With $hGrilla
+    .Rows.Count = 0
+    .Rows.Count = $aFilas.Count
+
+    For i = 0 To $aFilas.Max
+      hMarca = $aFilas[i]
+      .[i, C_ARCHIVO].Text = File.Name(hMarca.Ruta)
+      .[i, C_LINEA].Text = CStr(hMarca.Linea + 1)
+      .[i, C_TIPO].Text = hMarca.Tipo
+      .[i, C_FECHA].Text = hMarca.FechaHora
+      .[i, C_USUARIO].Text = hMarca.Usuario
+      .[i, C_TEXTO].Text = hMarca.Texto
+
+      Select Case Upper(hMarca.Tipo)
+        Case "ERROR"
+          .[i, C_TIPO].Foreground = Color.Red
+        Case "FIXME"
+          .[i, C_TIPO].Foreground = Color.Orange
+        Case "INFO"
+          .[i, C_TIPO].Foreground = Color.Blue
+      End Select
+
+      If hMarca.Problema <> "" Then
+        .[i, C_TEXTO].Text = "⚠ " & hMarca.Problema & " · " & hMarca.Texto
+        For j = 0 To C_TEXTO
+          .[i, j].Background = Color.RGB(255, 205, 205)
+        Next
       Endif
+    Next
 
-      ' Agregar la marca al array
-      marcas.Add(marca)
+    ' --- 4. LA FILA ELEGIDA SIGUE ELEGIDA. ASIGNAR Row NO DISPARA Click (GV-78) ---
+    If iFilaActual >= 0 Then
+      If iFilaActual < .Rows.Count Then .Row = iFilaActual
+    Endif
+  End With
 
+End
+
+' ============================================
+' Función   : IrAMarca
+' Propósito : Llevar el editor a la marca de la fila elegida: abre su archivo si
+'             hace falta (SC-06, GV-53) y la deja seleccionada con su párrafo
+'             arriba. La ubica por su texto: si se corrió de línea, la encuentra.
+'             La llama FMain.gvComentarios_Click (Click y no Select, GV-78)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub IrAMarca()
+
+  Dim hMarca As ComentarioMarca
+  Dim iFila As Integer
+  Dim iLinea As Integer
+  Dim aLineas As String[]
+  Dim iColumna As Integer
+
+  ' --- 1. LA MARCA, TOMADA ANTES DE ABRIR: ABRIR REHACE LA GRILLA ---
+  iFila = $hGrilla.Row
+  If iFila < 0 Then Return
+  If iFila > $aFilas.Max Then Return
+  hMarca = $aFilas[iFila]
+
+  ' --- 2. SU ARCHIVO, SI NO ES EL DEL EDITOR ---
+  If hMarca.Ruta <> FMain.sRutaArchivoAbierto Then
+    ' False ES CANCELADO O FALLA YA INFORMADA, SALVO QUE YA NO ESTÉ EN EL DISCO
+    If Not Exist(hMarca.Ruta) Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("El archivo ya no está en el proyecto:" & gb.NewLine & hMarca.Ruta)
+      Return
+    Endif
+    If Not m_Estructura.AbrirArchivo(EtiquetaDelCombo(hMarca.Ruta)) Then Return
+  Endif
+
+  ' --- 3. DÓNDE ESTÁ AHORA, EN EL TEXTO DEL EDITOR ---
+  aLineas = Split(m_EditorPrincipal.Texto(), Chr(10))
+  iLinea = UbicarMarca(aLineas, hMarca)
+  If iLinea < 0 Then
+    ' SE BORRÓ O SE CAMBIÓ SIN GUARDAR: LA LISTA SE PONE AL DÍA CON EL EDITOR
+    ActualizarArchivo(hMarca.Ruta, m_EditorPrincipal.Texto())
+    m_Sonido.sonar("Info")
+    Message.Info("Esa marca ya no está en el texto, o cambió." & gb.NewLine & "Se actualizó la lista.")
+    Return
+  Endif
+
+  ' --- 4. SALTO: EN CARACTERES (RC-GM-21) ---
+  iColumna = String.InStr(aLineas[iLinea], hMarca.Cruda) - 1
+  m_EditorPrincipal.IrA(m_EditorPrincipal.PosicionDe(iLinea, iColumna), String.Len(hMarca.Cruda))
+
+End
+
+' ============================================
+' Función   : UbicarMarca
+' Propósito : Encontrar la línea de una marca, desde la guardada hacia afuera:
+'             gana la más cercana (como m_Estructura.ReubicarLinea)
+' Parámetros: aLineas As String[] — líneas del editor
+'             hMarca As ComentarioMarca — la marca buscada
+' Retorna   : Integer — línea base 0, o -1 si ya no está
+' ============================================
+Private Function UbicarMarca(aLineas As String[], hMarca As ComentarioMarca) As Integer
+
+  Dim iDesvio As Integer
+  Dim iLinea As Integer
+
+  For iDesvio = 0 To Max(hMarca.Linea, aLineas.Max)
+    iLinea = hMarca.Linea + iDesvio
+    If iLinea <= aLineas.Max Then
+      If InStr(aLineas[iLinea], hMarca.Cruda) > 0 Then Return iLinea
+    Endif
+    iLinea = hMarca.Linea - iDesvio
+    If iLinea >= 0 Then
+      If iLinea <= aLineas.Max Then
+        If InStr(aLineas[iLinea], hMarca.Cruda) > 0 Then Return iLinea
+      Endif
     Endif
   Next
 
-  Return marcas
+  Return -1
 
 End
 
-' ----------------------------------------------------------------------------
-' PROCEDIMIENTO: ActualizarGridComentarios
-' DESCRIPCIÓN: Llena el GridView con las marcas de comentarios encontradas
-'              en el editor. Debe llamarse después de guardar el documento.
-' PARÁMETROS:
-'   - grid: Referencia al GridView donde mostrar las marcas
-'   - texto: Contenido del editor a analizar
-' NOTAS:
-'   - Limpia el grid antes de llenarlo
-'   - Configura colores según el tipo de comentario
-'   - Almacena el número de línea en grid.Data para navegación
-' ----------------------------------------------------------------------------
-Public Sub ActualizarGridComentarios(grid As GridView, texto As String)
+' ============================================
+' Función   : EtiquetaDelCombo
+' Propósito : Dar el texto con que un archivo figura en cmbArticulosRevista: el
+'             nombre del proyecto para el principal, la ruta relativa para el resto
+' Parámetros: sRuta As String — ruta absoluta
+' Retorna   : String — texto del combobox
+' ============================================
+Private Function EtiquetaDelCombo(sRuta As String) As String
 
-  Dim marcas As ComentarioMarca[]
-  Dim marca As ComentarioMarca
-  Dim i As Integer
-
-  ' Extraer todas las marcas del texto
-  marcas = ExtraerMarcasComentarios(texto)
-
-  ' Configurar el grid
-  With grid
-    ' Limpiar contenido previo
-    .Rows.Count = 0
-
-    ' Configurar columnas si no están configuradas
-    If .Columns.Count = 0 Then
-      .Columns.Count = 4
-      .Columns[0].Title = "Línea"
-      .Columns[0].Width = 60
-      .Columns[1].Title = "Tipo"
-      .Columns[1].Width = 100
-      .Columns[2].Title = "Fecha/Hora"
-      .Columns[2].Width = 150
-      .Columns[3].Title = "Usuario"
-      .Columns[3].Width = 150
-    Endif
-
-    ' Agregar filas con las marcas encontradas
-    .Rows.Count = marcas.Count
-
-    For i = 0 To marcas.Max
-      marca = marcas[i]
-
-      ' Llenar celdas
-      ' Línea +1 para mostrar numeración base 1 (más natural para el usuario)
-      .[i, 0].Text = Str(marca.Linea + 1)
-      .[i, 1].Text = marca.Tipo
-      .[i, 2].Text = marca.FechaHora
-      .[i, 3].Text = marca.Usuario
-
-      ' Almacenar número de línea real (base 0) en Tag para navegación
-      .[i, 0].Tag = marca.Linea
-
-      ' Colorear según tipo de comentario
-      Select Case Upper(marca.Tipo)
-        Case "ERROR"
-          .[i, 1].Foreground = Color.Red
-        Case "FIXME"
-          .[i, 1].Foreground = Color.Orange
-        Case "INFO"
-          .[i, 1].Foreground = Color.Blue
-      End Select
-
-    Next
-
-  End With
-
-End
-
-' ----------------------------------------------------------------------------
-' PROCEDIMIENTO: ConfigurarGridComentarios
-' DESCRIPCIÓN: Configura las propiedades iniciales del GridView para
-'              mostrar las marcas de comentarios correctamente.
-' PARÁMETROS:
-'   - grid: Referencia al GridView a configurar
-' NOTAS:
-'   - Llamar una vez al iniciar el formulario (Form_Open)
-'   - Configura columnas, anchos y propiedades visuales
-' ----------------------------------------------------------------------------
-Public Sub ConfigurarGridComentarios(grid As GridView)
-
-  With grid
-    ' Configurar columnas
-    .Columns.Count = 4
-
-    .Columns[0].Title = "Línea"
-    .Columns[0].Width = 60
-    ' .Columns[0].Alignment = Align.Center
-
-    .Columns[1].Title = "Tipo"
-    .Columns[1].Width = 100
-    ' .Columns[1].Alignment = Align.Center
-
-    .Columns[2].Title = "Fecha/Hora"
-    .Columns[2].Width = 150
-    ' .Columns[2].Alignment = Align.Center
-
-    .Columns[3].Title = "Usuario"
-    .Columns[3].Width = 150
-    ' .Columns[3].Alignment = Align.Left
-
-    ' Propiedades generales
-    .Mode = Select.Single  ' Selección de una sola fila
-    .Grid = True           ' Mostrar líneas de cuadrícula
-    .Header = GridView.Horizontal  ' Mostrar encabezados
-
-  End With
+  If sRuta = m_InicioCierre.ArchivoProyectoEnCurso Then Return m_InicioCierre.NombreProyectoEnCurso
+  Return String.Mid(sRuta, String.Len(m_InicioCierre.RutaProyectoEnCurso) + 2)
 
 End
