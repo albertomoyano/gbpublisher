@@ -8023,7 +8023,7 @@ PROBADO: 66 casos del script de sincronización, 42 del empuje y 12 de la traíd
 
 ### SC-134 — Las marcas de trabajo del editor (INFO, FIXME, ERROR): una lista de todo el proyecto, el clic lleva a la marca y la mal separada se avisa
 
-**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.2 / gb.qt6 / Pandoc 3.1.3 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.2 / gb.qt6 / Pandoc 3.1.3 / contenedor Ubuntu 24.04 y Linux Mint · **Verificado:** 2026-12
 
 DECISIÓN CERRADA (Alberto, 26/12/2026). Hasta entonces la pestaña «Marcadores» mostraba solo las del archivo abierto, el clic no hacía nada y nadie controlaba la separación.
 
@@ -8047,8 +8047,6 @@ LA SEPARACIÓN SE AVISA, NO SE CORRIGE. Una marca pegada al párrafo de arriba s
 `m_Estructura.AbrirArchivo` compara con la ruta completa: con la relativa, abrir el archivo principal devolvía False aunque se abriera.
 
 **Relaciones:** vinculo:GV-259,vinculo:SC-33,vinculo:SC-06,vinculo:SC-18,vinculo:SC-51,vinculo:GV-52,vinculo:GV-53,vinculo:GV-78
-
-**PENDIENTE:** Probar la pestaña en Mint, con un proyecto real.
 
 ---
 
