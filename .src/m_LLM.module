@@ -269,6 +269,80 @@ Public Sub LlenarCombo(cmb As ComboBox, sModo As String)
 End
 
 ' ============================================
+' Función   : ProveedorParaFormatear
+' Propósito : Proveedor con el que «Dar forma con IA» trabaja mientras no
+'             exista el combo único de la pestaña IA (SC-129, decisión de
+'             Alberto del 27/12/2026: el botón queda activo con el último
+'             proveedor usado). Es el último elegido en el modo FORMATEAR si
+'             sigue utilizable; si no, el primero utilizable del catálogo
+' Parámetros: (ninguno)
+' Retorna   : String — identificador del proveedor; vacío si no hay ninguno
+' ============================================
+Public Function ProveedorParaFormatear() As String
+
+  Dim aArchivos As String[]
+  Dim aOrdenados As New String[]
+  Dim hProveedor As Settings
+  Dim sArchivo As String
+  Dim sId As String
+  Dim sUltimo As String
+  Dim iOrden As Integer
+
+  ' --- 1. EL ÚLTIMO ELEGIDO, SI SIGUE UTILIZABLE ---
+  ' UNA CREDENCIAL BORRADA O UN .conf RETIRADO LO DEJAN AFUERA
+  sUltimo = LeerPreferencia(CLAVE_ULTIMO & MODO_FORMATEAR, "")
+  If sUltimo <> "" Then
+    hProveedor = ObtenerProveedor(sUltimo)
+    If hProveedor Then
+      If ProveedorUtilizable(hProveedor, MODO_FORMATEAR) Then Return sUltimo
+    Endif
+  Endif
+
+  ' --- 2. SI NO, EL PRIMERO UTILIZABLE EN EL ORDEN DECLARADO ---
+  ' MISMO CRITERIO QUE LlenarCombo; UN ARCHIVO ILEGIBLE SE SALTEA EN SILENCIO:
+  ' ESTO NO ABRE NINGUNA LISTA, SOLO ELIGE
+  Try aArchivos = Dir(RutaLLM() &/ "proveedores", "*.conf", gb.File)
+  If Error Then
+    $sUltimoError = "No se pudo leer el catálogo de proveedores LLM: " & Error.Text
+    Return ""
+  Endif
+  For Each sArchivo In aArchivos
+    sId = File.BaseName(sArchivo)
+    hProveedor = ObtenerProveedor(sId)
+    If Not hProveedor Then Continue
+    If Not ProveedorUtilizable(hProveedor, MODO_FORMATEAR) Then Continue
+    iOrden = 999
+    Try iOrden = hProveedor["Proveedor/Orden", 999]
+    ' CEROS A LA IZQUIERDA PARA QUE Sort ORDENE COMO NÚMERO
+    aOrdenados.Add(Format$(iOrden, "000") & "|" & sId)
+  Next
+  If aOrdenados.Count = 0 Then Return ""
+  aOrdenados.Sort()
+
+  Return Mid$(aOrdenados[0], InStr(aOrdenados[0], "|") + 1)
+
+End
+
+' ============================================
+' Función   : NombreProveedor
+' Propósito : Nombre visible de un proveedor (Proveedor/Nombre del .conf),
+'             para que el botón diga con qué modelo va a trabajar
+' Parámetros: sId As String — identificador del proveedor
+' Retorna   : String — el nombre; el identificador si no tiene nombre o no
+'             se pudo leer
+' ============================================
+Public Function NombreProveedor(sId As String) As String
+
+  Dim hProveedor As Settings
+
+  hProveedor = ObtenerProveedor(sId)
+  If Not hProveedor Then Return sId
+
+  Return hProveedor["Proveedor/Nombre", sId]
+
+End
+
+' ============================================
 ' Función   : IdSeleccionado
 ' Propósito : Traduce el índice del combo al identificador del proveedor
 ' Parámetros: iIndice As Integer — índice elegido en el combo

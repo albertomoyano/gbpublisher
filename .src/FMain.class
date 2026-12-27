@@ -38,6 +38,10 @@ Private $aParesDerechos As New String[]
 ' FANTASMA. ES EL PATRÓN DE SC-06
 Private $bPoblandoPares As Boolean = False
 
+' BÚSQUEDA AL PEGAR EN txtTMPbiblio (SC-129, 27/12/2026): LA REFERENCIA YA
+' BUSCADA, PARA NO REPETIR LA CONSULTA SI EL TEXTO NO CAMBIÓ
+Private $sUltimaBuscadaBib As String
+
 ' HALLAZGOS DEL ÚLTIMO ANÁLISIS. LOS CONSUME EL CLICK EN LA FILA PARA SABER
 ' ADÓNDE SALTAR
 Private $aHallazgosPares As New CHallazgoPar[]
@@ -373,17 +377,11 @@ Public Sub BtnNuevoBib_Click()
   txtTMPbiblio.SetFocus
   TabPanelBibliografia.Index = 0
 
-  ' MODO LLM: CONSULTAR SOLO SI ESTÁ IMPLEMENTADO; SE REPONE EL DE LA SESIÓN ANTERIOR
-  ' ASIGNAR Value DISPARA Click SOLO SI CAMBIA (VERIFICADO EN BANCO, 3.19): EL LLENADO DEL COMBO VA APARTE
-  rdbConsultar.Enabled = m_LLM.ConsultarDisponible()
-  If m_LLM.ModoGuardado() = m_LLM.MODO_CONSULTAR Then
-    rdbConsultar.Value = True
-  Else
-    rdbFormatear.Value = True
-  Endif
-
-  ' PROVEEDORES LLM: SE RELEEN CADA VEZ, ASÍ UN .conf O UNA CREDENCIAL NUEVA APARECEN SIN REINICIAR
-  m_LLM.LlenarCombo(cmbLLM, ModoLLM())
+  ' AVISO DE LA BÚSQUEDA AL PEGAR: VACÍO HASTA QUE SE PEGUE ALGO (SC-129).
+  ' LOS RADIOS DE MODO Y EL COMBO DE PROVEEDOR SE RETIRARON EL 27/12/2026
+  ' EL ORIGEN PENDIENTE YA LO DESCARTÓ LimpiarTextboxBibtex
+  $sUltimaBuscadaBib = ""
+  MostrarAvisoBib("Pegue la referencia: se busca sola en la base.", False, False)
 
 End
 
@@ -6966,20 +6964,9 @@ Public Sub btnSnippets_Click()
 End
 
 ' ============================================
-' Función   : cmbLLM_Click
-' Propósito : Recuerda el proveedor elegido para la próxima sesión
-' Parámetros: ninguno
-' Retorna   : nada
-' ============================================
-Public Sub cmbLLM_Click()
-
-  m_LLM.RecordarEleccion(m_LLM.IdSeleccionado(cmbLLM.Index), ModoLLM())
-
-End
-
-' ============================================
 ' Función   : btnPrompt_Click
-' Propósito : Abre el editor del prompt del modo elegido
+' Propósito : Abre el editor del prompt de «Dar forma con IA». Pasa a
+'             FSysAdmin cuando se arme la pestaña IA (SC-129)
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -6988,173 +6975,309 @@ Public Sub btnPrompt_Click()
   Dim hForm As FPromptLLM
 
   hForm = New FPromptLLM
-  hForm.Iniciar(ModoLLM())
+  hForm.Iniciar(m_LLM.MODO_FORMATEAR)
   hForm.ShowModal()
 
 End
 
 ' ============================================
-' Función   : btnAnalizar_Click
-' Propósito : Analiza la referencia de txtTMPbiblio: primero la busca entre
-'             las entradas ya cargadas (todos los proyectos); si no está, o
-'             si el usuario lo pide, consulta al modelo elegido
+' Función   : txtTMPbiblio_Change
+' Propósito : Cada cambio de la referencia pegada reinicia la pausa de la
+'             búsqueda automática: se busca cuando el texto deja de cambiar
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
-Public Sub btnAnalizar_Click()
+Public Sub txtTMPbiblio_Change()
 
-  Dim hForm As FRespuestaLLM
+  ' --- 1. FUERA DE UN ALTA NO SE BUSCA ---
+  ' GuardarBibtex Y «Forzar» DESHABILITAN Y LIMPIAN LA CAJA: ESE Clear TAMBIÉN
+  ' LLEGA ACÁ, Y SOLO TIENE QUE APAGAR EL AVISO
+  If Not txtTMPbiblio.Enabled Then
+    TimerBuscarBib.Stop()
+    MostrarAvisoBib("", False, False)
+    Return
+  Endif
+
+  ' --- 2. REINICIO DE LA PAUSA ---
+  ' Stop ANTES DE Start: ASÍ LA PAUSA CUENTA DESDE EL ÚLTIMO CAMBIO Y NO DESDE
+  ' EL PRIMERO, SE REINICIE O NO UN Timer EN MARCHA CON Start
+  TimerBuscarBib.Stop()
+  TimerBuscarBib.Start()
+
+End
+
+' ============================================
+' Función   : TimerBuscarBib_Timer
+' Propósito : Terminó la pausa después del último cambio: se busca
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub TimerBuscarBib_Timer()
+
+  ' UNA SOLA VEZ POR PAUSA
+  TimerBuscarBib.Stop()
+  BuscarReferenciaPegada()
+
+End
+
+' ============================================
+' Función   : BuscarReferenciaPegada
+' Propósito : Busca la referencia pegada en todos los proyectos (DOI exacto y
+'             FULLTEXT verificado, m_BuscarBib.Buscar) y deja el resultado
+'             como aviso en la pestaña, sin ventanas: el usuario decide si
+'             mira las coincidencias (SC-129, primer momento de la búsqueda;
+'             el segundo es el control al guardar)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub BuscarReferenciaPegada()
+
+  Dim aIds As Integer[]
+  Dim sReferencia As String
+  Dim sProveedor As String
+
+  ' --- 1. VALIDACIÓN ---
+  sReferencia = Trim(txtTMPbiblio.Text)
+  If Not txtTMPbiblio.Enabled Then Return
+  If sReferencia = "" Then
+    $sUltimaBuscadaBib = ""
+    MostrarAvisoBib("Pegue la referencia: se busca sola en la base.", False, False)
+    Return
+  Endif
+  ' EL MISMO TEXTO YA SE BUSCÓ: EL AVISO QUE ESTÁ SIGUE VALIENDO
+  If sReferencia = $sUltimaBuscadaBib Then Return
+
+  ' --- 2. BÚSQUEDA ---
+  MostrarAvisoBib("Buscando en la base…", False, False)
+  Wait   ' PROCESA EVENTOS PENDIENTES PARA QUE SE VEA EL AVISO
+  aIds = m_BuscarBib.Buscar(sReferencia)
+  $sUltimaBuscadaBib = sReferencia
+
+  ' --- 3. AVISO SEGÚN EL RESULTADO ---
+  ' LA BÚSQUEDA FALLÓ: SE DICE (GV-23) Y LA IA QUEDA A MANO
+  If m_BuscarBib.UltimoError() <> "" Then
+    ' SIN MARCAR COMO BUSCADA: EL PRÓXIMO CAMBIO VUELVE A INTENTARLO
+    $sUltimaBuscadaBib = ""
+    sProveedor = m_LLM.ProveedorParaFormatear()
+    MostrarAvisoBib("No se pudo buscar en la base: " & m_BuscarBib.UltimoError(), False, sProveedor <> "")
+    Return
+  Endif
+
+  If aIds.Count > 0 Then
+    If m_BuscarBib.UltimoMotivo() = m_BuscarBib.MOTIVO_DOI Then
+      MostrarAvisoBib("Ya está en la base: coincidencia exacta por DOI.", True, False)
+    Else If aIds.Count = 1 Then
+      MostrarAvisoBib("Ya está en la base: 1 entrada coincide con esta referencia.", True, False)
+    Else
+      MostrarAvisoBib("Ya está en la base: " & aIds.Count & " entradas coinciden con esta referencia.", True, False)
+    Endif
+    Return
+  Endif
+
+  ' NADA EN LA BASE: SE OFRECE «DAR FORMA CON IA» SI HAY CON QUÉ
+  sProveedor = m_LLM.ProveedorParaFormatear()
+  If sProveedor <> "" Then
+    MostrarAvisoBib("No está en la base.", False, True)
+  Else
+    MostrarAvisoBib("No está en la base. Cargue los datos en la ficha.", False, False)
+  Endif
+
+End
+
+' ============================================
+' Función   : MostrarAvisoBib
+' Propósito : Escribe el aviso de la búsqueda y muestra los botones que
+'             corresponden. «Dar forma con IA» dice en el tooltip con qué
+'             proveedor va a trabajar
+' Parámetros: sTexto As String — aviso; vacío lo borra
+'             bCoincidencias As Boolean — muestra «Ver coincidencias»
+'             bIA As Boolean — muestra «Dar forma con IA»
+' Retorna   : nada
+' ============================================
+Private Sub MostrarAvisoBib(sTexto As String, bCoincidencias As Boolean, bIA As Boolean)
+
+  Dim sProveedor As String
+
+  ' --- 1. TEXTO: LO QUE HAY QUE MIRAR VA EN COLOR ---
+  lblAvisoBib.Text = sTexto
+  If bCoincidencias Then
+    lblAvisoBib.Foreground = &H0000FF
+  Else
+    lblAvisoBib.Foreground = Color.Default
+  Endif
+
+  ' --- 2. BOTONES ---
+  btnVerCandidatos.Visible = bCoincidencias
+  btnDarFormaIA.Visible = bIA
+  If bIA Then
+    sProveedor = m_LLM.ProveedorParaFormatear()
+    btnDarFormaIA.ToolTip = "Darle forma con " & m_LLM.NombreProveedor(sProveedor)
+  Endif
+
+End
+
+' ============================================
+' Función   : btnVerCandidatos_Click
+' Propósito : Abre las coincidencias de la referencia pegada
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnVerCandidatos_Click()
+
+  AbrirCandidatos(Trim(txtTMPbiblio.Text))
+
+End
+
+' ============================================
+' Función   : btnDarFormaIA_Click
+' Propósito : La referencia no está en la base: se le da forma con IA
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnDarFormaIA_Click()
+
+  DarFormaConIA(Trim(txtTMPbiblio.Text))
+
+End
+
+' ============================================
+' Función   : AbrirCandidatos
+' Propósito : Muestra las entradas de la base que coinciden con la
+'             referencia y ejecuta la decisión: usar una (copiarla o, si es de
+'             este proyecto, verla), darle forma con IA o cancelar. Es lo que
+'             hacía btnAnalizar después de buscar
+' Parámetros: sReferencia As String — texto de txtTMPbiblio
+' Retorna   : nada
+' ============================================
+Private Sub AbrirCandidatos(sReferencia As String)
+
   Dim hCandidatos As FCandidatosBib
   Dim aIds As Integer[]
   Dim iAccion As Integer
-  Dim sReferencia As String
-  Dim sId As String
   Dim sAnioCitado As String
   Dim sAnioElegido As String
   Dim bOtraEdicion As Boolean
 
-  ' --- 1. VALIDACIÓN: REFERENCIA ---
-  ' txtTMPbiblio SOLO ESTÁ HABILITADO DURANTE LA CARGA DE UNA REFERENCIA NUEVA
-  sReferencia = Trim(txtTMPbiblio.Text)
-  If Not txtTMPbiblio.Enabled Or If sReferencia = "" Then
-    m_Sonido.sonar("Info")
-    Message.Info("Pegue la referencia en la caja de texto temporal antes de analizarla.")
-    Return
-  Endif
+  ' --- 1. VALIDACIÓN ---
+  If Not txtTMPbiblio.Enabled Or If sReferencia = "" Then Return
 
-  ' --- 2. BÚSQUEDA EN LA PROPIA BASE, ANTES DEL LLM ---
-  ' NO DEPENDE DE QUE HAYA UN PROVEEDOR CONFIGURADO. UNA REFERENCIA NUEVA
-  ' EMPIEZA SIN ORIGEN: SE DESCARTA EL DE UNA COPIA ANTERIOR NO GUARDADA
+  ' --- 2. BÚSQUEDA OTRA VEZ ---
+  ' EL TEXTO PUDO CAMBIAR DESPUÉS DEL AVISO Y ES UNA CONSULTA LIVIANA. UNA
+  ' REFERENCIA NUEVA EMPIEZA SIN ORIGEN: SE DESCARTA EL DE UNA COPIA ANTERIOR
+  ' NO GUARDADA
   m_BuscarBib.OlvidarOrigen()
   aIds = m_BuscarBib.Buscar(sReferencia)
   If m_BuscarBib.UltimoError() <> "" Then
-    ' LA BÚSQUEDA FALLÓ: SE AVISA Y SE SIGUE CON EL LLM (GV-23)
     m_Sonido.sonar("Warning")
-    Message.Warning("No se pudo buscar en la base; se sigue con el LLM." & gb.NewLine & m_BuscarBib.UltimoError())
+    Message.Warning("No se pudo buscar en la base." & gb.NewLine & m_BuscarBib.UltimoError())
+    Return
   Endif
-
-  If aIds.Count > 0 Then
-    hCandidatos = New FCandidatosBib
-    hCandidatos.Iniciar(aIds, m_BuscarBib.UltimoMotivo())
-    ' LA DECISIÓN VUELVE COMO VALOR DE ShowModal; LA FILA ELEGIDA, EN m_BuscarBib.
-    ' DESPUÉS DE CERRARSE, hCandidatos YA NO ES VÁLIDO: NO SE LO LEE MÁS
-    iAccion = hCandidatos.ShowModal()
-
-    Select Case iAccion
-      Case m_BuscarBib.ACCION_CANCELAR
-        Return
-
-      Case m_BuscarBib.ACCION_USAR
-        ' OTRA EDICIÓN O REIMPRESIÓN: EL AÑO CITADO Y EL DE LA ENTRADA ELEGIDA
-        ' EXISTEN Y DIFIEREN. UN AÑO FALTANTE NO DESCARTA, MISMO CRITERIO QUE EL
-        ' CONTROL DE DUPLICADOS AL GUARDAR (m_BuscarBib.DuplicadosEnProyecto)
-        sAnioCitado = m_BuscarBib.AnioDeReferencia(sReferencia)
-        sAnioElegido = m_BuscarBib.AnioDeEntrada(m_BuscarBib.ElegidoId())
-        bOtraEdicion = sAnioCitado <> "" And sAnioElegido <> "" And sAnioCitado <> sAnioElegido
-
-        If m_BuscarBib.ElegidoProyecto() = m_InicioCierre.IdProyectoEnCurso And Not bOtraEdicion Then
-          ' MISMO PROYECTO Y MISMA EDICIÓN: ES UN DUPLICADO. SE CITA LA CLAVE EXISTENTE
-          m_Sonido.sonar("Info")
-          Message.Info("La referencia ya está cargada en este proyecto como «" & m_BuscarBib.ElegidoClave() & "»." & gb.NewLine & "Se muestra en la grilla de referencias en curso.")
-          m_Bibtex.MostrarEntradasEnGrilla([m_BuscarBib.ElegidoId()], False)
-        Else
-          ' OTRO PROYECTO, U OTRA EDICIÓN DEL MISMO: SE COPIA COMO ENTRADA NUEVA,
-          ' SIN GUARDAR. id_origen APUNTA A LA ENTRADA ELEGIDA
-          If Not m_BuscarBib.UsarEntrada(m_BuscarBib.ElegidoId()) Then
-            If m_BuscarBib.UltimoError() <> "" Then
-              m_Sonido.sonar("Error")
-              Message.Error(m_BuscarBib.UltimoError())
-            Endif
-            Return
-          Endif
-          ' EL AÑO NO SE CORRIGE SOLO (DECISIÓN DE ALBERTO): OTRA EDICIÓN PUEDE
-          ' TRAER MÁS DIFERENCIAS QUE EL AÑO, Y LA ENTRADA SE REVISA ENTERA
-          If bOtraEdicion Then
-            ' TEXTO ENRIQUECIDO: LOS SALTOS VAN COMO <br>, PORQUE CON ETIQUETAS
-            ' EL MENSAJE SE INTERPRETA COMO HTML Y gb.NewLine NO CORTA LÍNEA
-            m_Sonido.sonar("Warning")
-            Message.Warning("<b>ESTA ES OTRA EDICIÓN O REIMPRESIÓN</b><br><br>" &
-              "El año citado (<b>" & sAnioCitado & "</b>) difiere del de la entrada copiada (<b>" & sAnioElegido & "</b>). " &
-              "Los campos muestran todavía los datos de la edición de " & sAnioElegido & ".<br><br>" &
-              "<b>Antes de guardar, revise y corrija en los campos todo lo que cambie en esta edición:</b><br>" &
-              "• año o fecha<br>" &
-              "• editorial y lugar<br>" &
-              "• número de edición<br>" &
-              "• paginación<br>" &
-              "• prólogo, introducción, traducción, notas, corpus o anexos nuevos<br><br>" &
-              "<b>Lo que no se corrija quedará guardado con los datos de la edición de " & sAnioElegido & ".</b>")
-          Endif
-        Endif
-        Return
-    End Select
-    ' ACCION_LLM: NINGÚN CANDIDATO ES LA OBRA, SE SIGUE
-  Endif
-
-  ' --- 3. VALIDACIÓN: PROVEEDOR ---
-  sId = m_LLM.IdSeleccionado(cmbLLM.Index)
-  If sId = "" Then
-    m_Sonido.sonar("Info")
-    Message.Info("No hay ningún proveedor LLM disponible." & gb.NewLine & "Revise el catálogo de proveedores instalado (llm/proveedores/) y las credenciales en el panel de administración.")
+  If aIds.Count = 0 Then
+    ' DESDE EL AVISO CAMBIÓ LA REFERENCIA O LA BASE: SE ACTUALIZA EL AVISO
+    $sUltimaBuscadaBib = ""
+    BuscarReferenciaPegada()
     Return
   Endif
 
-  ' --- 4. CONSULTA Y RESPUESTA ---
+  ' --- 3. DECISIÓN DEL USUARIO ---
+  hCandidatos = New FCandidatosBib
+  hCandidatos.Iniciar(aIds, m_BuscarBib.UltimoMotivo())
+  ' LA DECISIÓN VUELVE COMO VALOR DE ShowModal; LA FILA ELEGIDA, EN m_BuscarBib.
+  ' DESPUÉS DE CERRARSE, hCandidatos YA NO ES VÁLIDO: NO SE LO LEE MÁS
+  iAccion = hCandidatos.ShowModal()
+
+  Select Case iAccion
+    Case m_BuscarBib.ACCION_CANCELAR
+      Return
+
+    Case m_BuscarBib.ACCION_LLM
+      ' NINGÚN CANDIDATO ES LA OBRA
+      DarFormaConIA(sReferencia)
+      Return
+
+    Case m_BuscarBib.ACCION_USAR
+      ' OTRA EDICIÓN O REIMPRESIÓN: EL AÑO CITADO Y EL DE LA ENTRADA ELEGIDA
+      ' EXISTEN Y DIFIEREN. UN AÑO FALTANTE NO DESCARTA, MISMO CRITERIO QUE EL
+      ' CONTROL DE DUPLICADOS AL GUARDAR (m_BuscarBib.DuplicadosEnProyecto)
+      sAnioCitado = m_BuscarBib.AnioDeReferencia(sReferencia)
+      sAnioElegido = m_BuscarBib.AnioDeEntrada(m_BuscarBib.ElegidoId())
+      bOtraEdicion = sAnioCitado <> "" And sAnioElegido <> "" And sAnioCitado <> sAnioElegido
+
+      If m_BuscarBib.ElegidoProyecto() = m_InicioCierre.IdProyectoEnCurso And Not bOtraEdicion Then
+        ' MISMO PROYECTO Y MISMA EDICIÓN: ES UN DUPLICADO. SE CITA LA CLAVE EXISTENTE
+        m_Sonido.sonar("Info")
+        Message.Info("La referencia ya está cargada en este proyecto como «" & m_BuscarBib.ElegidoClave() & "»." & gb.NewLine & "Se muestra en la grilla de referencias en curso.")
+        m_Bibtex.MostrarEntradasEnGrilla([m_BuscarBib.ElegidoId()], False)
+        Return
+      Endif
+
+      ' OTRO PROYECTO, U OTRA EDICIÓN DEL MISMO: SE COPIA COMO ENTRADA NUEVA,
+      ' SIN GUARDAR. id_origen APUNTA A LA ENTRADA ELEGIDA
+      If Not m_BuscarBib.UsarEntrada(m_BuscarBib.ElegidoId()) Then
+        If m_BuscarBib.UltimoError() <> "" Then
+          m_Sonido.sonar("Error")
+          Message.Error(m_BuscarBib.UltimoError())
+        Endif
+        Return
+      Endif
+      MostrarAvisoBib("Se copiaron los datos de la base: revíselos antes de guardar.", False, False)
+
+      ' EL AÑO NO SE CORRIGE SOLO (DECISIÓN DE ALBERTO): OTRA EDICIÓN PUEDE
+      ' TRAER MÁS DIFERENCIAS QUE EL AÑO, Y LA ENTRADA SE REVISA ENTERA
+      If bOtraEdicion Then
+        ' TEXTO ENRIQUECIDO: LOS SALTOS VAN COMO <br>, PORQUE CON ETIQUETAS
+        ' EL MENSAJE SE INTERPRETA COMO HTML Y gb.NewLine NO CORTA LÍNEA
+        m_Sonido.sonar("Warning")
+        Message.Warning("<b>ESTA ES OTRA EDICIÓN O REIMPRESIÓN</b><br><br>" &
+          "El año citado (<b>" & sAnioCitado & "</b>) difiere del de la entrada copiada (<b>" & sAnioElegido & "</b>). " &
+          "Los campos muestran todavía los datos de la edición de " & sAnioElegido & ".<br><br>" &
+          "<b>Antes de guardar, revise y corrija en los campos todo lo que cambie en esta edición:</b><br>" &
+          "• año o fecha<br>" &
+          "• editorial y lugar<br>" &
+          "• número de edición<br>" &
+          "• paginación<br>" &
+          "• prólogo, introducción, traducción, notas, corpus o anexos nuevos<br><br>" &
+          "<b>Lo que no se corrija quedará guardado con los datos de la edición de " & sAnioElegido & ".</b>")
+      Endif
+  End Select
+
+End
+
+' ============================================
+' Función   : DarFormaConIA
+' Propósito : Pide al modelo que le dé forma de entrada biblatex a la
+'             referencia. Mientras no exista el combo único de la pestaña IA,
+'             trabaja con el último proveedor usado (SC-129, decisión de
+'             Alberto del 27/12/2026)
+' Parámetros: sReferencia As String — texto de txtTMPbiblio
+' Retorna   : nada
+' ============================================
+Private Sub DarFormaConIA(sReferencia As String)
+
+  Dim hForm As FRespuestaLLM
+  Dim sId As String
+
+  ' --- 1. VALIDACIÓN: REFERENCIA ---
+  If Not txtTMPbiblio.Enabled Or If sReferencia = "" Then Return
+
+  ' --- 2. VALIDACIÓN: PROVEEDOR ---
+  sId = m_LLM.ProveedorParaFormatear()
+  If sId = "" Then
+    m_Sonido.sonar("Info")
+    ' UNA CLAVE QUE NO SE PUEDE DESCIFRAR EN ESTE EQUIPO DEJA AL PROVEEDOR AFUERA:
+    ' SE DICE CUÁL (m_ApiCredenciales, GV-23)
+    If m_ApiCredenciales.UltimoError() <> "" Then
+      Message.Info("No hay ningún proveedor de IA disponible." & gb.NewLine & m_ApiCredenciales.UltimoError())
+    Else
+      Message.Info("No hay ningún proveedor de IA disponible." & gb.NewLine & "Revise el catálogo de proveedores instalado (llm/proveedores/) y las credenciales en el panel de administración.")
+    Endif
+    Return
+  Endif
+
+  ' --- 3. CONSULTA Y RESPUESTA ---
   hForm = New FRespuestaLLM
-  hForm.Iniciar(sId, sReferencia, ModoLLM())
+  hForm.Iniciar(sId, sReferencia, m_LLM.MODO_FORMATEAR)
   hForm.ShowModal()
-
-End
-
-' ============================================
-' Función   : ModoLLM
-' Propósito : Modo elegido en los radio buttons
-' Parámetros: ninguno
-' Retorna   : String — m_LLM.MODO_FORMATEAR o m_LLM.MODO_CONSULTAR
-' ============================================
-Private Function ModoLLM() As String
-
-  If rdbConsultar.Value Then Return m_LLM.MODO_CONSULTAR
-
-  Return m_LLM.MODO_FORMATEAR
-
-End
-
-' ============================================
-' Función   : rdbFormatear_Click
-' Propósito : Cambio al modo Formatear
-' Parámetros: ninguno
-' Retorna   : nada
-' ============================================
-Public Sub rdbFormatear_Click()
-
-  CambiarModoLLM(m_LLM.MODO_FORMATEAR)
-
-End
-
-' ============================================
-' Función   : rdbConsultar_Click
-' Propósito : Cambio al modo Consultar
-' Parámetros: ninguno
-' Retorna   : nada
-' ============================================
-Public Sub rdbConsultar_Click()
-
-  CambiarModoLLM(m_LLM.MODO_CONSULTAR)
-
-End
-
-' ============================================
-' Función   : CambiarModoLLM
-' Propósito : Recuerda el modo y vuelve a llenar el combo: en Consultar solo
-'             aparecen los proveedores con búsqueda
-' Parámetros: sModo As String — modo recién elegido
-' Retorna   : nada
-' ============================================
-Private Sub CambiarModoLLM(sModo As String)
-
-  ' Click SE DISPARA SOLO EN EL RADIO QUE QUEDA MARCADO (VERIFICADO EN BANCO, 3.19)
-  m_LLM.RecordarModo(sModo)
-  m_LLM.LlenarCombo(cmbLLM, sModo)
 
 End
 

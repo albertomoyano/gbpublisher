@@ -10,9 +10,17 @@
 ' ESTE MÓDULO CENTRALIZA TODAS LAS OPERACIONES DE LECTURA, ESCRITURA Y
 ' CIFRADO/DESCIFRADO DE API KEYS ALMACENADAS EN LA BASE DE DATOS.
 '
-' LA CLAVE MAESTRA SE OBTIENE DE LA VARIABLE DE ENTORNO GBPUBLISHER_MASTER_KEY
-' SI NO EXISTE, SE USA UNA CLAVE DERIVADA DEL HOSTNAME + SALT FIJO
-' (MENOS SEGURO PERO FUNCIONAL PARA DESARROLLO)
+' LA CLAVE MAESTRA SE OBTIENE DE LA VARIABLE DE ENTORNO GBPUBLISHER_MASTER_KEY.
+' SI NO EXISTE, SE DERIVA DEL IDENTIFICADOR DEL SERVIDOR MYSQL (@@server_uuid),
+' QUE ES EL MISMO PARA TODOS LOS EQUIPOS QUE ENTRAN A ESE SERVIDOR: LA CLAVE DE
+' API ES DE LA EDITORIAL Y LA USAN TODOS (SC-129). HASTA EL 27/12/2026 SE
+' DERIVABA DE hConn.Host, QUE CAMBIA SEGÚN POR DÓNDE ENTRA CADA EQUIPO (LOCAL,
+' VPN): OTRO EQUIPO DESCIFRABA BASURA SIN ERROR (CFB NO VERIFICA) Y UN SALTO DE
+' LÍNEA EN ESA BASURA ROMPÍA EL ENCABEZADO HTTP («A libcurl function was given
+' a bad argument», REPRODUCIDO EN BANCO). LAS CLAVES VIEJAS SE RECIFRAN SOLAS
+' LA PRIMERA VEZ QUE SE LEEN CON LA DERIVACIÓN ANTERIOR (ObtenerApiKey).
+' SI EL SERVIDOR MYSQL SE REINSTALA, CAMBIA @@server_uuid Y HAY QUE VOLVER A
+' CARGAR LAS CLAVES EN FSysAdmin.
 '
 ' CONEXIÓN: EL MÓDULO PUEDE USAR DOS CONEXIONES:
 '   - hConexionAdmin: CONEXIÓN DEL ADMINISTRADOR (FSysAdmin.hConnServidor)
@@ -35,6 +43,9 @@ Private Const ENV_VAR_NAME As String = "GBPUBLISHER_MASTER_KEY"
 
 ' CONEXIÓN ALTERNATIVA PARA USO DESDE FSysAdmin
 Private hConexionAdmin As Connection
+
+' MOTIVO DEL ÚLTIMO FALLO DE ObtenerApiKey (GV-24: VARIABLE CON ACCESOR)
+Private $sUltimoError As String
 
 ' ============================================================================
 ' PROCEDIMIENTO: EstablecerConexion
@@ -86,36 +97,92 @@ Private Function ObtenerConexion() As Connection
 End
 
 ' ============================================================================
+' FUNCIÓN: UltimoError
+' DESCRIPCIÓN: MOTIVO DEL ÚLTIMO FALLO DE ObtenerApiKey (CLAVE ILEGIBLE)
+' RETORNA: STRING CON EL MOTIVO, VACÍO SI NO HUBO FALLO
+' ============================================================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================================================
 ' FUNCIÓN: ObtenerClaveMaestra
 ' DESCRIPCIÓN: OBTIENE LA CLAVE MAESTRA PARA CIFRADO/DESCIFRADO
-'              PRIORIDAD: 1) VARIABLE DE ENTORNO, 2) DERIVADA DEL SERVIDOR MYSQL
-' RETORNA: STRING CON LA CLAVE MAESTRA
+'              PRIORIDAD: 1) VARIABLE DE ENTORNO, 2) DERIVADA DEL IDENTIFICADOR
+'              DEL SERVIDOR MYSQL (@@server_uuid), IGUAL EN TODOS LOS EQUIPOS
+' RETORNA: STRING CON LA CLAVE MAESTRA; VACÍO SI NO SE PUDO ARMAR
 ' ============================================================================
 Private Function ObtenerClaveMaestra() As String
 
   Dim sClave As String
   Dim hConn As Connection
+  Dim rUuid As Result
 
-  ' INTENTAR OBTENER DE VARIABLE DE ENTORNO (MÉTODO PREFERIDO)
+  ' --- 1. VARIABLE DE ENTORNO (MÉTODO PREFERIDO) ---
   sClave = Env[ENV_VAR_NAME]
+  If sClave Then Return sClave
 
-  If sClave Then
-    Return sClave
-  Endif
-
-  ' FALLBACK: DERIVAR DE LOS DATOS DEL SERVIDOR MYSQL
-  ' ESTO GARANTIZA QUE TODOS LOS CLIENTES QUE SE CONECTEN AL MISMO
-  ' SERVIDOR GENEREN LA MISMA CLAVE MAESTRA
+  ' --- 2. IDENTIFICADOR DEL SERVIDOR: NO DEPENDE DE POR DÓNDE ENTRA EL EQUIPO ---
   hConn = ObtenerConexion()
+  If hConn = Null Then Return ""
+  Try rUuid = hConn.Exec("SELECT @@server_uuid AS u")
+  If Error Then
+    Debug "ObtenerClaveMaestra: no se pudo leer @@server_uuid: " & m_RedServidor.Explicar(Error.Text)
+    Error.Clear()
+    Return ""
+  Endif
+  If Not rUuid.Available Then Return ""
+  If IsNull(rUuid["u"]) Then Return ""
+  If Trim(CStr(rUuid["u"])) = "" Then Return ""
 
+  Return "srv-" & Trim(CStr(rUuid["u"])) & "-gbpublisher-key"
+
+End
+
+' ============================================================================
+' FUNCIÓN: ClaveMaestraAnterior
+' DESCRIPCIÓN: LA DERIVACIÓN QUE SE USÓ HASTA EL 27/12/2026 (HOST Y BASE DE LA
+'              CONEXIÓN). SOLO SIRVE PARA LEER Y RECIFRAR LAS CLAVES VIEJAS
+' RETORNA: STRING CON LA CLAVE MAESTRA ANTERIOR
+' ============================================================================
+Private Function ClaveMaestraAnterior() As String
+
+  Dim hConn As Connection
+
+  hConn = ObtenerConexion()
   If hConn <> Null And hConn.Opened Then
-    sClave = hConn.Host & "-" & hConn.Name & "-gbpublisher-key"
-  Else
-    ' ÚLTIMO RECURSO SI NO HAY CONEXIÓN (NO DEBERÍA PASAR)
-    sClave = "gbpublisher-emergency-fallback-key"
+    Return hConn.Host & "-" & hConn.Name & "-gbpublisher-key"
   Endif
 
-  Return sClave
+  Return "gbpublisher-emergency-fallback-key"
+
+End
+
+' ============================================================================
+' FUNCIÓN: EsClaveLegible
+' DESCRIPCIÓN: UNA CLAVE DE API ES TEXTO ASCII VISIBLE, SIN ESPACIOS NI SALTOS.
+'              UN DESCIFRADO CON LA CLAVE MAESTRA EQUIVOCADA DA BYTES AL AZAR
+'              (CFB NO AVISA): ESTE CONTROL LO DETECTA ANTES DE QUE LLEGUE A UN
+'              ENCABEZADO HTTP
+' PARÁMETROS:
+'   sClave - CLAVE DESCIFRADA O POR CIFRAR
+' RETORNA: BOOLEAN - TRUE SI TODOS LOS BYTES ESTÁN ENTRE 0x21 Y 0x7E
+' ============================================================================
+Private Function EsClaveLegible(sClave As String) As Boolean
+
+  Dim i As Integer
+  Dim iByte As Integer
+
+  If Len(sClave) < 8 Then Return False
+  ' POR BYTES (Len/Mid$/Asc), NO POR CARACTERES: LA BASURA NO ES UTF-8 VÁLIDO
+  For i = 1 To Len(sClave)
+    iByte = Asc(sClave, i)
+    If iByte < 33 Or iByte > 126 Then Return False
+  Next
+
+  Return True
 
 End
 
@@ -135,7 +202,18 @@ Public Function CifrarApiKey(sApiKey As String) As String
     Return ""
   Endif
 
+  ' UNA CLAVE CON ESPACIOS O SALTOS (PEGADA CON BASURA) NO SE GUARDA: ROMPERÍA
+  ' EL ENCABEZADO HTTP AL USARLA
+  If Not EsClaveLegible(sApiKey) Then
+    Debug "CifrarApiKey: la clave tiene espacios, saltos u otros caracteres no válidos"
+    Return ""
+  Endif
+
   sClave = ObtenerClaveMaestra()
+  If Not sClave Then
+    Debug "CifrarApiKey: no se pudo armar la clave maestra"
+    Return ""
+  Endif
 
   Try sCifrado = Cipher[CIPHER_ALGORITHM].EncryptSalted(sApiKey, sClave, CIPHER_SALT)
   If Error Then
@@ -154,9 +232,11 @@ End
 ' DESCRIPCIÓN: DESCIFRA UNA API KEY ALMACENADA EN LA BASE DE DATOS
 ' PARÁMETROS:
 '   sApiKeyCifrada - LA API KEY CIFRADA EN BASE64
-' RETORNA: STRING CON LA API KEY EN TEXTO PLANO
+'   sClaveMaestra - OPCIONAL: CLAVE MAESTRA A USAR (LA ANTERIOR, PARA MIGRAR);
+'                   VACÍA = LA VIGENTE
+' RETORNA: STRING CON LA API KEY EN TEXTO PLANO (SIN VALIDAR: VER EsClaveLegible)
 ' ============================================================================
-Public Function DescifrarApiKey(sApiKeyCifrada As String) As String
+Public Function DescifrarApiKey(sApiKeyCifrada As String, Optional sClaveMaestra As String) As String
 
   Dim sDescifrado As String
   Dim sClave As String
@@ -166,7 +246,10 @@ Public Function DescifrarApiKey(sApiKeyCifrada As String) As String
     Return ""
   Endif
 
-  sClave = ObtenerClaveMaestra()
+  ' SIN CLAVE MAESTRA EXPLÍCITA, LA VIGENTE
+  sClave = sClaveMaestra
+  If Not sClave Then sClave = ObtenerClaveMaestra()
+  If Not sClave Then Return ""
 
   ' DECODIFICAR DE BASE64 A BINARIO
   Try sDatosBinarios = UnBase64$(sApiKeyCifrada)
@@ -338,21 +421,24 @@ Public Function ObtenerApiKey(sProveedor As String) As String
 
   Dim hResult As Result
   Dim sApiKeyCifrada As String
+  Dim sApiKey As String
+  Dim sNuevaCifrada As String
   Dim hConn As Connection
 
+  ' --- 1. VALIDACIÓN Y CONEXIÓN ---
+  $sUltimoError = ""
   If Not sProveedor Then
     Return ""
   Endif
 
-  ' OBTENER CONEXIÓN ACTIVA
   hConn = ObtenerConexion()
   If hConn = Null Then
     Debug "ObtenerApiKey: No hay conexión disponible"
     Return ""
   Endif
 
-  ' BUSCAR LA CREDENCIAL ACTIVA DEL PROVEEDOR
-  Try hResult = hConn.Exec("SELECT api_key_enc FROM api_credenciales WHERE proveedor = &1 AND activo = 1", sProveedor)
+  ' --- 2. LA CREDENCIAL ACTIVA DEL PROVEEDOR ---
+  Try hResult = hConn.Exec("SELECT id, api_key_enc FROM api_credenciales WHERE proveedor = &1 AND activo = 1", sProveedor)
   If Error Then
     Debug "Error al buscar credencial: " & m_RedServidor.Explicar(Error.Text)
     Error.Clear()
@@ -365,7 +451,33 @@ Public Function ObtenerApiKey(sProveedor As String) As String
 
   sApiKeyCifrada = hResult!api_key_enc
 
-  Return DescifrarApiKey(sApiKeyCifrada)
+  ' --- 3. DESCIFRADO CON LA CLAVE MAESTRA VIGENTE ---
+  sApiKey = DescifrarApiKey(sApiKeyCifrada)
+  If EsClaveLegible(sApiKey) Then Return sApiKey
+
+  ' --- 4. CLAVE GUARDADA CON LA DERIVACIÓN ANTERIOR: SE LEE Y SE RECIFRA ---
+  ' SOLO FUNCIONA EN UN EQUIPO QUE ENTRA POR LA MISMA DIRECCIÓN QUE EL QUE LA
+  ' CARGÓ; DESPUÉS DE RECIFRARLA LA LEEN TODOS. SI EL UPDATE FALLA (PERMISOS),
+  ' LA CLAVE SE USA IGUAL Y SE REINTENTA LA PRÓXIMA VEZ
+  If Not Env[ENV_VAR_NAME] Then
+    sApiKey = DescifrarApiKey(sApiKeyCifrada, ClaveMaestraAnterior())
+    If EsClaveLegible(sApiKey) Then
+      sNuevaCifrada = CifrarApiKey(sApiKey)
+      If sNuevaCifrada Then
+        Try hConn.Exec("UPDATE api_credenciales SET api_key_enc = &1 WHERE id = &2", sNuevaCifrada, hResult!id)
+        If Error Then
+          Debug "ObtenerApiKey: no se pudo recifrar la credencial: " & m_RedServidor.Explicar(Error.Text)
+          Error.Clear()
+        Endif
+      Endif
+      Return sApiKey
+    Endif
+  Endif
+
+  ' --- 5. ILEGIBLE CON LAS DOS: NO SE DEVUELVE BASURA (GV-23: SE DICE POR QUÉ) ---
+  $sUltimoError = "La clave de API de «" & sProveedor & "» no se puede leer en este equipo. Vuelva a cargarla en el panel de administración."
+  Debug "ObtenerApiKey: " & $sUltimoError
+  Return ""
 
 End
 

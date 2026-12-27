@@ -1,0 +1,560 @@
+' Gambas class file
+
+' ==============================================================================
+' Formulario: FCompararBib
+' Propósito : Al guardar una entrada nueva, la misma obra ya está cargada en
+'             OTRO proyecto. No es un error (SC-129): repetir una obra entre
+'             proyectos es legítimo, pero una de las dos puede tener datos que
+'             la otra no tiene (Alberto, 27/12/2026). El formulario compara
+'             campo por campo la ficha con la entrada de la base, deja traer a
+'             la ficha los datos que el usuario elija y devuelve la decisión:
+'             guardar como nueva o volver a la ficha. Nunca guarda nada.
+' Uso       : hForm = New FCompararBib
+'             hForm.Iniciar(aIds)
+'             iAccion = hForm.ShowModal()      ' m_BuscarBib.COMPARAR_*
+'             LA DECISIÓN VUELVE POR Me.Close(valor), COMO EN FCandidatosBib:
+'             CERRADO, EL OBJETO QUEDA INVÁLIDO (VERIFICADO EN BANCO, 3.19).
+'             SI SE TRAJO ALGÚN DATO, LA ENTRADA DE LA QUE SALIÓ QUEDA COMO
+'             ORIGEN PENDIENTE (m_BuscarBib.FijarOrigen → id_origen AL GUARDAR)
+' Dependencias: m_ConexionBD, m_Bibtex, m_BuscarBib, m_AplicarBib, m_Sonido,
+'             m_Ventana, m_RedServidor.
+' ==============================================================================
+
+' --- FLAG QUE PERMITE EL CIERRE DESDE LOS BOTONES O ESCAPE Y BLOQUEA LA X ---
+Private $bCierrePermitido As Boolean
+
+' --- ENTRADAS RECIBIDAS Y LA QUE SE ESTÁ COMPARANDO ---
+Private $aIds As Integer[]
+Private $iIdActual As Integer
+' SUPRESIÓN DE REENTRADA: ASIGNAR Index DISPARA Click AUNQUE NO CAMBIE (GV-53)
+Private $bPoblando As Boolean
+
+' --- DATOS POR FILA DE LA GRILLA ---
+Private $aCampos As New String[]
+Private $aControles As New String[]
+Private $aFicha As New String[]
+Private $aBase As New String[]
+Private $aEstados As New String[]
+
+' --- CAMPOS DEL CATÁLOGO, EN SU ORDEN, LEÍDOS UNA VEZ ---
+Private $aCatalogo As String[]
+
+' --- COLUMNAS DE LA GRILLA ---
+Private Const COL_CAMPO As Integer = 0
+Private Const COL_FICHA As Integer = 1
+Private Const COL_BASE As Integer = 2
+Private Const COL_ESTADO As Integer = 3
+
+' --- ESTADO DE CADA FILA ---
+Private Const ESTADO_IGUAL As String = "igual"
+Private Const ESTADO_DISTINTO As String = "distinto"
+Private Const ESTADO_FALTA As String = "falta en la ficha"
+Private Const ESTADO_SOLO_FICHA As String = "solo en la ficha"
+
+' --- COLORES: AMARILLO = DISTINTO, VERDE = LA BASE TIENE Y LA FICHA NO ---
+Private Const COLOR_DISTINTO As Integer = &HFFF2B3
+Private Const COLOR_FALTA As Integer = &HD9F2D9
+
+' --- PSEUDOCAMPO DEL TIPO: ES COLUMNA DE bibtex, NO PAR DE bibtex_campo ---
+Private Const CAMPO_TIPO As String = "tipo de entrada"
+
+' ============================================
+' Función   : Iniciar
+' Propósito : Recibe las entradas de otros proyectos antes de mostrar el formulario
+' Parámetros: aIds As Integer[] — ids de bibtex (m_BuscarBib.DuplicadosEnOtrosProyectos)
+' Retorna   : nada
+' ============================================
+Public Sub Iniciar(aIds As Integer[])
+
+  $aIds = aIds
+
+End
+
+' ============================================
+' Función   : Form_Show
+' Propósito : Aplicar la configuración de botones del marco (SC-20)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Show()
+
+  m_Ventana.FijarBotones(Me)
+
+End
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Configura la grilla, llena el combo de entradas y compara la primera
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Open()
+
+  Dim rFila As Result
+  Dim sAnio As String
+  Dim i As Integer
+
+  ' --- 1. TEXTOS FIJOS ---
+  Me.Title = "La obra ya está en otro proyecto"
+  txaAyuda.Text = "Repetir una obra entre proyectos es legítimo, pero una de las dos puede tener datos que la otra no tiene. " &
+    "En amarillo, los datos distintos; en verde, los que la base tiene y la ficha no. Abajo, el dato completo de la fila marcada: " &
+    "a la izquierda la ficha, a la derecha la base."
+
+  ' --- 2. GRILLA ---
+  gvComparar.Columns.Count = 4
+  gvComparar.Columns[COL_CAMPO].Text = "Campo"
+  gvComparar.Columns[COL_FICHA].Text = "En la ficha"
+  gvComparar.Columns[COL_BASE].Text = "En la base"
+  gvComparar.Columns[COL_ESTADO].Text = "Estado"
+  gvComparar.Columns[COL_CAMPO].Width = 130
+  gvComparar.Columns[COL_FICHA].Width = 360
+  gvComparar.Columns[COL_BASE].Width = 360
+  gvComparar.Columns[COL_ESTADO].Width = 110
+
+  ' --- 3. COMBO DE ENTRADAS: «PROYECTO — CLAVE (AÑO)» ---
+  ' CON UNA SOLA ENTRADA NO HAY NADA QUE ELEGIR: SE ESCONDE
+  $bPoblando = True
+  cmbEntrada.Clear()
+  For i = 0 To $aIds.Max
+    Try rFila = m_ConexionBD.mConn.Exec("SELECT b.clave_bibtex, p.nombre AS proyecto, " &
+      m_Bibtex.SubconsultaCampo("year") & ", " & m_Bibtex.SubconsultaCampo("date") &
+      " FROM bibtex b LEFT JOIN proyectos p ON p.id = b.id_proyecto WHERE b.id = &1", $aIds[i])
+    If Error Then
+      cmbEntrada.Add("entrada " & $aIds[i])
+      Continue
+    Endif
+    If Not rFila.Available Then
+      cmbEntrada.Add("entrada " & $aIds[i])
+      Continue
+    Endif
+    sAnio = m_BuscarBib.AnioDeCampos(Texto(rFila["year"]), Texto(rFila["date"]))
+    If sAnio = "" Then sAnio = "s. f."
+    cmbEntrada.Add(Texto(rFila["proyecto"]) & " — " & Texto(rFila["clave_bibtex"]) & " (" & sAnio & ")")
+  Next
+  hbxEntrada.Visible = ($aIds.Count > 1)
+  If cmbEntrada.Count > 0 Then cmbEntrada.Index = 0
+  $bPoblando = False
+
+  ' --- 4. PRIMERA COMPARACIÓN ---
+  If $aIds.Count > 0 Then Comparar($aIds[0], 0)
+
+End
+
+' ============================================
+' Función   : cmbEntrada_Click
+' Propósito : Otra entrada de la base: se vuelve a comparar
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub cmbEntrada_Click()
+
+  If $bPoblando Then Return
+  If cmbEntrada.Index < 0 Or cmbEntrada.Index > $aIds.Max Then Return
+  Comparar($aIds[cmbEntrada.Index], 0)
+
+End
+
+' ============================================
+' Función   : Comparar
+' Propósito : Arma la grilla campo por campo: la ficha (lo cargado en FMain)
+'             contra una entrada de la base. Solo filas con algún dato. Los
+'             campos que «Usar esta» no copia (los que apuntan a claves y las
+'             notas del proyecto de origen) tampoco se comparan acá
+' Parámetros: iId As Integer — id de bibtex de la entrada de la base
+'             iFilaMarcada As Integer — fila a dejar marcada después de armar
+' Retorna   : nada
+' ============================================
+Private Sub Comparar(iId As Integer, iFilaMarcada As Integer)
+
+  Dim rEntrada As Result
+  Dim rPares As Result
+  Dim cFicha As Collection
+  Dim cBase As New Collection
+  ' MISMA LISTA QUE m_BuscarBib.UsarEntrada
+  Dim aExcluidos As String[] = ["crossref", "xref", "xdata", "ids", "entryset",
+    "related", "relatedtype", "relatedstring", "note", "addendum", "annotation"]
+  Dim sCampo As String
+  Dim sFicha As String
+  Dim sBase As String
+  Dim sProyecto As String
+  Dim sClave As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  $iIdActual = iId
+  gvComparar.Rows.Count = 0
+  $aCampos.Clear()
+  $aControles.Clear()
+  $aFicha.Clear()
+  $aBase.Clear()
+  $aEstados.Clear()
+  If Not CargarCatalogo() Then Return
+
+  ' --- 2. LA ENTRADA DE LA BASE ---
+  Try rEntrada = m_ConexionBD.mConn.Exec("SELECT b.tipo_de_entrada, b.clave_bibtex, p.nombre AS proyecto " &
+    "FROM bibtex b LEFT JOIN proyectos p ON p.id = b.id_proyecto WHERE b.id = &1", iId)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer la entrada de la base:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
+    Return
+  Endif
+  If Not rEntrada.Available Then
+    lblMotivo.Text = "La entrada de la base ya no existe."
+    Return
+  Endif
+  Try rPares = m_ConexionBD.mConn.Exec("SELECT campo, valor FROM bibtex_campo WHERE id_bibtex = &1", iId)
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudieron leer los campos de la entrada de la base:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
+    Return
+  Endif
+  While rPares.Available
+    cBase[rPares["campo"]] = Trim(Texto(rPares["valor"]))
+    rPares.MoveNext
+  Wend
+  sProyecto = Texto(rEntrada["proyecto"])
+  sClave = Texto(rEntrada["clave_bibtex"])
+  lblMotivo.Text = "La obra ya está cargada en «" & sProyecto & "» como «" & sClave & "»."
+
+  ' --- 3. LA FICHA ---
+  ' LOS MISMOS VALORES QUE SE VAN A GUARDAR (m_Bibtex.ValoresDelFormulario)
+  cFicha = m_Bibtex.ValoresDelFormulario()
+
+  ' --- 4. FILAS: EL TIPO PRIMERO, DESPUÉS EL CATÁLOGO EN SU ORDEN ---
+  AgregarFila(CAMPO_TIPO, m_Bibtex.CONTROL_TIPO, Trim(FMain.cmbTipoDeEntrada.Text), Trim(Texto(rEntrada["tipo_de_entrada"])))
+  For Each sCampo In $aCatalogo
+    If aExcluidos.Exist(sCampo) Then Continue
+    sFicha = ""
+    sBase = ""
+    If cFicha.Exist(sCampo) Then sFicha = cFicha[sCampo]
+    If cBase.Exist(sCampo) Then sBase = cBase[sCampo]
+    ' SIN DATO EN NINGÚN LADO NO HAY NADA QUE COMPARAR
+    If sFicha = "" And sBase = "" Then Continue
+    AgregarFila(sCampo, m_Bibtex.ControlDeCampo(sCampo), sFicha, sBase)
+  Next
+
+  ' --- 5. FILA MARCADA Y BOTONES ---
+  If gvComparar.Rows.Count > 0 Then
+    If iFilaMarcada < 0 Or iFilaMarcada >= gvComparar.Rows.Count Then iFilaMarcada = 0
+    gvComparar.Row = iFilaMarcada
+  Endif
+  MostrarDetalle()
+  btnTraerFaltantes.Enabled = $aEstados.Exist(ESTADO_FALTA)
+
+End
+
+' ============================================
+' Función   : AgregarFila
+' Propósito : Agrega una fila a la grilla con su estado y su color
+' Parámetros: sCampo As String — nombre del campo (o el del tipo)
+'             sControl As String — control de FMain del campo; vacío si no tiene
+'             sFicha As String — valor en la ficha
+'             sBase As String — valor en la entrada de la base
+' Retorna   : nada
+' ============================================
+Private Sub AgregarFila(sCampo As String, sControl As String, sFicha As String, sBase As String)
+
+  Dim iFila As Integer
+  Dim iCol As Integer
+  Dim sEstado As String
+
+  ' --- 1. ESTADO: LA COMPARACIÓN ES EXACTA, SIN NORMALIZAR ---
+  ' UNA LLAVE O UNA TILDE DE MÁS TAMBIÉN ES UNA DIFERENCIA: LA DECIDE EL USUARIO
+  If sFicha = sBase Then
+    sEstado = ESTADO_IGUAL
+  Else If sFicha = "" Then
+    sEstado = ESTADO_FALTA
+  Else If sBase = "" Then
+    sEstado = ESTADO_SOLO_FICHA
+  Else
+    sEstado = ESTADO_DISTINTO
+  Endif
+
+  ' --- 2. FILA ---
+  iFila = gvComparar.Rows.Count
+  gvComparar.Rows.Count = iFila + 1
+  gvComparar[iFila, COL_CAMPO].Text = sCampo
+  gvComparar[iFila, COL_FICHA].Text = sFicha
+  gvComparar[iFila, COL_BASE].Text = sBase
+  gvComparar[iFila, COL_ESTADO].Text = sEstado
+  $aCampos.Add(sCampo)
+  $aControles.Add(sControl)
+  $aFicha.Add(sFicha)
+  $aBase.Add(sBase)
+  $aEstados.Add(sEstado)
+
+  ' --- 3. COLOR: LO QUE HAY QUE MIRAR ---
+  If sEstado = ESTADO_DISTINTO Or sEstado = ESTADO_FALTA Then
+    For iCol = 0 To gvComparar.Columns.Count - 1
+      If sEstado = ESTADO_DISTINTO Then
+        gvComparar[iFila, iCol].Background = COLOR_DISTINTO
+      Else
+        gvComparar[iFila, iCol].Background = COLOR_FALTA
+      Endif
+    Next
+  Endif
+
+End
+
+' ============================================
+' Función   : CargarCatalogo
+' Propósito : Lee los campos de bibtex_campo_catalogo en su orden, una vez
+' Parámetros: ninguno
+' Retorna   : Boolean — True si el catálogo está cargado
+' ============================================
+Private Function CargarCatalogo() As Boolean
+
+  Dim rDatos As Result
+  Dim aCampos As New String[]
+
+  ' --- 1. YA CARGADO ---
+  If $aCatalogo Then Return True
+
+  ' --- 2. CONSULTA ---
+  Try rDatos = m_ConexionBD.mConn.Exec("SELECT campo FROM bibtex_campo_catalogo ORDER BY orden")
+  If Error Then
+    m_Sonido.sonar("Error")
+    Message.Error("No se pudo leer el catálogo de campos de la bibliografía:" & gb.NewLine & m_RedServidor.Explicar(Error.Text))
+    Return False
+  Endif
+  While rDatos.Available
+    aCampos.Add(rDatos["campo"])
+    rDatos.MoveNext
+  Wend
+
+  $aCatalogo = aCampos
+  Return True
+
+End
+
+' ============================================
+' Función   : gvComparar_Change
+' Propósito : Otra fila marcada (con el teclado o el ratón): se muestra su detalle
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvComparar_Change()
+
+  MostrarDetalle()
+
+End
+
+' ============================================
+' Función   : gvComparar_Click
+' Propósito : Clic en una fila: se muestra su detalle. Va además de Change
+'             porque asignar Row por código no dispara Click (GV-78)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvComparar_Click()
+
+  MostrarDetalle()
+
+End
+
+' ============================================
+' Función   : gvComparar_Activate
+' Propósito : Doble clic o Enter sobre una fila: igual que «Traer este dato»
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvComparar_Activate()
+
+  btnTraer_Click()
+
+End
+
+' ============================================
+' Función   : MostrarDetalle
+' Propósito : El dato completo de la fila marcada, abajo: los valores largos
+'             (un título con subtítulo, un resumen) no entran en la celda
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarDetalle()
+
+  Dim iFila As Integer
+
+  iFila = gvComparar.Row
+  If iFila < 0 Or iFila > $aCampos.Max Then
+    txaFicha.Text = ""
+    txaBase.Text = ""
+    btnTraer.Enabled = False
+    Return
+  Endif
+
+  txaFicha.Text = $aFicha[iFila]
+  txaBase.Text = $aBase[iFila]
+  ' SOLO SE TRAE LO QUE LA BASE TIENE Y ES DISTINTO: NUNCA SE BORRA UN DATO DE LA FICHA
+  btnTraer.Enabled = ($aEstados[iFila] = ESTADO_DISTINTO Or $aEstados[iFila] = ESTADO_FALTA)
+
+End
+
+' ============================================
+' Función   : btnTraer_Click
+' Propósito : Copia a la ficha el dato de la base de la fila marcada
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnTraer_Click()
+
+  Dim iFila As Integer
+  Dim sMotivo As String
+
+  ' --- 1. VALIDACIÓN ---
+  iFila = gvComparar.Row
+  If iFila < 0 Or iFila > $aCampos.Max Then Return
+  If $aEstados[iFila] <> ESTADO_DISTINTO And $aEstados[iFila] <> ESTADO_FALTA Then Return
+
+  ' --- 2. COPIA ---
+  sMotivo = TraerFila(iFila)
+  If sMotivo <> "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No se trajo «" & $aCampos[iFila] & "»: " & sMotivo)
+    Return
+  Endif
+
+  ' --- 3. LA GRILLA REFLEJA LA FICHA NUEVA, EN LA MISMA FILA ---
+  Comparar($iIdActual, iFila)
+
+End
+
+' ============================================
+' Función   : btnTraerFaltantes_Click
+' Propósito : Copia a la ficha todos los datos que la base tiene y la ficha no
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnTraerFaltantes_Click()
+
+  Dim aInforme As New String[]
+  Dim sMotivo As String
+  Dim iTraidos As Integer
+  Dim i As Integer
+
+  ' --- 1. COPIA DE LAS FILAS EN VERDE ---
+  ' LAS DISTINTAS (AMARILLO) NO: AHÍ LA FICHA YA TIENE UN DATO Y SE DECIDE UNO POR UNO
+  For i = 0 To $aCampos.Max
+    If $aEstados[i] <> ESTADO_FALTA Then Continue
+    sMotivo = TraerFila(i)
+    If sMotivo <> "" Then
+      aInforme.Add($aCampos[i] & ": " & sMotivo)
+    Else
+      Inc iTraidos
+    Endif
+  Next
+
+  ' --- 2. INFORME: LO QUE NO SE TRAJO SE NOMBRA (GV-23) ---
+  If aInforme.Count > 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Se trajeron " & iTraidos & " datos." & gb.NewLine & gb.NewLine & "No se trajeron:" & gb.NewLine & "• " & aInforme.Join(gb.NewLine & "• "))
+  Endif
+
+  ' --- 3. LA GRILLA REFLEJA LA FICHA NUEVA ---
+  Comparar($iIdActual, gvComparar.Row)
+
+End
+
+' ============================================
+' Función   : TraerFila
+' Propósito : Escribe en el control de FMain el valor de la base de una fila
+'             y deja la entrada de la base como origen pendiente
+' Parámetros: iFila As Integer — fila de la grilla
+' Retorna   : String — vacío si se trajo, o el motivo si no
+' ============================================
+Private Function TraerFila(iFila As Integer) As String
+
+  Dim sMotivo As String
+
+  ' --- 1. EL CAMPO TIENE QUE TENER CONTROL EN LA FICHA ---
+  If $aControles[iFila] = "" Then Return "no tiene control en la ficha"
+
+  ' --- 2. ESCRITURA CON LA GUARDA DE LOS COMBOS (m_AplicarBib) ---
+  sMotivo = m_AplicarBib.AsignarCampo($aControles[iFila], $aBase[iFila])
+  If sMotivo <> "" Then Return sMotivo
+
+  ' --- 3. TRAZABILIDAD: LA ENTRADA NUEVA DERIVA DE ESTA (id_origen) ---
+  m_BuscarBib.FijarOrigen($iIdActual)
+  Return ""
+
+End
+
+' ============================================
+' Función   : btnGuardarNueva_Click
+' Propósito : Se guarda la ficha como entrada nueva de este proyecto
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnGuardarNueva_Click()
+
+  Cerrar(m_BuscarBib.COMPARAR_GUARDAR)
+
+End
+
+' ============================================
+' Función   : btnVolver_Click
+' Propósito : No se guarda: se vuelve a la ficha (con lo que se haya traído)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnVolver_Click()
+
+  Cerrar(m_BuscarBib.COMPARAR_VOLVER)
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : Permite el cierre desde los botones o Escape; lo bloquea desde la X
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_Close()
+
+  ' --- 1. CIERRE PEDIDO DESDE LA INTERFAZ ---
+  If $bCierrePermitido Then Return
+
+  ' --- 2. CIERRE DESDE LA X DEL SISTEMA: BLOQUEAR Y AVISAR ---
+  m_Sonido.sonar("Info")
+  Message.Info("Para cerrar el formulario use <b>Volver a la ficha</b> o la tecla Escape.")
+  Stop Event
+
+End
+
+' ============================================
+' Función   : Form_KeyPress
+' Propósito : Escape vuelve a la ficha (contrapartida de SC-20)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Form_KeyPress()
+
+  If Key.Code = Key.Esc Then btnVolver_Click()
+
+End
+
+' ============================================
+' Función   : Cerrar
+' Propósito : Cierra el formulario devolviendo la decisión: es el valor de
+'             retorno de ShowModal
+' Parámetros: iAccion As Integer — m_BuscarBib.COMPARAR_*
+' Retorna   : nada
+' ============================================
+Private Sub Cerrar(iAccion As Integer)
+
+  $bCierrePermitido = True
+  Me.Close(iAccion)
+
+End
+
+' ============================================
+' Función   : Texto
+' Propósito : Valor de un campo como texto, con NULL como cadena vacía
+' Parámetros: vValor As Variant — valor del campo
+' Retorna   : String — el valor, o vacío
+' ============================================
+Private Function Texto(vValor As Variant) As String
+
+  If IsNull(vValor) Then Return ""
+  Return CStr(vValor)
+
+End

@@ -2616,17 +2616,67 @@ Public Function LimpiarControlesPegados(hContenedor As Container, aExcluidos As 
 End
 
 ' ============================================
+' Función   : ControlesAntesDeGuardar
+' Propósito : Validaciones de contenido y control de duplicado dentro del
+'             proyecto, antes del alta. Aparte de GuardarBibtex porque se
+'             repiten si el usuario trajo datos desde FCompararBib
+' Parámetros: (ninguno — trabaja sobre los controles de FMain)
+' Retorna   : Boolean — True si hay que frenar el alta (ya avisó)
+' ============================================
+Private Function ControlesAntesDeGuardar() As Boolean
+
+  Dim aDuplicados As Integer[]
+
+  ' --- 1. VALIDACIONES DE CONTENIDO ---
+  If VerificacionBase() Then Return True
+  If VerificarCaracteresInvalidos() Then Return True
+  ' LAS ÓRDENES DE LaTeX: SOLO \enquote, \sptext Y \emph (SC-57)
+  If VerificarOrdenesLatex() Then Return True
+
+  ' --- 2. CHEQUEO DE DUPLICADO EN EL PROYECTO ---
+  ' MISMA OBRA = TÍTULO NORMALIZADO + AÑO + APELLIDO DEL PRIMER AUTOR O EDITOR,
+  ' CON LA NORMALIZACIÓN DE LA BÚSQUEDA ANTES DEL LLM. UN AÑO DISTINTO ES OTRA
+  ' EDICIÓN O REIMPRESIÓN: NO ES DUPLICADO. LA CONSULTA USA UN Result PROPIO,
+  ' NO ContenidoBib, Y EL PROYECTO SALE DE LA GLOBAL (RC-GM-16)
+  aDuplicados = m_BuscarBib.DuplicadosEnProyecto(FMain.txtTitle.Text,
+    FMain.txtAuthor.Text, FMain.txtEditor.Text,
+    m_BuscarBib.AnioDeCampos(FMain.txtYear.Text, FMain.txtDate.Text))
+
+  If m_BuscarBib.UltimoError() <> "" Then
+    m_Sonido.sonar("Error")
+    Message.Error(m_BuscarBib.UltimoError())
+    Return True
+  Endif
+
+  If aDuplicados.Count > 0 Then
+    m_Sonido.sonar("Error")
+    Message.Error("La obra ya está cargada en este libro/revista como «" &
+      m_BuscarBib.ClavesDuplicadas().Join("», «") & "»." & gb.NewLine &
+      "Si es una entrada distinta, use «Forzar».")
+
+    ' MOSTRAR EXACTAMENTE LOS DUPLICADOS Y OFRECER GUARDAR IGUAL
+    MostrarEntradasEnGrilla(aDuplicados, True)
+    Return True
+  Endif
+
+  Return False
+
+End
+
+' ============================================
 ' Función   : GuardarBibtex
 ' Propósito : Guarda una entrada bibliográfica nueva en el proyecto en curso,
-'             después de validar la clave, los duplicados de título y los
-'             caracteres inválidos.
+'             después de validar la clave, los caracteres inválidos y los
+'             duplicados: en el proyecto bloquea (con «Forzar»); en otros
+'             proyectos avisa y ofrece comparar (FCompararBib, SC-129).
 ' Parámetros: (ninguno — trabaja sobre los controles de FMain)
 ' Retorna   : (Sub, sin retorno)
 ' ============================================
 Public Sub GuardarBibtex()
 
-  Dim aDuplicados As Integer[]
+  Dim aOtros As Integer[]
   Dim aInvisibles As String[]
+  Dim hComparar As FCompararBib
 
   ' --- 1. LIMPIEZA DE TEXTO PEGADO ---
   ' VA ANTES DEL CHEQUEO DE DUPLICADOS: ESE CHEQUEO COMPARA txtTitle.Text
@@ -2651,42 +2701,39 @@ Public Sub GuardarBibtex()
     Return
   Endif
 
-  ' --- 3. VALIDACIONES DE CONTENIDO ---
-  If VerificacionBase() Then Return
-  If VerificarCaracteresInvalidos() Then Return
-  ' LAS ÓRDENES DE LaTeX: SOLO \enquote, \sptext Y \emph (SC-57)
-  If VerificarOrdenesLatex() Then Return
+  ' --- 3. VALIDACIONES Y DUPLICADO EN EL PROYECTO (BLOQUEA, CON «Forzar») ---
+  If ControlesAntesDeGuardar() Then Return
 
-  ' --- 4. CHEQUEO DE DUPLICADO EN EL PROYECTO ---
-  ' MISMA OBRA = TÍTULO NORMALIZADO + AÑO + APELLIDO DEL PRIMER AUTOR O EDITOR,
-  ' CON LA NORMALIZACIÓN DE LA BÚSQUEDA ANTES DEL LLM. UN AÑO DISTINTO ES OTRA
-  ' EDICIÓN O REIMPRESIÓN: NO ES DUPLICADO. LA CONSULTA USA UN Result PROPIO,
-  ' NO ContenidoBib, Y EL PROYECTO SALE DE LA GLOBAL (RC-GM-16)
-  aDuplicados = m_BuscarBib.DuplicadosEnProyecto(FMain.txtTitle.Text,
-    FMain.txtAuthor.Text, FMain.txtEditor.Text,
-    m_BuscarBib.AnioDeCampos(FMain.txtYear.Text, FMain.txtDate.Text))
-
-  If m_BuscarBib.UltimoError() <> "" Then
-    m_Sonido.sonar("Error")
-    Message.Error(m_BuscarBib.UltimoError())
-    Return
-  Endif
-
-  If aDuplicados.Count > 0 Then
-    m_Sonido.sonar("Error")
-    Message.Error("La obra ya está cargada en este libro/revista como «" &
-      m_BuscarBib.ClavesDuplicadas().Join("», «") & "»." & gb.NewLine &
-      "Si es una entrada distinta, use «Forzar».")
-
-    ' MOSTRAR EXACTAMENTE LOS DUPLICADOS Y OFRECER GUARDAR IGUAL
-    MostrarEntradasEnGrilla(aDuplicados, True)
-    Return
+  ' --- 4. LA OBRA EN OTROS PROYECTOS: AVISO SIN BLOQUEO (SC-129) ---
+  ' REPETIR UNA OBRA ENTRE PROYECTOS ES LEGÍTIMO, PERO UNA DE LAS DOS PUEDE
+  ' TENER DATOS QUE LA OTRA NO TIENE (ALBERTO, 27/12/2026): SE OFRECE COMPARAR.
+  ' SI LA ENTRADA YA VIENE COPIADA DE LA BASE («Usar esta» O DATOS TRAÍDOS),
+  ' ES A SABIENDAS Y NO SE VUELVE A PREGUNTAR
+  If m_BuscarBib.IdOrigenPendiente() = 0 Then
+    aOtros = m_BuscarBib.DuplicadosEnOtrosProyectos(FMain.txtTitle.Text,
+      FMain.txtAuthor.Text, FMain.txtEditor.Text,
+      m_BuscarBib.AnioDeCampos(FMain.txtYear.Text, FMain.txtDate.Text),
+      FMain.txtDoi.Text)
+    If m_BuscarBib.UltimoError() <> "" Then
+      ' LA VERIFICACIÓN FALLÓ: SE DICE (GV-23) Y DECIDE EL USUARIO
+      m_Sonido.sonar("Warning")
+      If Message.Warning(m_BuscarBib.UltimoError() & gb.NewLine & "¿Guardar igual?", "Guardar igual", "Cancelar") <> 1 Then Return
+    Else If aOtros.Count > 0 Then
+      hComparar = New FCompararBib
+      hComparar.Iniciar(aOtros)
+      ' LA DECISIÓN VUELVE COMO VALOR DE ShowModal (MISMO PATRÓN QUE FCandidatosBib)
+      If hComparar.ShowModal() <> m_BuscarBib.COMPARAR_GUARDAR Then Return
+      ' SI SE TRAJERON DATOS, LA FICHA CAMBIÓ: SE REPITEN LOS CONTROLES
+      If m_BuscarBib.IdOrigenPendiente() <> 0 Then
+        If ControlesAntesDeGuardar() Then Return
+      Endif
+    Endif
   Endif
 
   ' --- 5. ALTA ---
   ' SI NO SE GUARDÓ, LO CARGADO QUEDA EN LA FICHA PARA VOLVER A INTENTARLO:
   ' ANTES SE BORRABA IGUAL. REPETIR DESPUÉS DE UN CORTE NO DUPLICA: EL
-  ' APARTADO 4 ENCUENTRA LA QUE HAYA QUEDADO GUARDADA
+  ' APARTADO 3 ENCUENTRA LA QUE HAYA QUEDADO GUARDADA
   If Not GuardarBibtexPrimeraVez() Then Return
   LimpiarTextboxBibtex()
 

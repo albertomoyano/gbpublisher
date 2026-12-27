@@ -11,9 +11,11 @@
 '             («Usar esta»): se DUPLICA, no se comparte la fila (cada proyecto
 '             es dueño de sus datos; el mismo libro en otra reimpresión es
 '             otra entrada). La fila de origen queda en id_origen al guardar.
-'             Y resuelve el control de duplicados al guardar, dentro del
-'             proyecto en curso, con la misma normalización (título + año +
-'             apellido del primer autor o editor).
+'             Y resuelve el control de duplicados al guardar, con la misma
+'             normalización (título + año + apellido del primer autor o
+'             editor): dentro del proyecto en curso (bloquea, con «Forzar») y
+'             en los demás proyectos (avisa y ofrece comparar, FCompararBib;
+'             decisión de Alberto del 27/12/2026, SC-129).
 ' Requiere  : esquema 1.1.0 (índice ft_bibtex_busqueda, columna id_origen).
 ' Dependencias: m_ConexionBD, m_InicioCierre, m_Bibtex, m_AplicarBib, m_Sonido.
 ' ==============================================================================
@@ -41,6 +43,12 @@ Private Const CAMPOS_FT As String = "'title', 'author', 'booktitle', 'journaltit
 Public Const ACCION_CANCELAR As Integer = 0
 Public Const ACCION_USAR As Integer = 1
 Public Const ACCION_LLM As Integer = 2
+
+' --- DECISIÓN TOMADA EN FCompararBib (MISMO MECANISMO QUE ARRIBA) ---
+' LA OBRA YA ESTÁ EN OTRO PROYECTO: NO ES UN ERROR (SC-129), EL USUARIO
+' COMPARA, TRAE LOS DATOS QUE QUIERA Y DECIDE
+Public Const COMPARAR_VOLVER As Integer = 0
+Public Const COMPARAR_GUARDAR As Integer = 1
 
 ' --- MOTIVO DE LA ÚLTIMA BÚSQUEDA, PARA EL FORMULARIO DE CANDIDATOS ---
 Public Const MOTIVO_DOI As String = "doi"
@@ -158,6 +166,21 @@ End
 Public Sub OlvidarOrigen()
 
   $iIdOrigenPendiente = 0
+
+End
+
+' ============================================
+' Función   : FijarOrigen
+' Propósito : Deja pendiente el origen cuando el usuario trajo datos de una
+'             entrada de otro proyecto desde FCompararBib: la entrada nueva
+'             queda trazada como derivada de esa (id_origen), igual que con
+'             «Usar esta»
+' Parámetros: iId As Integer — id de la fila de la que se trajeron datos
+' Retorna   : (Sub, sin retorno)
+' ============================================
+Public Sub FijarOrigen(iId As Integer)
+
+  $iIdOrigenPendiente = iId
 
 End
 
@@ -632,6 +655,77 @@ Public Function DuplicadosEnProyecto(sTitulo As String, sAutor As String, sEdito
     Endif
     rDatos.MoveNext
   Wend
+
+  Return aIds
+
+End
+
+' ============================================
+' Función   : DuplicadosEnOtrosProyectos
+' Propósito : La misma obra cargada en OTROS proyectos, para el aviso al
+'             guardar. No recorre toda la tabla como DuplicadosEnProyecto
+'             (allí hay cientos de filas; en toda la base, miles): junta
+'             candidatos con Buscar, el mismo DOI + FULLTEXT de la búsqueda al
+'             pegar, y a cada uno le aplica el criterio de DuplicadosEnProyecto
+'             (título normalizado igual; año y apellido solo descartan si
+'             están en los dos lados y difieren)
+' Parámetros: sTitulo As String — title de la entrada nueva
+'             sAutor As String — author de la entrada nueva
+'             sEditor As String — editor de la entrada nueva
+'             sAnio As String — año de la entrada nueva (AnioDeCampos)
+'             sDoi As String — doi de la entrada nueva; vacío si no tiene
+' Retorna   : Integer[] — ids de las entradas de otros proyectos, en el orden
+'             de Buscar; vacío si no hay. Si una consulta falla, vacío y
+'             UltimoError() con el motivo
+' ============================================
+Public Function DuplicadosEnOtrosProyectos(sTitulo As String, sAutor As String, sEditor As String, sAnio As String, sDoi As String) As Integer[]
+
+  Dim aIds As New Integer[]
+  Dim aCandidatos As Integer[]
+  Dim rFila As Result
+  Dim sTituloNorm As String
+  Dim sApellido As String
+  Dim sAnioFila As String
+  Dim sApellidoFila As String
+  Dim sTexto As String
+  Dim iId As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  $sUltimoError = ""
+  sTituloNorm = Normalizar(sTitulo)
+  ' SIN TÍTULO NO HAY CON QUÉ COMPARAR (VerificacionBase YA LO EXIGE)
+  If sTituloNorm = "" Then Return aIds
+  sApellido = PrimerApellido(sAutor, sEditor)
+
+  ' --- 2. CANDIDATOS: LA MISMA BÚSQUEDA QUE AL PEGAR ---
+  ' SE ARMA UNA «REFERENCIA» CON LOS CAMPOS: Coincide PIDE EL APELLIDO Y LAS
+  ' PALABRAS DEL TÍTULO DENTRO DEL TEXTO, Y EL DOI, SI ESTÁ, VA PRIMERO
+  sTexto = Trim(sAutor & " " & sEditor & " " & sTitulo & " " & sAnio & " " & sDoi)
+  aCandidatos = Buscar(sTexto)
+  If $sUltimoError <> "" Then Return aIds
+
+  ' --- 3. CRITERIO DE DUPLICADO SOBRE CADA CANDIDATO DE OTRO PROYECTO ---
+  For Each iId In aCandidatos
+    Try rFila = m_ConexionBD.mConn.Exec("SELECT b.id_proyecto, " &
+      m_Bibtex.SubconsultaCampo("author") & ", " & m_Bibtex.SubconsultaCampo("editor") & ", " &
+      m_Bibtex.SubconsultaCampo("title") & ", " & m_Bibtex.SubconsultaCampo("year") & ", " &
+      m_Bibtex.SubconsultaCampo("date") & " FROM bibtex b WHERE b.id = &1", iId)
+    If Error Then
+      $sUltimoError = "No se pudo verificar si la obra está en otros proyectos: " & m_RedServidor.Explicar(Error.Text)
+      Return New Integer[]
+    Endif
+    If Not rFila.Available Then Continue
+    ' LOS DEL PROYECTO EN CURSO LOS RESUELVE DuplicadosEnProyecto (RC-GM-16)
+    If rFila["id_proyecto"] = m_InicioCierre.IdProyectoEnCurso Then Continue
+    ' TÍTULO: CONDICIÓN NECESARIA
+    If Normalizar(Texto(rFila["title"])) <> sTituloNorm Then Continue
+    sAnioFila = AnioDeCampos(Texto(rFila["year"]), Texto(rFila["date"]))
+    sApellidoFila = PrimerApellido(Texto(rFila["author"]), Texto(rFila["editor"]))
+    ' AÑO Y APELLIDO SOLO DESCARTAN SI ESTÁN EN LOS DOS LADOS Y DIFIEREN
+    If (sAnio = "" Or sAnioFila = "" Or sAnio = sAnioFila) And (sApellido = "" Or sApellidoFila = "" Or sApellido = sApellidoFila) Then
+      aIds.Add(iId)
+    Endif
+  Next
 
   Return aIds
 
