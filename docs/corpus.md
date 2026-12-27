@@ -7743,10 +7743,10 @@ EL CATÁLOGO CERRADO DE PROVEEDORES (Alberto, 27/12/2026). Un cupo limitado, par
 - PROTOCOLOS: OpenAI y Google entran por el protocolo compatible con OpenAI que ya habla `m_LLM`. Claude necesita el nativo de Anthropic: su capa compatible con OpenAI no está pensada para producción (platform.claude.com, «OpenAI SDK compatibility») y tiene límites en la salida estructurada. Dos protocolos en total.
 - LO FIJO Y LO EDITABLE. El proveedor (dirección, protocolo y condiciones verificadas, con su fecha) viaja en el paquete y cambia muy de vez en cuando. El modelo y sus precios los declara el administrador en FSysAdmin: cuando un proveedor retira un modelo, se carga el nuevo nombre sin esperar una versión de gbpublisher.
 
-LA ELECCIÓN DEL MODELO (Alberto, 27/12/2026). En FSysAdmin el administrador declara los modelos habilitados: proveedor, nombre exacto del modelo, precio de entrada y de salida por millón de tokens, un nombre corto y cuál es el predeterminado. En la pestaña IA hay UN SOLO COMBO, como el selector de modelos de una interfaz de chat («Claude Sonnet · pago», «Qwen 35B · local»): reemplaza a los radios Local/Externa y a los dos combos de la maqueta. Se filtra solo: un local aparece si el equipo alcanza el mínimo y el modelo está instalado; en un proyecto que no admite modelo externo, solo los locales; con el presupuesto del mes agotado, los pagos aparecen deshabilitados, con el motivo. Arranca en el predeterminado y recuerda el último de cada usuario. Si la lista queda vacía, la pestaña dice por qué.
+LA ELECCIÓN DEL MODELO (Alberto, 27/12/2026). En FSysAdmin el administrador declara los modelos habilitados: proveedor, nombre exacto del modelo, precio de entrada y de salida por millón de tokens, un nombre corto y cuál es el predeterminado. En la pestaña IA hay UN SOLO COMBO, como el selector de modelos de una interfaz de chat («Claude Sonnet · pago», «Qwen 35B · local»): reemplaza a los radios Local/Externa y a los dos combos de la maqueta. Se filtra solo: un local aparece si el equipo alcanza el mínimo y el modelo está instalado; en un proyecto que no admite modelo externo, solo los locales; con el saldo de su proveedor agotado o vencido, los modelos de ese proveedor aparecen deshabilitados, con el motivo (ver EL SALDO POR PROVEEDOR). Arranca en el predeterminado y recuerda el último de cada usuario. Si la lista queda vacía, la pestaña dice por qué.
 
 EL GASTO (Alberto, 27/12/2026). Dos capas:
-- EN gbpublisher: cada respuesta informa los tokens leídos y escritos; la aplicación los guarda en MySQL por sesión, proyecto, usuario y mes y los multiplica por los precios declarados. La pestaña muestra el gasto («este mes: USD 3,40 de 20 · este proyecto: USD 0,85») y un presupuesto mensual fijado en FSysAdmin corta los envíos al alcanzarlo. Es una estimación, no la factura: no sabe de impuestos, cambio ni precios no cargados, ni de lo que se gaste con la misma clave fuera de gbpublisher.
+- EN gbpublisher: cada respuesta informa los tokens leídos y escritos; la aplicación los guarda en MySQL por sesión, proyecto, usuario y mes y los multiplica por los precios declarados. La pestaña muestra el gasto («este mes: USD 3,40 de 20 · este proyecto: USD 0,85») y el saldo de cada proveedor, cargado en FSysAdmin, avisa y corta los envíos (ver EL SALDO POR PROVEEDOR). Es una estimación, no la factura: no sabe de impuestos, cambio ni precios no cargados, ni de lo que se gaste con la misma clave fuera de gbpublisher.
 - EN EL PROVEEDOR: el tope duro, que el administrador fija una vez. Google tiene topes de gasto por proyecto en AI Studio (desde el 16/03/2026, con unos 10 minutos de demora) y un tablero de costos; no se encontró una API para leer ese gasto desde la aplicación.
 
 EL PANEL NATIVO EN GAMBAS (17/12/2026). Una pestaña de tsPrincipal. Gambas arma el fragmento y las normas, llama al modelo por `m_LLM`, recibe una lista de cambios y pinta el diff (rojo lo que sale, verde lo que entra, por palabra dentro del párrafo, no por línea). El modelo no tiene herramientas ni acceso a archivos: ve solo lo que Gambas le manda, del proyecto abierto. El marco de trabajo queda dentro del proyecto por construcción, no por configuración. Mientras el modelo trabaja, el editor principal queda en solo lectura. Tareas previstas: corrección de estilo, ortotipografía, traducciones menores y consultas sobre dudas de redacción.
@@ -7808,6 +7808,21 @@ DECIDIDO EL 27/12/2026 (Alberto), SIN IMPLEMENTAR TODAVÍA: lo que sigue describ
 - EL MODO CONSULTAR SE ABANDONA: el modelo no es fuente de datos; los faltantes salen de la base, Crossref u ORCID.
 - «DAR FORMA CON IA» aparece solo cuando la búsqueda no encontró nada y la IA está habilitada, con el modelo elegido en la pestaña IA.
 - El prompt deja de editarlo el usuario: su edición pasa a FSysAdmin.
+
+LO IMPLEMENTADO HASTA EL 27/12/2026 (pasos 1 y 2 del plan de cuatro: referencias, esquema y FSysAdmin, `m_LLM`, pestaña IA). El paso 1 y la consulta con OpenAI, probados por Alberto en Mint; lo demás, probado en el contenedor contra MySQL 8.0.46.
+- PASO 1, LA PESTAÑA DE REFERENCIAS: sin `btnAnalizar`. La búsqueda corre sola al pegar en `txtTMPbiblio`, después de 1,5 s (`TimerBuscarBib`), y avisa en `hbxAvisoBib`. `FCompararBib` trae los datos campo por campo y fija `id_origen`. Si la obra ya está en otro proyecto, Guardar avisa sin bloquear y deja comparar a mano (Alberto: a veces una de las dos entradas tiene datos que la otra no tiene).
+- LA CLAVE MAESTRA de `m_ApiCredenciales` sale de `@@server_uuid` del servidor MySQL, no de `hConn.Host` (decisión de Alberto, 27/12/2026). Con el nombre del equipo, desde la VPN el descifrado daba basura, y el salto de línea que quedaba dentro del encabezado `Authorization` producía «A libcurl function was given a bad argument» (GV-261). Al abrir, migra sola las claves cifradas con la forma vieja y controla que se puedan leer; si no, pide cargarlas de nuevo.
+- LO GRATUITO, CONFIRMADO (Alberto, 27/12/2026): el panel de OpenAI deja poner un tope de gasto y prohibir la recarga automática, así que cualquiera prueba con una carga de unos pocos dólares. No hay motivo para una capa gratuita. Medido con `gpt-6.1-terra`: entre USD 0,0015 y 0,0022 por referencia, cerca del 90 % en la salida. El «tracking ID» de OpenAI no se carga en ningún campo; región es solo para Azure.
+- `temperature` viaja solo si el `.conf` del proveedor la declara: los modelos de razonamiento de OpenAI la rechazan. El valor se lee con `CStr` (GV-262).
+- PASO 2, ESQUEMA 2.16.0: `llm_modelos` (modelos declarados: proveedor, id exacto, nombre, precios por millón de entrada, de caché leída y de salida, predeterminado); `llm_consumo` (una fila por consulta, con tokens y costo calculado y fijado en ese momento: cambiar un precio no reescribe lo gastado); `llm_prompts`; `api_facturacion` (la casilla con la que el administrador declara que la clave tiene la facturación activa). Sin modelo declarado para el proveedor, no hay consulta. Los precios se guardan en DECIMAL(10,4), se muestran con `0.00##` y se escriben con coma o punto (GV-260).
+- EL ID DEL MODELO se valida al guardar (letras sin tilde, números y `._-:/`, sin espacios) y el botón «Verificar» le pregunta al proveedor si existe (`GET …/models/ID`), sin gastar tokens. El nombre visible va aparte.
+- UN PROMPT POR TAREA, en tres capas: la parte fija, que viaja en el paquete (`prompt-*.txt`); lo que se completa desde la base; y el material de la consulta. El administrador edita la parte fija desde la lista de tareas de FSysAdmin; guardar un texto igual al original borra la fila y vuelve al del paquete.
+
+EL SALDO POR PROVEEDOR (Alberto, 27/12/2026; esquema 2.17.0, tabla `llm_saldo`; entregado el 27/12, falta que Alberto lo pruebe en Mint). Reemplaza al presupuesto mensual único: el gasto no estaba atado al proveedor y los contratos no siempre son mensuales (Alberto cargó USD 10 que duran 12 meses).
+- Cada proveedor remoto tiene su saldo, de uno de dos tipos. PREPAGO: monto, fecha de carga y, optativo, vencimiento; cuenta lo gastado desde la carga. MENSUAL: un tope que se renueva el primer día de cada mes, por el reloj del servidor; no vence.
+- Avisa al llegar a su porcentaje (80 % por omisión) y frena al agotarse o al vencer. Un proveedor remoto sin saldo cargado no consulta. Los modelos locales no pasan por el saldo.
+- «AJUSTAR SALDO» (solo prepago): el administrador copia el saldo real que muestra el panel del proveedor, y queda como una carga nueva desde ese momento, con el mismo vencimiento. Así la estimación propia no se aleja de la factura.
+- `llm_presupuesto` queda sin uso y se borra en una actualización posterior, cuando la versión nueva esté en todos los puestos (SC-22, punto 5).
 - DESDE `txtTMPbiblio`, `btnAnalizar` busca primero en la propia base, en todos los proyectos: 1) DOI exacto; 2) FULLTEXT verificado (los 20 mejores candidatos de `MATCH … AGAINST`; decide un criterio determinista: el apellido del primer autor o editor como palabra entera y el 80 % de las palabras del título, o todas las del título principal); 3) recién entonces el modelo elegido en `cmbLLM`.
 - El modelo devuelve una entrada biblatex y un diagnóstico (`FRespuestaLLM`). «Aplicar» la vuelca en los controles de la bibliografía SIN GUARDAR; la revisión se hace en los controles y se guarda con `btnGuardarBib`. La clave la genera `btnGenerarClaveBib`, no el modelo.
 - Duplicados al guardar: título normalizado igual y, si los dos lados lo tienen, mismo año y apellido; un dato faltante no descarta (una falsa alarma cuesta un clic en «Forzar»). Otra edición se copia como entrada nueva, con aviso; el año no se corrige solo. Se duplica, no se comparte la fila: reproducibilidad por proyecto.
@@ -7835,7 +7850,7 @@ PLAN DE TRABAJO (17/12/2026), remoto primero:
 4. Corrección con diff: lista de cambios, guarda del marcado, aplicar uno por uno, trazabilidad.
 5. Después: banco de calibración del local, capa de LanguageTool, traducción.
 
-**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109
+**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
 
@@ -14084,6 +14099,56 @@ EL CASO QUE ENGAÑA es un paréntesis suelto en el texto: en `(FIXME: ver a) y b
 CONTRASTADO: 2.500 combinaciones al azar de separación, sangría, texto y vecinos, leídas por Pandoc y por `m_GestorComentarios.ExtraerMarcas` (SC-134). Ninguna de las que Pandoc imprime quedó sin aviso, y ninguna de las avisadas como «sale impresa» se descartó.
 
 **Relaciones:** vinculo:SC-33,apoya:SC-134
+
+### GV-260 — gb.db.mysql: una columna DECIMAL llega como String; con CAST(… AS DOUBLE) llega como Float, y un Float pasado como parámetro se graba bien con es_AR
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19, gb.db.mysql / MySQL 8.0.46 / es_AR.UTF-8 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Amplía GV-194 (SUM() como String). Medido con `TypeOf` sobre el Result de `Connection.Exec`, contra `llm_modelos` y `llm_saldo` (DECIMAL(10,4) y DECIMAL(10,2)):
+
+    SELECT precio_entrada …                     String
+    SELECT CAST(precio_entrada AS DOUBLE) …     Float
+
+- Con `LC_ALL=es_AR.UTF-8`, pasar un Float como parámetro (`Exec("… VALUES (&1)", 1.25)`) graba 1.2500: el driver no lo convierte con la coma del idioma.
+- `CFloat("1.2500")`, el texto que devuelve el driver, también funciona con es_AR.
+- Lo que escribe el usuario puede venir con coma: se cambia «,» por «.» antes de `CFloat`.
+- `Format(v, "0.00##")` con es_AR da `1,00`, `0,05`, `1,125` y `0,0375`: al menos dos decimales y hasta cuatro.
+
+Un precio o un monto que se compara o se suma se pide con `CAST(… AS DOUBLE)` en la consulta.
+
+**Relaciones:** vinculo:GV-194,vinculo:SC-129
+
+### GV-261 — gb.net.curl: un encabezado HTTP con un salto de línea adentro hace fallar el pedido con «A libcurl function was given a bad argument» (Status -1043)
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19, gb.net.curl / contenedor Ubuntu 24.04; caso real en Gambas 3.22.2 / Linux Mint 22 · **Verificado:** 2026-12
+
+Medido con `HttpClient` sincrónico:
+
+    h.Get(["Authorization: Bearer abc\ndef"])    ' Status -1043, «A libcurl function was given a bad argument»
+    h.Get(["Authorization: Bearer abcdef"])      ' el pedido sale
+
+- El error no dice qué encabezado ni por qué. El pedido nunca llega al servidor, así que no hay respuesta que leer.
+- El caso real (27/12/2026): una clave de API descifrada con una clave maestra equivocada dio bytes basura con un salto de línea, y «Dar forma con IA» fallaba con este mensaje. Lo arregló que la clave maestra saliera de `@@server_uuid` (SC-129).
+- Defensa: un valor de encabezado armado desde datos (una clave descifrada, un campo de la base) se controla antes de usarlo; si tiene `Chr(10)` o `Chr(13)`, se informa que la credencial no se puede leer.
+
+**Relaciones:** vinculo:SC-129
+
+### GV-262 — gb.settings: un valor numérico se lee como Integer o Float, no como String, y Trim() sobre ese Variant da «Type mismatch»
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19, gb.settings / contenedor Ubuntu 24.04; caso real en Gambas 3.22.2 / Linux Mint 22 · **Verificado:** 2026-12
+
+Medido con un `.conf` de proveedor leído con `Settings`:
+
+    [LLM]
+    Temperatura=0        ' TypeOf = gb.Integer (4)
+    Precio=1.25          ' TypeOf = gb.Float (7), también con es_AR
+    Modelo=gpt-6.1-terra ' TypeOf = gb.String (9)
+
+`Trim(h["LLM/Temperatura"])` da «Type mismatch: wanted String, got Integer instead» en tiempo de ejecución, no al compilar. GV-223 (un valor de texto se lee tal cual) sigue valiendo para lo que no parece un número.
+
+Un valor de `Settings` que se trata como texto se convierte primero: `Trim(CStr(h["LLM/Temperatura"]))`. Así quedó en `m_LLM.ArmarCuerpo`.
+
+**Relaciones:** vinculo:GV-223,vinculo:SC-129
 
 ---
 

@@ -13,7 +13,11 @@
 '             PROMPT   : UNO POR MODO, RutaRecursos()/llm/prompt-{modo}.txt, CON
 '                        MARCADORES {{cmb:TIPO}} QUE SE REEMPLAZAN AL ENVIAR POR
 '                        LOS CÓDIGOS ACTIVOS DE cmb_biblatex.
-'             PROTOCOLO: CHAT COMPLETIONS COMPATIBLE CON OpenAI.
+'             PROTOCOLO: DOS, SEGÚN LA CLAVE Protocolo DEL .conf (SC-129):
+'                        SIN ELLA, CHAT COMPLETIONS COMPATIBLE CON OpenAI
+'                        (OpenAI, GEMINI, OLLAMA); «anthropic», LA API
+'                        MESSAGES NATIVA DE CLAUDE, PORQUE SU CAPA COMPATIBLE
+'                        CON OpenAI NO ES PARA PRODUCCIÓN.
 '             EL MÓDULO NO HACE LA CONSULTA HTTP: LA HACE FRespuestaLLM, PARA
 '             QUE LOS EVENTOS DEL HttpClient LLEGUEN A UN FORMULARIO (PATRÓN DE
 '             FTraducir) Y CERRARLO CANCELE LA CONSULTA.
@@ -40,6 +44,16 @@ Public Const MODO_CONSULTAR As String = "consultar"
 ' MEMORIA DEL MODELO, QUE ES LO QUE SE QUIERE EVITAR. HASTA QUE LA API NATIVA
 ' CON BÚSQUEDA ESTÉ IMPLEMENTADA, EL MODO NO SE OFRECE ---
 Private Const CONSULTAR_IMPLEMENTADO As Boolean = False
+
+' --- PROTOCOLOS (CLAVE Protocolo DEL .conf; VACÍA = OPENAI) ---
+Public Const PROTOCOLO_OPENAI As String = "openai"
+Public Const PROTOCOLO_ANTHROPIC As String = "anthropic"
+' VERSIÓN DE LA API DE ANTHROPIC: CON ESTA, temperature DA ERROR 400 Y NO SE
+' MANDA NUNCA (DOCUMENTACIÓN DE ANTHROPIC, MIGRACIÓN A 2026-10-21)
+Private Const ANTHROPIC_VERSION As String = "2026-10-21"
+' max_tokens ES OBLIGATORIO EN MESSAGES; UNA REFERENCIA CON SU DIAGNÓSTICO
+' OCUPA UNOS 400 TOKENS (MEDIDO CON OpenAI, 27/12). EL .conf PUEDE CAMBIARLO
+Private Const ANTHROPIC_MAX_TOKENS As Integer = 4096
 
 ' --- ÚLTIMO ERROR: CANAL DE SALIDA DE LAS FUNCIONES QUE DEVUELVEN VACÍO AL FALLAR ---
 ' VARIABLE DE MÓDULO CON ACCESOR, NO UN PARÁMETRO (GV-24, ALTERNATIVA 4)
@@ -650,6 +664,57 @@ Private Function ListaVocabulario(sTipo As String) As String
 End
 
 ' ============================================
+' Función   : Protocolo
+' Propósito : Protocolo que habla el proveedor, según la clave Protocolo
+'             de su .conf
+' Parámetros: hProveedor As Settings — proveedor ya abierto
+' Retorna   : String — PROTOCOLO_ANTHROPIC o PROTOCOLO_OPENAI (sin la clave)
+' ============================================
+Public Function Protocolo(hProveedor As Settings) As String
+
+  ' CStr ANTES DE Trim: Settings PUEDE DEVOLVER UN NÚMERO (GV-262)
+  If LCase(Trim(CStr(hProveedor["Proveedor/Protocolo", ""]))) = PROTOCOLO_ANTHROPIC Then Return PROTOCOLO_ANTHROPIC
+  Return PROTOCOLO_OPENAI
+
+End
+
+' ============================================
+' Función   : UrlModelo
+' Propósito : Dirección para preguntarle al proveedor si un modelo existe
+'             (GET …/models/ID, sin gastar tokens). Se deriva de la del
+'             chat: en OpenAI quitando /chat/completions, en Anthropic
+'             quitando /messages
+' Parámetros: hProveedor As Settings — proveedor ya abierto
+'             sModelo As String — identificador del modelo
+' Retorna   : String — la dirección; vacía si la del .conf no tiene la forma
+'             esperada (ver UltimoError)
+' ============================================
+Public Function UrlModelo(hProveedor As Settings, sModelo As String) As String
+
+  Dim sUrl As String
+  Dim sFinal As String
+
+  ' --- 1. EL FINAL QUE SE QUITA DEPENDE DEL PROTOCOLO ---
+  $sUltimoError = ""
+  sUrl = Trim(CStr(hProveedor["Proveedor/Url", ""]))
+  If Protocolo(hProveedor) = PROTOCOLO_ANTHROPIC Then
+    sFinal = "/messages"
+  Else
+    sFinal = "/chat/completions"
+  Endif
+
+  ' --- 2. DIRECCIÓN ---
+  ' PARÉNTESIS OBLIGATORIOS: Not SE APLICA ANTES QUE Ends (COMO CON Begins)
+  If Not (sUrl Ends sFinal) Then
+    $sUltimoError = "la dirección del proveedor no termina en " & sFinal & "."
+    Return ""
+  Endif
+
+  Return Left$(sUrl, Len(sUrl) - Len(sFinal)) & "/models/" & sModelo
+
+End
+
+' ============================================
 ' Función   : ArmarCuerpo
 ' Propósito : Cuerpo JSON de la consulta de chat completions
 ' Parámetros: hProveedor As Settings — proveedor (modelo y, si la declara, temperatura)
@@ -667,6 +732,9 @@ Public Function ArmarCuerpo(hProveedor As Settings, sPrompt As String, sReferenc
   Dim aMensajes As New Variant[]
   Dim fTemperatura As Float
   Dim sTemperatura As String
+
+  ' --- 0. CLAUDE TIENE SU PROPIO CUERPO ---
+  If Protocolo(hProveedor) = PROTOCOLO_ANTHROPIC Then Return ArmarCuerpoAnthropic(hProveedor, sPrompt, sReferencia, sModelo)
 
   ' --- 1. MENSAJES ---
   cSistema["role"] = "system"
@@ -702,6 +770,70 @@ Public Function ArmarCuerpo(hProveedor As Settings, sPrompt As String, sReferenc
 End
 
 ' ============================================
+' Función   : ArmarCuerpoAnthropic
+' Propósito : Cuerpo JSON de la API Messages de Anthropic. El prompt va en
+'             system, marcado para la caché (es igual en todas las
+'             consultas de la tarea); la referencia, como mensaje user
+' Parámetros: hProveedor As Settings — proveedor (MaxTokens y Esfuerzo, si
+'               los declara)
+'             sPrompt As String — instrucciones
+'             sReferencia As String — referencia a analizar
+'             sModelo As String — el modelo declarado; vacío = el del .conf
+' Retorna   : String — JSON listo para Post
+' ============================================
+Private Function ArmarCuerpoAnthropic(hProveedor As Settings, sPrompt As String, sReferencia As String, sModelo As String) As String
+
+  Dim cCuerpo As New Collection
+  Dim cBloque As New Collection
+  Dim cCache As New Collection
+  Dim cUsuario As New Collection
+  Dim cSalida As New Collection
+  Dim aSistema As New Variant[]
+  Dim aMensajes As New Variant[]
+  Dim iMaximo As Integer
+  Dim sEsfuerzo As String
+
+  ' --- 1. MODELO Y LÍMITE DE SALIDA (OBLIGATORIO EN MESSAGES) ---
+  If Trim(sModelo) <> "" Then
+    cCuerpo["model"] = Trim(sModelo)
+  Else
+    cCuerpo["model"] = Trim(CStr(hProveedor["Proveedor/Modelo", ""]))
+  Endif
+  iMaximo = ANTHROPIC_MAX_TOKENS
+  Try iMaximo = CInt(hProveedor["Proveedor/MaxTokens", ANTHROPIC_MAX_TOKENS])
+  If iMaximo <= 0 Then iMaximo = ANTHROPIC_MAX_TOKENS
+  cCuerpo["max_tokens"] = iMaximo
+
+  ' --- 2. PROMPT EN system, MARCADO PARA LA CACHÉ ---
+  ' SIN LA MARCA, CLAUDE NO GUARDA EL PREFIJO (EN OpenAI ES AUTOMÁTICO). EL
+  ' PROMPT DE formatear (~1.400 TOKENS) SUPERA EL MÍNIMO DE 512 DE LOS
+  ' MODELOS ACTUALES; UNO MÁS CORTO NO DA ERROR, SOLO NO SE GUARDA
+  cCache["type"] = "ephemeral"
+  cBloque["type"] = "text"
+  cBloque["text"] = sPrompt
+  cBloque["cache_control"] = cCache
+  aSistema.Add(cBloque)
+  cCuerpo["system"] = aSistema
+
+  ' --- 3. LA REFERENCIA ---
+  cUsuario["role"] = "user"
+  cUsuario["content"] = sReferencia
+  aMensajes.Add(cUsuario)
+  cCuerpo["messages"] = aMensajes
+
+  ' --- 4. ESFUERZO, SI EL .conf LO DECLARA (low, medium, high…) ---
+  ' SIN temperature: CON LA VERSIÓN ANTHROPIC_VERSION DA ERROR 400
+  sEsfuerzo = LCase(Trim(CStr(hProveedor["Proveedor/Esfuerzo", ""])))
+  If sEsfuerzo <> "" Then
+    cSalida["effort"] = sEsfuerzo
+    cCuerpo["output_config"] = cSalida
+  Endif
+
+  Return JSON.Encode(cCuerpo)
+
+End
+
+' ============================================
 ' Función   : Encabezados
 ' Propósito : Encabezados HTTP de la consulta; la clave viaja dentro del
 '             proceso por HttpClient, no por la línea de comandos
@@ -718,8 +850,16 @@ Public Function Encabezados(hProveedor As Settings) As String[]
   sCredencial = Trim(hProveedor["Proveedor/Credencial", ""])
   If sCredencial <> "" Then
     sClave = m_ApiCredenciales.ObtenerApiKey(sCredencial)
-    aEncabezados.Add("Authorization: Bearer " & sClave)
+    ' --- 2. LA FORMA DE LA CLAVE DEPENDE DEL PROTOCOLO ---
+    If Protocolo(hProveedor) = PROTOCOLO_ANTHROPIC Then
+      aEncabezados.Add("x-api-key: " & sClave)
+    Else
+      aEncabezados.Add("Authorization: Bearer " & sClave)
+    Endif
   Endif
+
+  ' --- 3. ANTHROPIC EXIGE LA VERSIÓN DE LA API EN CADA PEDIDO ---
+  If Protocolo(hProveedor) = PROTOCOLO_ANTHROPIC Then aEncabezados.Add("anthropic-version: " & ANTHROPIC_VERSION)
 
   Return aEncabezados
 
@@ -772,7 +912,10 @@ Public Function ExtraerContenido(sJson As String) As String
     Return ""
   Endif
 
-  ' --- 3. choices[0].message.content ---
+  ' --- 3. LA RESPUESTA DE CLAUDE (type = "message") TIENE OTRA FORMA ---
+  If cRaiz.Exist("type") And If CStr(cRaiz["type"]) = "message" Then Return ContenidoAnthropic(cRaiz)
+
+  ' --- 4. choices[0].message.content ---
   If Not cRaiz.Exist("choices") Then
     $sUltimoError = "La respuesta no trae «choices»."
     Return ""
@@ -799,6 +942,58 @@ Public Function ExtraerContenido(sJson As String) As String
 
   sContenido = cMensaje["content"]
   Return sContenido
+
+End
+
+' ============================================
+' Función   : ContenidoAnthropic
+' Propósito : Junta el texto de una respuesta de la API Messages: los
+'             bloques de content[] con type = "text" (los de razonamiento
+'             se saltean). Controla stop_reason: una negativa o una
+'             respuesta cortada no se muestran como si fueran buenas
+' Parámetros: cRaiz As Collection — la respuesta ya decodificada
+' Retorna   : String — texto del modelo, vacío si falló (ver UltimoError)
+' ============================================
+Private Function ContenidoAnthropic(cRaiz As Collection) As String
+
+  Dim aBloques As Variant[]
+  Dim cBloque As Collection
+  Dim vBloque As Variant
+  Dim sTexto As String
+  Dim sMotivo As String
+
+  ' --- 1. POR QUÉ TERMINÓ ---
+  If cRaiz.Exist("stop_reason") And If Not IsNull(cRaiz["stop_reason"]) Then sMotivo = CStr(cRaiz["stop_reason"])
+  If sMotivo = "refusal" Then
+    $sUltimoError = "El modelo se negó a responder esta consulta."
+    Return ""
+  Endif
+  If sMotivo = "max_tokens" Then
+    $sUltimoError = "La respuesta llegó cortada: superó el límite de salida (MaxTokens del proveedor)."
+    Return ""
+  Endif
+
+  ' --- 2. LOS BLOQUES DE TEXTO ---
+  If cRaiz.Exist("content") Then Try aBloques = cRaiz["content"]
+  If Not aBloques Then
+    $sUltimoError = "La respuesta no trae «content»."
+    Return ""
+  Endif
+  For Each vBloque In aBloques
+    cBloque = Null
+    Try cBloque = vBloque
+    ' SOLO LOS DE TEXTO: LOS DE RAZONAMIENTO (thinking) NO SON LA RESPUESTA
+    If cBloque Then
+      If cBloque.Exist("type") And If CStr(cBloque["type"]) = "text" And If cBloque.Exist("text") Then sTexto &= CStr(cBloque["text"])
+    Endif
+  Next
+
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El modelo respondió sin contenido."
+    Return ""
+  Endif
+
+  Return sTexto
 
 End
 
@@ -946,7 +1141,17 @@ Public Sub RegistrarConsumo(sIdProveedor As String, rModelo As Result, sTarea As
   Endif
 
   ' --- 2. LOS TOKENS ---
-  If cUso Then
+  ' CLAUDE: input_tokens NO INCLUYE LO LEÍDO NI LO ESCRITO EN LA CACHÉ, QUE
+  ' VIENEN APARTE; SE SUMAN PARA QUE iEntrada SIGNIFIQUE LO MISMO QUE EN OpenAI
+  ' (TODA LA ENTRADA), QUE ES LO QUE ESPERA CostoConsulta. EL RAZONAMIENTO
+  ' VA DENTRO DE output_tokens Y NO SE INFORMA APARTE
+  If cUso And If cUso.Exist("input_tokens") Then
+    Try iLectura = cUso["cache_read_input_tokens"]
+    Try iEscritura = cUso["cache_creation_input_tokens"]
+    Try iEntrada = cUso["input_tokens"]
+    iEntrada = iEntrada + iLectura + iEscritura
+    Try iSalida = cUso["output_tokens"]
+  Else If cUso Then
     Try iEntrada = cUso["prompt_tokens"]
     Try iSalida = cUso["completion_tokens"]
     If cUso.Exist("prompt_tokens_details") Then
