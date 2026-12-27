@@ -1006,13 +1006,20 @@ Public Sub TableViewProyectos_Click()
     chkOcupado.Value = rs["ocupado"] = True
   Endif
 
+  ' --- 3. MARCA «ADMITE MODELO EXTERNO» (ESQUEMA 2.18.0, SC-129) ---
+  ' SIN FILA EN proyecto_ia, NO ADMITE: LOS PROYECTOS ARRANCAN EN «no»
+  chkAdmiteIA.Value = False
+  rs = hConnServidor.Exec("SELECT admite_externo FROM proyecto_ia WHERE id_proyecto = &1", iProyectoID)
+  If rs.Available Then chkAdmiteIA.Value = rs["admite_externo"] = True
+
 Catch
 
 End
 
 ' ============================================
 ' Función   : btnGuardarCambiosProyecto_Click
-' Propósito : ACTUALIZAR EL ESTADO DE UN PROYECTO, INCLUIDO ocupado PARA
+' Propósito : ACTUALIZAR EL ESTADO DE UN PROYECTO, SU MARCA «ADMITE MODELO
+'             EXTERNO» (proyecto_ia, SC-129) Y ocupado, ESTE ÚLTIMO PARA
 '             LIBERAR PROYECTOS BLOQUEADOS POR CORTES O CUELGUES. ARCHIVAR UN
 '             PROYECTO CIERRA LAS NOTAS ABIERTAS DE SU GRUPO EN LA MISMA
 '             TRANSACCIÓN, FIRMADAS CON EL NOMBRE DEL ADMINISTRADOR. REACTIVARLO
@@ -1063,6 +1070,17 @@ Public Sub btnGuardarCambiosProyecto_Click()
 
   Try hConnServidor.Exec("UPDATE proyectos SET activo = &2, ocupado = &3, fecha_modificacion = NOW() WHERE id = &1",
     iProyectoID, If(bNuevoEstado, 1, 0), If(chkOcupado.Value, 1, 0))
+  If Error Then Goto FALLA_SQL
+
+  ' LA MARCA «ADMITE MODELO EXTERNO» VA EN LA MISMA TRANSACCIÓN (SC-07). SE
+  ' GUARDA SIEMPRE, TAMBIÉN EN «no», CON QUIÉN Y CUÁNDO LA CAMBIÓ (SC-129)
+  Try hConnServidor.Exec("INSERT INTO proyecto_ia (id_proyecto, admite_externo, modificado_por, modificado_el) " &
+    "VALUES (&1, &2, &3, NOW()) AS nueva " &
+    "ON DUPLICATE KEY UPDATE " &
+    "modificado_por = IF(proyecto_ia.admite_externo = nueva.admite_externo, proyecto_ia.modificado_por, nueva.modificado_por), " &
+    "modificado_el = IF(proyecto_ia.admite_externo = nueva.admite_externo, proyecto_ia.modificado_el, nueva.modificado_el), " &
+    "admite_externo = nueva.admite_externo",
+    iProyectoID, If(chkAdmiteIA.Value, 1, 0), sUsuarioActual)
   If Error Then Goto FALLA_SQL
 
   If Not bNuevoEstado Then
