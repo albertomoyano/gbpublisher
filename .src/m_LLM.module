@@ -760,3 +760,50 @@ Private Function QuitarCercas(sTexto As String) As String
   Return Trim(aSalida.Join("\n"))
 
 End
+
+' ============================================
+' Función   : RegistrarUso
+' Propósito : MINI-TEST DEL PASO 2 (27/12/2026): anota en
+'             ~/.gbpublisher/llm-uso.log el modelo y el objeto usage de
+'             una respuesta, para ver qué tokens informa cada proveedor
+'             antes de diseñar llm_consumo. Solo copia "model" y "usage"
+'             del cuerpo de la respuesta: ni la clave ni los encabezados
+'             pasan por acá. Un fallo al escribir no interrumpe nada
+' Parámetros: sIdProveedor As String — identificador del proveedor
+'             sJson As String — cuerpo de la respuesta del proveedor
+' Retorna   : nada
+' ============================================
+Public Sub RegistrarUso(sIdProveedor As String, sJson As String)
+
+  Dim vRaiz As Variant
+  Dim cRaiz As Collection
+  Dim sModelo As String
+  Dim sUso As String
+  Dim sLinea As String
+  Dim hArchivo As File
+
+  ' --- 1. DECODIFICACIÓN: SI NO SE PUEDE, NO SE ANOTA NADA ---
+  Try vRaiz = JSON.Decode(sJson)
+  If Error Then Return
+  Try cRaiz = vRaiz
+  If Error Or If Not cRaiz Then Return
+
+  ' --- 2. SOLO EL MODELO Y EL USO ---
+  If cRaiz.Exist("model") Then sModelo = CStr(cRaiz["model"])
+  If cRaiz.Exist("usage") Then
+    Try sUso = JSON.Encode(cRaiz["usage"])
+  Else
+    sUso = "(SIN usage)"
+  Endif
+  sLinea = Format$(Now, "yyyy-mm-dd hh:nn:ss") & " | " & sIdProveedor & " | " & sModelo & " | " & sUso
+
+  ' --- 3. AGREGADO AL FINAL DEL REGISTRO ---
+  Try hArchivo = Open User.Home &/ ".gbpublisher" &/ "llm-uso.log" For Append
+  If Error Then
+    Debug "NO SE PUDO ABRIR llm-uso.log: "; Error.Text
+    Return
+  Endif
+  Print #hArchivo, sLinea
+  Close #hArchivo
+
+End
