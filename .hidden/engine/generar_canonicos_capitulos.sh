@@ -145,7 +145,7 @@ ENVOLTORIO_CIERRA='</section>'
 procesar_capitulo() {
     local nombre="$1" xml_id="$2" tipo="$3" idioma="$4"
     local base carpeta md info body biblio parcial
-    local salida codigo filtro huellas
+    local salida codigo filtro huellas estilo
     local args_pandoc=()
     local lista_fuentes=()
 
@@ -170,6 +170,12 @@ procesar_capitulo() {
     bien_formado "$info" || { fallo "tmp/info-$base.xml está mal formado"; return 1; }
     [[ -f "$biblio" ]] || { fallo "no existe tmp/biblio-$base.xml"; return 1; }
     bien_formado "$biblio" || { fallo "tmp/biblio-$base.xml está mal formado"; return 1; }
+
+    # EL ESTILO DE CITA DEL LIBRO (BLOQUE 2c DEL info, SC-57). LO LEE
+    # cite-to-biblioref-db.lua PARA LA PALABRA DEL LOCATOR IMPLÍCITO: «pág.»
+    # EN VERONA, «p.» EN LOS DEMÁS (DECISIÓN DE ALBERTO, 27/12/2026). SIN
+    # ESTILO QUEDA VACÍO Y EL FILTRO ESCRIBE «p.», COMO ANTES
+    estilo="$(xmllint --xpath 'string(//*[local-name()="bibliomisc"][@role="estilo-cita"][1])' "$info" 2>/dev/null)"
 
     # --- C. CONTROLES DEL .md (comun.sh) ---
     controles_md "$md" "$carpeta/$nombre.md" "$base" || return 1
@@ -198,6 +204,7 @@ procesar_capitulo() {
                 --metadata gb-idioma-pieza="$idioma" \
                 --metadata gb-proyecto="$DIR_PROYECTO" \
                 --metadata gb-tipo-pieza="$tipo" \
+                --metadata gb-estilo-cita="$estilo" \
                 --output "$parcial" 2>&1)
     codigo=$?
 

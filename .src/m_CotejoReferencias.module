@@ -1,0 +1,637 @@
+' Gambas module file
+
+' ============================================
+' Módulo    : m_CotejoReferencias
+' Propósito : COTEJO DE LA LISTA DE REFERENCIAS DEL AUTOR CON EL TEXTO. Es el
+'             paso que va antes de cargar la bibliografía en la base: la lista
+'             (referencias.rtf, ya convertida a .html y abierta en la pestaña
+'             «Ref.») se cruza con las llamadas escritas en los .md del libro,
+'             y sale un informe con lo que sobra en la lista, lo que falta, lo
+'             que coincide a medias con su motivo, y los párrafos que conviene
+'             mirar juntos.
+'
+'             EL QUE COTEJA ES engine/cotejar_referencias.pl (SC-13); EL
+'             TRIAJE DE CADA LLAMADA LO HACE engine/vincular_citas.pl, EL MISMO
+'             DE «Vincular citas» (SC-129). TODO CORRE EN EL EQUIPO: NO SALE
+'             NADA HACIA NINGÚN MODELO (Alberto, 27/12/2026).
+'
+'             NO ESCRIBE NADA. NI LA LISTA NI LOS .md. EL INFORME LLEVA A CADA
+'             PÁRRAFO O A CADA LLAMADA, Y LA MARCA (AMARILLO, ROJO) LA PONE LA
+'             PERSONA CON LOS BOTONES DE SIEMPRE: LAS MARCAS SON EL REGISTRO DE
+'             SU TRABAJO (VER m_EditorHTML) Y HAY MUCHAS EXCEPCIONES QUE SOLO
+'             ELLA PUEDE JUZGAR (Alberto, 27/12/2026).
+'
+'             ES DUEÑO DEL ESTADO DEL INFORME; FCotejoReferencias SOLO LO MUESTRA
+'             (PATRÓN MÓDULO-DUEÑO-DEL-ESTADO, COMO m_BuscarReemplazar).
+' ============================================
+
+' --- CONSTANTES ---
+Private Const SCRIPT As String = "cotejar_referencias.pl"
+
+' LOS FILTROS DEL INFORME, EN EL ORDEN DEL COMBO. EL PRIMERO ES EL QUE SE VE
+' AL ABRIR: LO QUE PIDE UNA DECISIÓN, SIN LAS CITADAS
+Public Const FILTRO_REVISAR As String = "Para revisar"
+Public Const FILTRO_TODO As String = "Todo"
+Public Const FILTRO_NO_CITADAS As String = "No citadas"
+Public Const FILTRO_PROBABLES As String = "Probables"
+Public Const FILTRO_FALTAN As String = "Faltan en la lista"
+Public Const FILTRO_SIN_LEER As String = "Sin leer"
+Public Const FILTRO_JUNTAS As String = "Para mirar juntas"
+Public Const FILTRO_CITADAS As String = "Citadas"
+
+' --- ESTADO DEL ÚLTIMO COTEJO ---
+Private $aFilas As New CFilaCotejo[]
+Private $aNotas As New String[]
+' EL TEXTO DE LA LISTA TAL COMO SE COTEJÓ: ANTES DE SALTAR A UN PÁRRAFO SE
+' CONFIRMA QUE SIGUE IGUAL, PORQUE LA VENTANA NO ES MODAL (EL CASO DE SC-37)
+Private $sListaCotejada As String
+Private $sArchivoLista As String
+Private $sUltimoError As String
+' LA VENTANA DEL INFORME AVISA CUANDO SE ABRE Y SE CIERRA: NOMBRAR
+' FCotejoReferencias PARA PREGUNTARLE LA CREARÍA (UN FORMULARIO SE INSTANCIA
+' SOLO AL NOMBRARLO)
+Private $bVentanaAbierta As Boolean
+
+' ============================================
+' Función   : UltimoError
+' Propósito : Por qué falló el último Cotejar
+' Parámetros: ninguno
+' Retorna   : String — el motivo; vacío si no hubo error
+' ============================================
+
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Filas
+' Propósito : Las filas del último cotejo, en el orden del informe
+' Parámetros: ninguno
+' Retorna   : CFilaCotejo[] — la lista (la del módulo, no una copia)
+' ============================================
+
+Public Function Filas() As CFilaCotejo[]
+
+  Return $aFilas
+
+End
+
+' ============================================
+' Función   : Notas
+' Propósito : Qué sección de la lista se cotejó contra qué archivo
+' Parámetros: ninguno
+' Retorna   : String[] — una nota por sección
+' ============================================
+
+Public Function Notas() As String[]
+
+  Return $aNotas
+
+End
+
+' ============================================
+' Función   : HayCotejo
+' Propósito : Si ya hay un informe para mostrar
+' Parámetros: ninguno
+' Retorna   : Boolean — True si el último cotejo dejó filas o notas
+' ============================================
+
+Public Function HayCotejo() As Boolean
+
+  Return $aFilas.Count > 0 Or $aNotas.Count > 0
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida el último cotejo. La llama el cierre de proyecto: las
+'             rutas de otro proyecto no pueden quedar en el informe (RC-GM-16)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub Limpiar()
+
+  $aFilas.Clear()
+  $aNotas.Clear()
+  $sListaCotejada = ""
+  $sArchivoLista = ""
+  $sUltimoError = ""
+
+End
+
+' ============================================
+' Función   : CerrarVentana
+' Propósito : Cierra la ventana del informe si está abierta. La llama el
+'             cierre de proyecto, junto con Limpiar
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub CerrarVentana()
+
+  If $bVentanaAbierta Then FCotejoReferencias.Close()
+
+End
+
+' ============================================
+' Función   : VentanaAbierta
+' Propósito : La ventana del informe avisa que se abrió o se cerró
+' Parámetros: bAbierta As Boolean — True al abrirse, False al cerrarse
+' Retorna   : nada
+' ============================================
+
+Public Sub VentanaAbierta(bAbierta As Boolean)
+
+  $bVentanaAbierta = bAbierta
+
+End
+
+' ============================================
+' Función   : AbrirLista
+' Propósito : Deja abierta la lista de referencias en la pestaña «Ref.». Si ya
+'             hay una abierta, es esa. Si no, busca en /originales el nombre
+'             acordado, referencias.html o referencias.rtf (Alberto,
+'             27/12/2026), y la abre como si se la eligiera en el combo
+' Parámetros: ninguno
+' Retorna   : Boolean — True si quedó una lista abierta
+' ============================================
+
+Public Function AbrirLista() As Boolean
+
+  Dim sNombre As String
+
+  ' --- 1. YA HAY UNA ABIERTA ---
+  If m_EditorHTML.ArchivoAbierto() <> "" Then Return True
+
+  ' --- 2. EL NOMBRE ACORDADO, PRIMERO EL .html DE TRABAJO ---
+  ' cmbArchivosHTML LISTA UN .rtf SOLO SI NO TIENE SU .html: SE BUSCA EN EL
+  ' COMBO Y NO EN EL DISCO, PARA ABRIR LO MISMO QUE ABRIRÍA LA PERSONA. EL
+  ' COMBO ES PRIVADO DE FMain: LO ELIGE FMain.AbrirBibliografia
+  For Each sNombre In ["referencias.html", "referencias.rtf"]
+    If FMain.AbrirBibliografia(sNombre) Then
+      FMain.tsPrincipal.Index = m_Constantes.PESTANA_REFERENCIAS
+      Return m_EditorHTML.ArchivoAbierto() <> ""
+    Endif
+  Next
+
+  Return False
+
+End
+
+' ============================================
+' Función   : Cotejar
+' Propósito : Coteja la lista abierta con los .md del libro y deja el informe
+'             en el módulo
+' Parámetros: ninguno
+' Retorna   : Boolean — True si hay informe; False con UltimoError si no
+' ============================================
+
+Public Function Cotejar() As Boolean
+
+  Dim sLista As String
+  Dim sRutaLista As String
+  Dim aArchivos As String[]
+  Dim aArgumentos As String[]
+  Dim sSalida As String
+
+  ' --- 1. INICIALIZACIÓN Y VALIDACIÓN ---
+  Limpiar()
+  If m_InicioCierre.RutaProyectoEnCurso = "" Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If m_EditorHTML.ArchivoAbierto() = "" Then
+    $sUltimoError = "No hay una lista de referencias abierta." & gb.NewLine & gb.NewLine &
+      "Póngala en /originales como referencias.rtf y ábrala en la pestaña «Ref.»."
+    Return False
+  Endif
+  sLista = m_EditorHTML.TextoPlano()
+  If Trim(sLista) = "" Then
+    $sUltimoError = "La lista de referencias está vacía."
+    Return False
+  Endif
+
+  ' --- 2. LOS .md: EL EDITOR IGUAL AL DISCO (SC-06) ---
+  ' EL SCRIPT LEE EL DISCO Y EL INFORME LLEVA AL EDITOR: SI EL ABIERTO TIENE
+  ' CAMBIOS SIN GUARDAR, LAS POSICIONES NO COINCIDIRÍAN. EL MISMO CAMINO QUE
+  ' m_BuscarReemplazar.Rebuscar. UN «NO» YA LO INFORMÓ QUIEN PREGUNTÓ
+  If Not FMain.ConfirmarDescartarCambios() Then Return False
+  If Not m_BuscarRegex.AlinearEditorConDisco() Then Return False
+  aArchivos = m_BuscarRegex.ObtenerArchivosMD()
+  If aArchivos.Count = 0 Then
+    $sUltimoError = "No hay archivos de contenido en el proyecto."
+    Return False
+  Endif
+
+  ' --- 3. EL INSUMO DEL SCRIPT: EL TEXTO PLANO DE LA LISTA (SC-13) ---
+  ' LAS POSICIONES QUE DEVUELVE SON DE ESTE TEXTO, QUE ES EL DEL EDITOR
+  sRutaLista = Temp$("cotejo-lista") & ".txt"
+  Try File.Save(sRutaLista, sLista)
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  ' --- 4. EL SCRIPT ---
+  ' Exec CON ARRAY, NUNCA Shell (SC-05). -CSA: ARGUMENTOS Y SALIDA EN UTF-8
+  aArgumentos = ["perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT, sRutaLista]
+  aArgumentos.Insert(aArchivos)
+  Inc Application.Busy
+  Try Exec aArgumentos To sSalida
+  Dec Application.Busy
+  If Error Then
+    $sUltimoError = "No se pudo lanzar " & SCRIPT & ": " & Error.Text
+    Try Kill sRutaLista
+    Return False
+  Endif
+  Try Kill sRutaLista
+  If Process.LastValue <> 0 Then
+    $sUltimoError = SCRIPT & " terminó con el código " & Process.LastValue & "."
+    Return False
+  Endif
+
+  ' --- 5. EL INFORME ---
+  LeerSalida(sSalida)
+  $sListaCotejada = sLista
+  $sArchivoLista = m_EditorHTML.ArchivoAbierto()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerSalida
+' Propósito : Convierte los registros del script en filas del informe
+' Parámetros: sSalida As String — la salida entera del script
+' Retorna   : nada
+' ============================================
+
+Private Sub LeerSalida(sSalida As String)
+
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim oFila As CFilaCotejo
+
+  ' --- 1. UN REGISTRO POR LÍNEA, CAMPOS SEPARADOS POR TABULADOR ---
+  ' Split CON UN SOLO CARÁCTER DE SEPARADOR (GV-185) Y SIN DESCARTAR VACÍOS:
+  ' LOS CAMPOS VACÍOS CUENTAN PARA LA POSICIÓN
+  For Each sLinea In Split(sSalida, "\n")
+    If sLinea = "" Then Continue
+    aCampos = Split(sLinea, "\t")
+
+    Select Case aCampos[0]
+      ' --- 2. NOTA: QUÉ SECCIÓN CONTRA QUÉ ARCHIVO ---
+      Case "I"
+        If aCampos.Count >= 2 Then $aNotas.Add(aCampos[1])
+
+      ' --- 3. E: UN PÁRRAFO DE LA LISTA ---
+      ' E linea inicio largo seccion estado autores año motivo texto
+      Case "E"
+        If aCampos.Count < 10 Then Continue
+        oFila = New CFilaCotejo
+        oFila.Lado = "lista"
+        oFila.Renglon = CInt(aCampos[1])
+        oFila.Renglon2 = -1
+        oFila.Inicio = CInt(aCampos[2])
+        oFila.Largo = CInt(aCampos[3])
+        oFila.Seccion = aCampos[4]
+        oFila.Estado = aCampos[5]
+        oFila.Autores = aCampos[6]
+        oFila.Anio = aCampos[7]
+        oFila.Motivo = aCampos[8]
+        oFila.Texto = aCampos[9]
+        $aFilas.Add(oFila)
+
+      ' --- 4. C: UNA LLAMADA DEL TEXTO QUE NO SE RESUELVE SOLA ---
+      ' C archivo inicio linea columna largo estado autores año ref motivo texto
+      Case "C"
+        If aCampos.Count < 12 Then Continue
+        oFila = New CFilaCotejo
+        oFila.Lado = "texto"
+        oFila.Archivo = aCampos[1]
+        oFila.Inicio = CInt(aCampos[2])
+        oFila.Linea = CInt(aCampos[3])
+        oFila.Columna = CInt(aCampos[4])
+        oFila.Largo = CInt(aCampos[5])
+        oFila.Estado = aCampos[6]
+        oFila.Autores = aCampos[7]
+        oFila.Anio = aCampos[8]
+        oFila.Renglon = CInt(aCampos[9])
+        oFila.Renglon2 = -1
+        oFila.Motivo = aCampos[10]
+        oFila.Texto = aCampos[11]
+        $aFilas.Add(oFila)
+
+      ' --- 5. D: DOS PÁRRAFOS PARA MIRAR JUNTOS ---
+      ' D linea linea2 motivo. EL TEXTO SE TOMA DE LA FILA DEL PRIMER PÁRRAFO
+      Case "D"
+        If aCampos.Count < 4 Then Continue
+        oFila = New CFilaCotejo
+        oFila.Lado = "par"
+        oFila.Estado = "repetida"
+        oFila.Renglon = CInt(aCampos[1])
+        oFila.Renglon2 = CInt(aCampos[2])
+        oFila.Motivo = aCampos[3]
+        $aFilas.Add(oFila)
+    End Select
+  Next
+
+  ' --- 6. LOS PARES TOMAN POSICIÓN Y TEXTO DE SUS PÁRRAFOS ---
+  For Each oFila In $aFilas
+    If oFila.Lado = "par" Then CompletarPar(oFila)
+  Next
+
+End
+
+' ============================================
+' Función   : CompletarPar
+' Propósito : Copia a una fila «para mirar juntas» la posición y el texto de
+'             su primer párrafo, que ya está entre las filas
+' Parámetros: oPar As CFilaCotejo — la fila a completar
+' Retorna   : nada
+' ============================================
+
+Private Sub CompletarPar(oPar As CFilaCotejo)
+
+  Dim oFila As CFilaCotejo
+
+  For Each oFila In $aFilas
+    ' SOLO LOS PÁRRAFOS DE LA LISTA: LAS LLAMADAS TAMBIÉN TIENEN Renglon
+    If oFila.Lado <> "lista" Then Continue
+    If oFila.Renglon <> oPar.Renglon Then Continue
+    oPar.Inicio = oFila.Inicio
+    oPar.Largo = oFila.Largo
+    oPar.Seccion = oFila.Seccion
+    oPar.Texto = oFila.Texto
+    Return
+  Next
+
+End
+
+' ============================================
+' Función   : FilaDeRenglon
+' Propósito : La fila de la lista que corresponde a un renglón
+' Parámetros: iRenglon As Integer — renglón de la lista, desde 0
+' Retorna   : CFilaCotejo — la fila; Null si no hay
+' ============================================
+
+Public Function FilaDeRenglon(iRenglon As Integer) As CFilaCotejo
+
+  Dim oFila As CFilaCotejo
+
+  For Each oFila In $aFilas
+    If oFila.Lado = "lista" And If oFila.Renglon = iRenglon Then Return oFila
+  Next
+  Return Null
+
+End
+
+' ============================================
+' Función   : PasaFiltro
+' Propósito : Si una fila se muestra con el filtro elegido
+' Parámetros: oFila As CFilaCotejo — la fila
+'             sFiltro As String — uno de los FILTRO_*
+' Retorna   : Boolean — True si se muestra
+' ============================================
+
+Public Function PasaFiltro(oFila As CFilaCotejo, sFiltro As String) As Boolean
+
+  Select Case sFiltro
+    Case FILTRO_TODO
+      Return True
+    Case FILTRO_REVISAR
+      Return oFila.Estado <> "citada"
+    Case FILTRO_NO_CITADAS
+      Return oFila.Estado = "no_citada"
+    Case FILTRO_PROBABLES
+      Return oFila.Estado = "probable"
+    Case FILTRO_FALTAN
+      Return oFila.Estado = "falta"
+    Case FILTRO_SIN_LEER
+      Return oFila.Estado = "sin_leer"
+    Case FILTRO_JUNTAS
+      Return oFila.Estado = "repetida"
+    Case FILTRO_CITADAS
+      Return oFila.Estado = "citada"
+  End Select
+  Return True
+
+End
+
+' ============================================
+' Función   : NombreEstado
+' Propósito : Cómo se lee el estado de una fila en el informe
+' Parámetros: oFila As CFilaCotejo — la fila
+' Retorna   : String — el nombre para mostrar
+' ============================================
+
+Public Function NombreEstado(oFila As CFilaCotejo) As String
+
+  Select Case oFila.Estado
+    Case "citada"
+      Return "Citada"
+    Case "probable"
+      Return "Probable"
+    Case "no_citada"
+      Return "No citada"
+    Case "sin_leer"
+      Return "Sin leer"
+    Case "falta"
+      Return "Falta en la lista"
+    Case "repetida"
+      Return "Mirar juntas"
+  End Select
+  Return oFila.Estado
+
+End
+
+' ============================================
+' Función   : Donde
+' Propósito : Dónde está la fila: la sección de la lista o archivo y línea
+' Parámetros: oFila As CFilaCotejo — la fila
+' Retorna   : String — el lugar para mostrar
+' ============================================
+
+Public Function Donde(oFila As CFilaCotejo) As String
+
+  If oFila.Lado = "texto" Then Return File.Name(oFila.Archivo) & ", línea " & (oFila.Linea + 1)
+  If oFila.Seccion <> "" Then Return "Lista: " & oFila.Seccion
+  Return "Lista"
+
+End
+
+' ============================================
+' Función   : Resumen
+' Propósito : Una línea con los totales del informe
+' Parámetros: ninguno
+' Retorna   : String — el resumen
+' ============================================
+
+Public Function Resumen() As String
+
+  Dim oFila As CFilaCotejo
+  Dim iCitadas As Integer
+  Dim iProbables As Integer
+  Dim iNoCitadas As Integer
+  Dim iFaltan As Integer
+  Dim iSinLeer As Integer
+  Dim iJuntas As Integer
+  Dim iLlamadasProbables As Integer
+
+  ' --- 1. CONTEO POR ESTADO Y POR LADO ---
+  For Each oFila In $aFilas
+    Select Case oFila.Estado
+      Case "citada"
+        Inc iCitadas
+      Case "probable"
+        If oFila.Lado = "lista" Then
+          Inc iProbables
+        Else
+          Inc iLlamadasProbables
+        Endif
+      Case "no_citada"
+        Inc iNoCitadas
+      Case "falta"
+        Inc iFaltan
+      Case "sin_leer"
+        Inc iSinLeer
+      Case "repetida"
+        Inc iJuntas
+    End Select
+  Next
+
+  ' --- 2. EL TEXTO ---
+  Return "Lista: " & iCitadas & " citadas, " & iProbables & " probables, " & iNoCitadas & " no citadas. " &
+    "Texto: " & iLlamadasProbables & " llamadas probables, " & iFaltan & " faltan en la lista. " &
+    iSinLeer & " sin leer, " & iJuntas & " para mirar juntas."
+
+End
+
+' ============================================
+' Función   : Mostrar
+' Propósito : Lleva a lo que señala la fila: el párrafo en la lista o la
+'             llamada en el editor. Antes confirma que el texto no cambió
+'             desde el cotejo; si cambió, no salta a ciegas (SC-37)
+' Parámetros: oFila As CFilaCotejo — la fila
+'             bEnLaLista As Boolean — True: en una llamada, ir al párrafo
+'             candidato de la lista; en un par, al segundo párrafo
+' Retorna   : Boolean — True si llegó; False con UltimoError si no
+' ============================================
+
+Public Function Mostrar(oFila As CFilaCotejo, bEnLaLista As Boolean) As Boolean
+
+  Dim iRenglon As Integer
+  Dim oDestino As CFilaCotejo
+
+  ' --- 1. INICIALIZACIÓN ---
+  $sUltimoError = ""
+  If Not oFila Then Return False
+
+  ' --- 2. UNA LLAMADA DEL TEXTO ---
+  If oFila.Lado = "texto" And If Not bEnLaLista Then Return MostrarLlamada(oFila)
+
+  ' --- 3. UN PÁRRAFO DE LA LISTA ---
+  ' EN UNA LLAMADA, EL CANDIDATO; EN UN PAR, EL SEGUNDO SI SE PIDE
+  iRenglon = oFila.Renglon
+  If oFila.Lado = "par" And If bEnLaLista Then iRenglon = oFila.Renglon2
+  If iRenglon < 0 Then
+    $sUltimoError = "Esta llamada no tiene un párrafo candidato en la lista."
+    Return False
+  Endif
+  oDestino = FilaDeRenglon(iRenglon)
+  If Not oDestino Then
+    $sUltimoError = "No se encontró el párrafo en el informe."
+    Return False
+  Endif
+  Return MostrarParrafo(oDestino)
+
+End
+
+' ============================================
+' Función   : MostrarParrafo
+' Propósito : Selecciona un párrafo de la lista en la pestaña «Ref.»
+' Parámetros: oFila As CFilaCotejo — una fila de la lista
+' Retorna   : Boolean — True si llegó
+' ============================================
+
+Private Function MostrarParrafo(oFila As CFilaCotejo) As Boolean
+
+  Dim sActual As String
+
+  ' --- 1. LA MISMA LISTA Y EL MISMO PÁRRAFO QUE SE COTEJARON ---
+  If m_EditorHTML.ArchivoAbierto() <> $sArchivoLista Then
+    $sUltimoError = "La lista abierta no es la que se cotejó." & gb.NewLine & "Vuelva a cotejar."
+    Return False
+  Endif
+  sActual = m_EditorHTML.TextoPlano()
+  If String.Mid(sActual, oFila.Inicio + 1, oFila.Largo) <> String.Mid($sListaCotejada, oFila.Inicio + 1, oFila.Largo) Then
+    $sUltimoError = "La lista cambió desde el cotejo." & gb.NewLine & "Vuelva a cotejar."
+    Return False
+  Endif
+
+  ' --- 2. LA PESTAÑA Y EL PÁRRAFO ---
+  ' QUEDA SELECCIONADO Y CON EL CURSOR ADENTRO: LOS BOTONES DE LAS MARCAS
+  ' ACTÚAN SOBRE ÉL, PERO LA MARCA LA PONE LA PERSONA
+  FMain.tsPrincipal.Index = m_Constantes.PESTANA_REFERENCIAS
+  m_EditorHTML.MostrarTramo(oFila.Inicio, oFila.Largo)
+  Return True
+
+End
+
+' ============================================
+' Función   : MostrarLlamada
+' Propósito : Abre el .md de la llamada y la selecciona
+' Parámetros: oFila As CFilaCotejo — una fila del texto
+' Retorna   : Boolean — True si llegó
+' ============================================
+
+Private Function MostrarLlamada(oFila As CFilaCotejo) As Boolean
+
+  Dim sContenido As String
+
+  ' --- 1. EL TEXTO DONDE SE VA A MOSTRAR ---
+  ' EL ABIERTO PUDO EDITARSE DESDE EL COTEJO: SE MIRA EL EDITOR, NO EL DISCO
+  ' (COMO m_BuscarReemplazar.IrACoincidencia)
+  If oFila.Inicio < 0 Then
+    $sUltimoError = "No se pudo ubicar esta llamada en el archivo."
+    Return False
+  Endif
+  If oFila.Archivo = FMain.sRutaArchivoAbierto Then
+    sContenido = m_EditorPrincipal.Texto()
+  Else
+    Try sContenido = File.Load(oFila.Archivo)
+    If Error Then
+      $sUltimoError = "No se pudo leer " & File.Name(oFila.Archivo) & ": " & Error.Text
+      Return False
+    Endif
+  Endif
+
+  ' --- 2. LA LLAMADA SIGUE EN SU LUGAR (SC-37) ---
+  ' EL SCRIPT CAMBIA TABULADORES Y SALTOS POR ESPACIOS EN EL TEXTO QUE DEVUELVE
+  If Plano(String.Mid(sContenido, oFila.Inicio + 1, oFila.Largo)) <> oFila.Texto Then
+    $sUltimoError = "El texto cambió desde el cotejo." & gb.NewLine & "Vuelva a cotejar."
+    Return False
+  Endif
+
+  ' --- 3. SALTO ---
+  ' MostrarCoincidencia TOMA LÍNEA Y COLUMNA DESDE 0, COMO LAS DA EL SCRIPT
+  m_BuscarRegex.MostrarCoincidencia(oFila.Archivo, oFila.Linea, oFila.Columna, oFila.Largo)
+  Return True
+
+End
+
+' ============================================
+' Función   : Plano
+' Propósito : El texto como lo devuelve el script: sin tabuladores ni saltos
+' Parámetros: sTexto As String — el tramo
+' Retorna   : String — el tramo con espacios en su lugar
+' ============================================
+
+Private Function Plano(sTexto As String) As String
+
+  Return Replace(Replace(Replace(sTexto, "\r", " "), "\n", " "), "\t", " ")
+
+End

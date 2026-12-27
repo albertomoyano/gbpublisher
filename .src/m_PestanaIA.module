@@ -3,39 +3,59 @@
 ' ==============================================================================
 ' Módulo: m_PestanaIA
 ' ------------------------------------------------------------------------------
-' DUEÑO DE LA PESTAÑA «IA» DE tsPrincipal (ÍNDICE 5). LOS HANDLERS DE FMain
-' SOLO DELEGAN ACÁ (PATRÓN MÓDULO-DUEÑO, COMO m_Notas).
-'
-' ESTADO: MAQUETA DE DISEÑO (20/12/2026). NO HABLA CON NINGÚN MODELO, NO LEE
-' LA BASE Y NO TOCA EL .md. LAS FILAS DE LA GRILLA SON EJEMPLOS FIJOS PARA VER
-' CÓMO SE LEE UNA PROPUESTA. EL DISEÑO Y LO PENDIENTE VIVEN EN SC-129.
+' DUEÑO DE LA PESTAÑA «Asistente» DE tsPrincipal (PESTANA_ASISTENTE). LOS
+' HANDLERS DE FMain SOLO DELEGAN ACÁ (PATRÓN MÓDULO-DUEÑO, COMO m_Notas).
 '
 ' PRINCIPIO (SC-129): EL MODELO PROPONE, GBPUBLISHER EJECUTA, EL USUARIO
 ' DECIDE. TRES TIPOS DE RESULTADO, UNO POR SOLAPA:
-'   Cambios  — PROPUESTAS CON DIFF POR PALABRA (SCRIPT O MODELO)
-'   Informe  — LO QUE DECIDE EL AUTOR (MULETILLAS, ESTRUCTURA, BIBLIOGRAFÍA)
-'   Consulta — UNA RESPUESTA EN TEXTO QUE NO CAMBIA NADA
+'   Cambios  — PROPUESTAS QUE LA PERSONA ACEPTA, RECHAZA, CORRIGE O CONSULTA
+'   Informe  — LO QUE NO ES UN CAMBIO: LO QUE DECIDE EL AUTOR
+'   Consulta — LO QUE SALE AL MODELO («Ver salida») Y LAS RESPUESTAS EN TEXTO
+'
+' PRIMERA TAREA REAL (27/12/2026): «Vincular citas con la bibliografía», CON
+' SU LÓGICA EN m_VincularCitas. EL BOTÓN DE EJECUTAR TIENE DOS PASOS:
+'   «Buscar»            CORRE EL SCRIPT EN ESTA MÁQUINA. NO SALE NADA
+'   «Enviar al modelo»  SOLO SI QUEDAN DUDOSAS Y EL MODELO SE PUEDE USAR:
+'                       lblSalidaIA DICE ANTES QUÉ SALE Y A DÓNDE, Y «Ver
+'                       salida» MUESTRA EL TEXTO EXACTO (SALIDAS APROBADAS)
+' LA CONSULTA HTTP VIVE ACÁ: LOS EVENTOS DEL HttpClient LLEGAN AL MÓDULO
+' (MEDIDO CON gbx3 3.19, 27/12/2026).
 ' ==============================================================================
 
 ' COLUMNAS DE LA GRILLA DE PROPUESTAS (GV-58: CONTEO FIJO)
-Private Const COLUMNAS As Integer = 5
+Private Const COLUMNAS As Integer = 4
 Private Const COL_ESTADO As Integer = 0
-Private Const COL_NORMA As Integer = 1
-Private Const COL_ORIGEN As Integer = 2
-Private Const COL_TEXTO As Integer = 3
-Private Const COL_PROPUESTA As Integer = 4
+Private Const COL_ORIGEN As Integer = 1
+Private Const COL_TEXTO As Integer = 2
+Private Const COL_PROPUESTA As Integer = 3
 
-' MOTIVO DE CADA FILA DE EJEMPLO (MISMO ÍNDICE QUE LA GRILLA)
-Private $aMotivos As New String[]
+' EL BOTÓN DE EJECUTAR: QUÉ HACE EL PRÓXIMO CLIC
+Private Const FASE_BUSCAR As Integer = 0
+Private Const FASE_ENVIAR As Integer = 1
+Private $iFase As Integer
 
 ' --- EL COMBO DE MODELOS SE ESTÁ LLENANDO: SUS Click NO SON ELECCIONES ---
 Private $bCargandoModelos As Boolean
 
+' --- LA CONSULTA AL MODELO, EN LOTES (m_VincularCitas.LLAMADAS_POR_CONSULTA) ---
+Private $aEnvio As New CLlamadaCita[]
+Private $aLote As New CLlamadaCita[]
+Private $rModelo As Result
+Private $hProveedor As Settings
+Private $sPrompt As String
+Private $hHttp As HttpClient
+Private $sRespuesta As String
+Private $iElegidas As Integer
+Private $sAvisoSaldo As String
+
+' --- «Corregir»: EL MENÚ Y LA LLAMADA A LA QUE SE APLICA ---
+Private $hMenuCorregir As Menu
+Private $oCorrigiendo As CLlamadaCita
+
 ' ============================================
 ' Función   : InicializarTab
-' Propósito : Arma la pestaña «IA» en su estado de maqueta: semáforo apagado,
-'             tareas y alcances de ejemplo, grilla con tres propuestas de
-'             muestra y textos de ejemplo en Informe y Consulta
+' Propósito : Arma la pestaña: modelos, la tarea, la grilla vacía y el botón
+'             en «Buscar»
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -45,29 +65,59 @@ Public Sub InicializarTab()
   ' PROYECTO (SC-129, PASO 4 Y ESQUEMA 2.18.0) ---
   CargarModelos()
 
-  ' --- 2. TAREAS Y ALCANCES DE EJEMPLO ---
-  ' CADA TAREA DECLARA SU PROMPT, SUS NORMAS, LO QUE PUEDE TOCAR Y SUS ZONAS PROHIBIDAS
-  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Normalizar siglas", "Nombres de persona", "Normas mecánicas (espacio fijo, abreviaturas)", "Muletillas y ecos (informe)", "Triaje de ortografía y estilo"]
+  ' --- 2. LAS TAREAS QUE EXISTEN; POR AHORA, EL ARCHIVO ABIERTO ---
+  ' LAS DEMÁS TAREAS DE LA MAQUETA SE SUMAN CUANDO TENGAN SU LÓGICA (SC-129)
+  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía"]
   FMain.cmbTareaIA.Index = 0
-  FMain.cmbAlcanceIA.List = ["Selección", "Archivo abierto", "Todo el libro"]
-  FMain.cmbAlcanceIA.Index = 1
+  FMain.cmbAlcanceIA.List = ["Archivo abierto"]
+  FMain.cmbAlcanceIA.Index = 0
 
-  ' --- 3. LO QUE SALE: SE MUESTRA ANTES DE EJECUTAR (SALIDAS APROBADAS) ---
-  FMain.lblSalidaIA.Text = " Sale: nada (sin modelo elegido)"
-
-  ' --- 4. GRILLA DE PROPUESTAS CON TRES FILAS DE MUESTRA ---
+  ' --- 3. GRILLA, TEXTOS Y BOTONES EN SU ESTADO INICIAL ---
   DisenarGrid()
-  CargarEjemplos()
+  Reiniciar()
 
-  ' --- 5. INFORME Y CONSULTA DE MUESTRA ---
-  FMain.txaInformeIA.RichText = "<b>Informe para el autor (ejemplo)</b><br><br>" &
-    "<b>Muletillas</b>: «en este sentido» aparece 41 veces (12 en el cap. 3).<br>" &
-    "<b>Bibliografía faltante</b>: Pérez (2019) no está en la lista; hay un Pérez (2018).<br><br>" &
-    "<i>El autor decide; lo que decida pasa a ser decisión de la obra.</i>"
-  FMain.txaRespuestaIA.RichText = "<i>Acá llega la respuesta del modelo. No cambia nada del .md.</i>"
+End
 
-  ' --- 6. LÍNEA DE ESTADO ---
-  FMain.lblEstadoIA.Text = "Maqueta de diseño: los botones todavía no hacen nada"
+' ============================================
+' Función   : Reiniciar
+' Propósito : Vacía los resultados y deja el botón en «Buscar»
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Reiniciar()
+
+  m_VincularCitas.Limpiar()
+  FMain.gvPropuestasIA.Rows.Count = 0
+  FMain.txaDiffIA.Text = ""
+  FMain.lblMotivoIA.Text = ""
+  FMain.txaInformeIA.Text = ""
+  FMain.txaRespuestaIA.Text = ""
+  FMain.lblSalidaIA.Text = " Sale: nada. «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+  FMain.lblEstadoIA.Text = "Busca las llamadas escritas a mano («Thompson (1963)») y propone vincularlas con la bibliografía del proyecto"
+  FMain.btnAceptarNormaIA.Enabled = False
+  FMain.btnVerNormaIA.Enabled = False
+  $aEnvio.Clear()
+  PonerFase(FASE_BUSCAR)
+
+End
+
+' ============================================
+' Función   : PonerFase
+' Propósito : El texto y el estado del botón de ejecutar según el paso
+' Parámetros: iFase As Integer — FASE_BUSCAR o FASE_ENVIAR
+' Retorna   : nada
+' ============================================
+Private Sub PonerFase(iFase As Integer)
+
+  $iFase = iFase
+  FMain.btnEjecutarIA.Enabled = True
+  If iFase = FASE_ENVIAR Then
+    FMain.btnEjecutarIA.Text = "Enviar al modelo"
+    FMain.btnVerSalidaIA.Enabled = True
+  Else
+    FMain.btnEjecutarIA.Text = "Buscar"
+    FMain.btnVerSalidaIA.Enabled = False
+  Endif
 
 End
 
@@ -132,6 +182,8 @@ Public Sub ElegirModelo()
   If $bCargandoModelos Then Return
   m_LLM.RecordarModelo(m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index))
   MostrarEstadoModelo()
+  ' CON OTRO MODELO CAMBIA QUÉ SALE Y A DÓNDE (UNO LOCAL NO PIDE LA MARCA)
+  If m_VincularCitas.Llamadas().Count > 0 Then PrepararSalida()
 
 End
 
@@ -181,41 +233,321 @@ Private Sub MostrarEstadoModelo()
 
 End
 
+
 ' ============================================
-' Función   : MostrarPropuesta
-' Propósito : Muestra en el visor el diff por palabra de la propuesta elegida
-'             y su motivo (la norma que la justifica)
-' Parámetros: iFila As Integer — fila de gvPropuestasIA
+' Función   : Ejecutar
+' Propósito : El botón de ejecutar: «Buscar» corre el script; «Enviar al
+'             modelo» manda las dudosas
+' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
-Public Sub MostrarPropuesta(iFila As Integer)
+Public Sub Ejecutar()
 
-  Dim sAntes As String
-  Dim sDespues As String
+  If $iFase = FASE_ENVIAR Then
+    EnviarAlModelo()
+  Else
+    Buscar()
+  Endif
 
-  ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA ---
-  If iFila < 0 Or iFila >= FMain.gvPropuestasIA.Rows.Count Then Return
+End
 
-  ' --- 2. DIFF POR PALABRA: ROJO TACHADO LO QUE SALE, VERDE LO QUE ENTRA ---
-  ' EL COLOR VA POR HTML (RichText), COMO EN EL VISOR XML (SC-15)
-  sAntes = FMain.gvPropuestasIA[iFila, COL_TEXTO].Text
-  sDespues = FMain.gvPropuestasIA[iFila, COL_PROPUESTA].Text
-  FMain.txaDiffIA.RichText = "…según el texto del capítulo, " &
-    "<span style='background-color:#ffd7d7; text-decoration:line-through'>" & sAntes & "</span> " &
-    "<span style='background-color:#d7f5d7'>" & sDespues & "</span>" &
-    " y el resto del párrafo…"
+' ============================================
+' Función   : Buscar
+' Propósito : Corre el script sobre el texto del editor y muestra lo que
+'             encontró y lo que resolvió solo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Buscar()
 
-  ' --- 3. MOTIVO: LA NORMA QUE LO JUSTIFICA ---
-  FMain.lblMotivoIA.Text = " " & $aMotivos[iFila]
+  ' --- 1. EL SCRIPT, SOBRE EL TEXTO DEL EDITOR (CON LO NO GUARDADO) ---
+  Reiniciar()
+  FMain.lblEstadoIA.Text = "Buscando llamadas…"
+  If Not m_VincularCitas.Buscar(m_EditorPrincipal.Texto()) Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = m_VincularCitas.UltimoError()
+    Return
+  Endif
 
-  ' --- 4. «TODA LA NORMA» SOLO PARA NORMAS MECÁNICAS (SC-129) ---
-  FMain.btnAceptarNormaIA.Enabled = (FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = "script")
+  ' --- 2. GRILLA, INFORME Y QUÉ SALDRÍA AL MODELO ---
+  LlenarGrid()
+  ArmarInforme()
+  PrepararSalida()
+  If FMain.gvPropuestasIA.Rows.Count > 0 Then
+    FMain.gvPropuestasIA.Row = 0
+    MostrarPropuesta(0)
+  Endif
+
+End
+
+' ============================================
+' Función   : PrepararSalida
+' Propósito : Decide si quedan dudosas para el modelo y si el modelo se puede
+'             usar, y dice en lblSalidaIA qué saldría y a dónde. El texto del
+'             libro va a un modelo externo solo si el proyecto lo admite
+'             (proyecto_ia, esquema 2.18.0); a uno local, siempre
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub PrepararSalida()
+
+  Dim oLlamada As CLlamadaCita
+  Dim iId As Integer
+  Dim rModelo As Result
+  Dim iCaracteres As Integer
+
+  ' --- 1. LO QUE EL MODELO PODRÍA RESOLVER ---
+  $aEnvio.Clear()
+  For Each oLlamada In m_VincularCitas.Llamadas()
+    If m_VincularCitas.NecesitaModelo(oLlamada) Then
+      $aEnvio.Add(oLlamada)
+      iCaracteres += Min(oLlamada.ParrafoLargo, 1200)
+    Endif
+  Next
+  If $aEnvio.Count = 0 Then
+    FMain.lblSalidaIA.Text = " Sale: nada. Lo que el script no resolvió se decide a mano"
+    PonerFase(FASE_BUSCAR)
+    Return
+  Endif
+
+  ' --- 2. EL MODELO ELEGIDO Y SI SE PUEDE USAR ---
+  iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
+  If iId > 0 Then rModelo = m_IAControl.LeerModelo(iId)
+  If Not rModelo Then
+    FMain.lblSalidaIA.Text = " Sale: nada. Sin modelo elegido: las " & $aEnvio.Count & " dudosas se deciden a mano («Corregir»)"
+    PonerFase(FASE_BUSCAR)
+    Return
+  Endif
+  If m_LLM.MotivoModelo(rModelo) <> "" Then
+    FMain.lblSalidaIA.Text = " Sale: nada. " & m_LLM.UltimoError()
+    PonerFase(FASE_BUSCAR)
+    Return
+  Endif
+
+  ' --- 3. LA MARCA DEL PROYECTO: EL TEXTO DEL LIBRO NO SALE A UN MODELO
+  ' EXTERNO SIN ELLA (SC-129, DECIDIDO EL 27/12/2026) ---
+  If Not rModelo!es_local Then
+    If Not m_IAControl.ProyectoAdmiteExterno(m_InicioCierre.IdProyectoEnCurso) Then
+      FMain.lblSalidaIA.Text = " Sale: nada. Este libro no admite modelo externo: las " & $aEnvio.Count & " dudosas se deciden a mano («Corregir»)"
+      PonerFase(FASE_BUSCAR)
+      Return
+    Endif
+  Endif
+
+  ' --- 4. LO QUE SALE Y A DÓNDE, ANTES DE ENVIAR ---
+  FMain.lblSalidaIA.Text = " Sale a " & rModelo!nombre & ": " & $aEnvio.Count & " llamada(s) dudosa(s), cada una con su párrafo (unos " & Format(iCaracteres, "#,##0") & " caracteres)"
+  PonerFase(FASE_ENVIAR)
+
+End
+
+' ============================================
+' Función   : VerSalida
+' Propósito : Muestra en la solapa «Consulta» el texto exacto que se va a
+'             enviar: las instrucciones y las llamadas con sus párrafos
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub VerSalida()
+
+  Dim sPrompt As String
+
+  If $aEnvio.Count = 0 Then Return
+  sPrompt = m_LLM.ArmarPrompt(m_VincularCitas.TAREA)
+  FMain.txaRespuestaIA.Text = "INSTRUCCIONES (iguales en cada consulta)" & gb.NewLine & gb.NewLine & sPrompt & gb.NewLine & gb.NewLine &
+    "LLAMADAS (" & $aEnvio.Count & ", en lotes de " & m_VincularCitas.LLAMADAS_POR_CONSULTA & ")" & gb.NewLine & gb.NewLine &
+    m_VincularCitas.ArmarConsulta(m_EditorPrincipal.Texto(), $aEnvio)
+  FMain.tsResultadoIA.Index = 2
+
+End
+
+' ============================================
+' Función   : EnviarAlModelo
+' Propósito : Prepara la consulta (modelo, proveedor, prompt) y manda el
+'             primer lote
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub EnviarAlModelo()
+
+  Dim iId As Integer
+  Dim iEstado As Integer
+
+  ' --- 1. EL MODELO Y SU PROVEEDOR ---
+  iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
+  $rModelo = m_IAControl.LeerModelo(iId)
+  If Not $rModelo Then
+    FMain.lblEstadoIA.Text = m_IAControl.UltimoError()
+    Return
+  Endif
+  $hProveedor = m_LLM.ObtenerProveedor($rModelo!proveedor)
+  If Not $hProveedor Then
+    FMain.lblEstadoIA.Text = m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 2. SALDO: UNA CONSULTA PAGA NO SALE SIN SALDO (ESQUEMA 2.17.0) ---
+  $sAvisoSaldo = ""
+  If Not $rModelo!es_local Then
+    iEstado = m_IAControl.EstadoSaldo($rModelo!proveedor)
+    If iEstado = m_IAControl.PRESUPUESTO_SIN_CARGAR Or iEstado = m_IAControl.PRESUPUESTO_AGOTADO Then
+      m_Sonido.sonar("Warning")
+      FMain.lblEstadoIA.Text = m_IAControl.UltimoError()
+      Return
+    Endif
+    If iEstado = m_IAControl.PRESUPUESTO_EN_AVISO Then $sAvisoSaldo = m_IAControl.UltimoError()
+  Endif
+
+  ' --- 3. EL PROMPT: EL DE LA EDITORIAL O EL DEL PAQUETE ---
+  $sPrompt = m_LLM.ArmarPrompt(m_VincularCitas.TAREA)
+  If $sPrompt = "" Then
+    FMain.lblEstadoIA.Text = m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 4. PRIMER LOTE ---
+  $iElegidas = 0
+  FMain.btnEjecutarIA.Enabled = False
+  EnviarLote()
+
+End
+
+' ============================================
+' Función   : EnviarLote
+' Propósito : Manda el próximo lote de llamadas dudosas; sin lotes, termina
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub EnviarLote()
+
+  Dim sCuerpo As String
+  Dim fPlazo As Float
+
+  ' --- 1. EL PRÓXIMO LOTE ---
+  $aLote.Clear()
+  While $aEnvio.Count > 0 And $aLote.Count < m_VincularCitas.LLAMADAS_POR_CONSULTA
+    $aLote.Add($aEnvio[0])
+    $aEnvio.Remove(0)
+  Wend
+  If $aLote.Count = 0 Then
+    TerminarEnvio()
+    Return
+  Endif
+
+  ' --- 2. CUERPO Y ENVÍO (COMO FRespuestaLLM) ---
+  sCuerpo = m_LLM.ArmarCuerpo($hProveedor, $sPrompt, m_VincularCitas.ArmarConsulta(m_EditorPrincipal.Texto(), $aLote), $rModelo!modelo)
+  fPlazo = 60
+  Try fPlazo = CFloat($hProveedor["Proveedor/Plazo", 60])
+  $sRespuesta = ""
+  $hHttp = New HttpClient As "hHttpIA"
+  $hHttp.URL = m_LLM.UrlModelo($hProveedor, $rModelo!modelo)
+  $hHttp.Async = True
+  $hHttp.Timeout = fPlazo
+  FMain.lblEstadoIA.Text = "Consultando a " & $rModelo!nombre & ": " & $aLote.Count & " llamada(s)…"
+  $hHttp.Post("application/json", sCuerpo, m_LLM.Encabezados($hProveedor))
+
+End
+
+' ============================================
+' Función   : hHttpIA_Read
+' Propósito : Acumula lo recibido; se interpreta al terminar (un trozo puede
+'             cortar un carácter UTF-8)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub hHttpIA_Read()
+
+  If Lof($hHttp) Then $sRespuesta &= Read #$hHttp, Lof($hHttp)
+
+End
+
+' ============================================
+' Función   : hHttpIA_Error
+' Propósito : Falla de conexión o plazo vencido: lo ya elegido queda
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub hHttpIA_Error()
+
+  m_Sonido.sonar("Error")
+  $aEnvio.Clear()
+  TerminarEnvio()
+  FMain.lblEstadoIA.Text = "Error de conexión con el modelo: " & $hHttp.ErrorText
+
+End
+
+' ============================================
+' Función   : hHttpIA_Finished
+' Propósito : Registra el consumo, toma las elecciones del lote y sigue
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub hHttpIA_Finished()
+
+  Dim sContenido As String
+  Dim iElegidas As Integer
+
+  ' --- 1. ERROR HTTP: SE CORTA, LO YA ELEGIDO QUEDA ---
+  If $hHttp.Code < 200 Or If $hHttp.Code >= 300 Then
+    m_LLM.ExtraerContenido($sRespuesta)
+    m_Sonido.sonar("Error")
+    $aEnvio.Clear()
+    TerminarEnvio()
+    FMain.lblEstadoIA.Text = "Error HTTP " & $hHttp.Code & " " & $hHttp.Reason & ". " & m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 2. TODA RESPUESTA CORRECTA SE COBRA: SE REGISTRA ANTES DE LEERLA ---
+  m_LLM.RegistrarConsumo($rModelo!proveedor, $rModelo, m_VincularCitas.TAREA, $sRespuesta)
+  sContenido = m_LLM.ExtraerContenido($sRespuesta)
+  If sContenido = "" Then
+    $aEnvio.Clear()
+    TerminarEnvio()
+    FMain.lblEstadoIA.Text = m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. LAS ELECCIONES, CON LA GUARDA; Y EL PRÓXIMO LOTE ---
+  iElegidas = m_VincularCitas.AplicarRespuesta(sContenido)
+  If iElegidas < 0 Then
+    $aEnvio.Clear()
+    TerminarEnvio()
+    FMain.txaRespuestaIA.Text = sContenido
+    FMain.lblEstadoIA.Text = m_VincularCitas.UltimoError() & " La respuesta está en la solapa «Consulta»."
+    Return
+  Endif
+  $iElegidas += iElegidas
+  EnviarLote()
+
+End
+
+' ============================================
+' Función   : TerminarEnvio
+' Propósito : Vuelve a pintar la grilla y el informe con lo que eligió el
+'             modelo, y deja el botón para buscar de nuevo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub TerminarEnvio()
+
+  Dim iFila As Integer
+
+  iFila = FMain.gvPropuestasIA.Row
+  LlenarGrid()
+  ArmarInforme()
+  FMain.lblSalidaIA.Text = " Sale: nada. Lo que el modelo no resolvió se decide a mano («Corregir»)"
+  PonerFase(FASE_BUSCAR)
+  FMain.lblEstadoIA.Text = "El modelo eligió " & $iElegidas & " entrada(s). Revisá cada propuesta antes de aceptarla."
+  If m_VincularCitas.UltimoError() <> "" Then FMain.lblEstadoIA.Text &= " " & m_VincularCitas.UltimoError()
+  If $sAvisoSaldo <> "" Then FMain.lblEstadoIA.Text &= " " & $sAvisoSaldo
+  If iFila >= 0 And If iFila < FMain.gvPropuestasIA.Rows.Count Then MostrarPropuesta(iFila)
+  m_Sonido.sonar("Info")
 
 End
 
 ' ============================================
 ' Función   : DisenarGrid
-' Propósito : Columnas, títulos y anchos de gvPropuestasIA
+' Propósito : Columnas, títulos y anchos de gvPropuestasIA. «Propuesta» toma
+'             el ancho que sobra
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -226,55 +558,389 @@ Private Sub DisenarGrid()
     .Grid = True
     .Columns.Count = COLUMNAS
     .Columns[COL_ESTADO].Title = "Estado"
-    .Columns[COL_ESTADO].Width = 80
-    .Columns[COL_NORMA].Title = "Norma"
-    .Columns[COL_NORMA].Width = 150
+    .Columns[COL_ESTADO].Width = 90
     .Columns[COL_ORIGEN].Title = "Origen"
-    .Columns[COL_ORIGEN].Width = 60
-    .Columns[COL_TEXTO].Title = "Texto"
-    .Columns[COL_TEXTO].Width = 140
+    .Columns[COL_ORIGEN].Width = 80
+    .Columns[COL_TEXTO].Title = "Llamada"
+    .Columns[COL_TEXTO].Width = 300
     .Columns[COL_PROPUESTA].Title = "Propuesta"
-    .Columns[COL_PROPUESTA].Width = 180
+    .Columns[COL_PROPUESTA].Expand = True
   End With
 
 End
 
 ' ============================================
-' Función   : CargarEjemplos
-' Propósito : Tres propuestas de muestra: una mecánica (script), una de
-'             criterio con dato a verificar y un vínculo con la bibliografía
+' Función   : LlenarGrid
+' Propósito : Una fila por llamada, en el orden del texto
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
-Private Sub CargarEjemplos()
+Private Sub LlenarGrid()
 
-  ' --- 1. FILAS (EJEMPLOS FIJOS DE LA MAQUETA) ---
-  FMain.gvPropuestasIA.Rows.Count = 3
-  CargarFila(0, "pendiente", "Espacio fijo (SC-68)", "script", "siglo XX", "siglo¬XX")
-  CargarFila(1, "pendiente", "Nombres de persona", "modelo", "Edward P. Thompson", "Edward Palmer Thompson [verificar]")
-  CargarFila(2, "pendiente", "Vincular cita", "modelo", "Thompson (1963)", "[@thompson1963]")
+  Dim aLlamadas As CLlamadaCita[]
+  Dim i As Integer
 
-  ' --- 2. MOTIVOS ---
-  $aMotivos.Clear()
-  $aMotivos.Add("Norma mecánica: el siglo va unido a su número. La aplicó un script, no el modelo.")
-  $aMotivos.Add("Norma de la casa: nunca la inicial. El dato «Palmer» no tiene fuente en la obra: llega a verificar.")
-  $aMotivos.Add("Única entrada de la bibliografía con Thompson y 1963.")
+  aLlamadas = m_VincularCitas.Llamadas()
+  FMain.gvPropuestasIA.Rows.Count = aLlamadas.Count
+  For i = 0 To aLlamadas.Max
+    PintarFila(i)
+  Next
 
 End
 
 ' ============================================
-' Función   : CargarFila
-' Propósito : Escribe una fila de gvPropuestasIA
-' Parámetros: iFila As Integer — fila; sEstado, sNorma, sOrigen, sTexto,
-'             sPropuesta As String — una celda cada uno
+' Función   : PintarFila
+' Propósito : Escribe una fila con el estado actual de su llamada
+' Parámetros: iFila As Integer — fila (= índice de la llamada)
 ' Retorna   : nada
 ' ============================================
-Private Sub CargarFila(iFila As Integer, sEstado As String, sNorma As String, sOrigen As String, sTexto As String, sPropuesta As String)
+Private Sub PintarFila(iFila As Integer)
 
+  Dim oLlamada As CLlamadaCita
+  Dim sPropuesta As String
+  Dim sEstado As String
+
+  oLlamada = m_VincularCitas.Llamadas()[iFila]
+  sPropuesta = m_VincularCitas.Propuesta(oLlamada)
+  sEstado = oLlamada.Estado
+  If sEstado = "pendiente" And If sPropuesta = "" Then sEstado = "a decidir"
+  If sEstado = "caida" Then sEstado = "caída"
   FMain.gvPropuestasIA[iFila, COL_ESTADO].Text = sEstado
-  FMain.gvPropuestasIA[iFila, COL_NORMA].Text = sNorma
-  FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = sOrigen
-  FMain.gvPropuestasIA[iFila, COL_TEXTO].Text = sTexto
-  FMain.gvPropuestasIA[iFila, COL_PROPUESTA].Text = sPropuesta
+  FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = m_VincularCitas.Origen(oLlamada)
+  FMain.gvPropuestasIA[iFila, COL_TEXTO].Text = Replace(oLlamada.Texto, "\n", " ")
+  FMain.gvPropuestasIA[iFila, COL_PROPUESTA].Text = If(sPropuesta = "", "—", Replace(sPropuesta, "\n", " "))
+
+End
+
+' ============================================
+' Función   : MostrarPropuesta
+' Propósito : En el visor, el párrafo con la llamada tachada en rojo y la
+'             propuesta en verde; abajo, el motivo de cada pieza
+' Parámetros: iFila As Integer — fila de gvPropuestasIA
+' Retorna   : nada
+' ============================================
+Public Sub MostrarPropuesta(iFila As Integer)
+
+  Dim oLlamada As CLlamadaCita
+  Dim sTexto As String
+  Dim sAntes As String
+  Dim sDespues As String
+  Dim sPropuesta As String
+  Dim iPos As Integer
+
+  ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA ---
+  If iFila < 0 Or iFila >= m_VincularCitas.Llamadas().Count Then Return
+  oLlamada = m_VincularCitas.Llamadas()[iFila]
+
+  ' --- 2. EL PÁRRAFO TAL COMO ESTÁ AHORA EN EL EDITOR ---
+  sTexto = m_EditorPrincipal.Texto()
+  iPos = m_VincularCitas.UbicarAncla(oLlamada, sTexto)
+  If iPos < 0 Then
+    FMain.txaDiffIA.RichText = "<i>La llamada ya no está donde estaba: el texto cambió.</i>"
+    FMain.lblMotivoIA.Text = " " & Replace(m_VincularCitas.Motivo(oLlamada), "\n", "  ·  ")
+    Return
+  Endif
+  sAntes = String.Mid(sTexto, oLlamada.ParrafoInicio + 1, Max(0, iPos - oLlamada.ParrafoInicio))
+  sDespues = String.Mid(sTexto, iPos + oLlamada.Largo + 1, Max(0, oLlamada.ParrafoInicio + oLlamada.ParrafoLargo - iPos - oLlamada.Largo))
+  sPropuesta = m_VincularCitas.Propuesta(oLlamada)
+
+  ' --- 3. ROJO TACHADO LO QUE SALE, VERDE LO QUE ENTRA (SC-15: POR HTML) ---
+  FMain.txaDiffIA.RichText = Html$(sAntes) &
+    "<span style='background-color:#ffd7d7; text-decoration:line-through'>" & Html$(oLlamada.Texto) & "</span>" &
+    If(sPropuesta = "", "", " <span style='background-color:#d7f5d7'>" & Html$(sPropuesta) & "</span>") &
+    Html$(sDespues)
+
+  ' --- 4. EL MOTIVO, PIEZA POR PIEZA ---
+  FMain.lblMotivoIA.Text = " " & Replace(m_VincularCitas.Motivo(oLlamada), "\n", "  ·  ")
+
+End
+
+' ============================================
+' Función   : LlamadaElegida
+' Propósito : La llamada de la fila elegida, si se puede decidir
+' Parámetros: ninguno
+' Retorna   : CLlamadaCita — la llamada, o Null (ya avisado)
+' ============================================
+Private Function LlamadaElegida() As CLlamadaCita
+
+  Dim iFila As Integer
+
+  iFila = FMain.gvPropuestasIA.Row
+  If iFila < 0 Or iFila >= m_VincularCitas.Llamadas().Count Then
+    FMain.lblEstadoIA.Text = "Elegí una propuesta de la lista."
+    Return Null
+  Endif
+
+  Return m_VincularCitas.Llamadas()[iFila]
+
+End
+
+' ============================================
+' Función   : Escribir
+' Propósito : Reemplaza la llamada en el editor, después de volver a ubicar
+'             el ancla. Si no está, la propuesta se cae y no se pisa nada
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+'             sNuevo As String — el texto que la reemplaza
+'             sEstado As String — el estado si se escribió
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function Escribir(oLlamada As CLlamadaCita, sNuevo As String, sEstado As String) As Boolean
+
+  Dim iPos As Integer
+  Dim iLargoViejo As Integer
+
+  ' --- 1. EL ANCLA, EN EL TEXTO DE AHORA ---
+  iPos = m_VincularCitas.UbicarAncla(oLlamada, m_EditorPrincipal.Texto())
+  If iPos < 0 Then
+    oLlamada.Estado = "caida"
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = "La llamada ya no está como estaba: no se escribió nada. Buscá de nuevo."
+    Return False
+  Endif
+
+  ' --- 2. REEMPLAZO CON DESHACER (m_EditorPrincipal, SC-18) ---
+  iLargoViejo = oLlamada.Largo
+  If Not m_EditorPrincipal.ReemplazarTramo(iPos, iLargoViejo, sNuevo) Then Return False
+
+  ' --- 3. LAS QUE SIGUEN SE CORREN; ESTA QUEDA CON SU TEXTO NUEVO ---
+  oLlamada.Inicio = iPos
+  m_VincularCitas.CorrerPosiciones(iPos, String.Len(sNuevo) - iLargoViejo)
+  oLlamada.Largo = String.Len(sNuevo)
+  oLlamada.Texto = sNuevo
+  oLlamada.Estado = sEstado
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Aceptar
+' Propósito : Escribe la propuesta de la fila elegida y pasa a la siguiente
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Aceptar()
+
+  Dim oLlamada As CLlamadaCita
+  Dim sPropuesta As String
+
+  oLlamada = LlamadaElegida()
+  If Not oLlamada Then Return
+  If oLlamada.Estado <> "pendiente" Then Return
+  sPropuesta = m_VincularCitas.Propuesta(oLlamada)
+  If sPropuesta = "" Then
+    FMain.lblEstadoIA.Text = "Falta elegir la entrada: usá «Corregir» o «Consultar»."
+    Return
+  Endif
+  Escribir(oLlamada, sPropuesta, "aceptada")
+  Avanzar()
+
+End
+
+' ============================================
+' Función   : Rechazar
+' Propósito : Descarta la propuesta de la fila elegida; el texto no cambia
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Rechazar()
+
+  Dim oLlamada As CLlamadaCita
+
+  oLlamada = LlamadaElegida()
+  If Not oLlamada Then Return
+  If oLlamada.Estado <> "pendiente" Then Return
+  oLlamada.Estado = "rechazada"
+  Avanzar()
+
+End
+
+' ============================================
+' Función   : ConsultarAutor
+' Propósito : Deja «NO LA ENCUENTRO» en negrita detrás de la llamada, como lo
+'             hace hoy Alberto a mano (decidido el 27/12/2026)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ConsultarAutor()
+
+  Dim oLlamada As CLlamadaCita
+
+  oLlamada = LlamadaElegida()
+  If Not oLlamada Then Return
+  If oLlamada.Estado <> "pendiente" Then Return
+  Escribir(oLlamada, m_VincularCitas.TextoDeConsulta(oLlamada), "consulta")
+  Avanzar()
+
+End
+
+' ============================================
+' Función   : Avanzar
+' Propósito : Repinta la fila decidida y pasa a la próxima pendiente
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Avanzar()
+
+  Dim iFila As Integer
+  Dim i As Integer
+  Dim aLlamadas As CLlamadaCita[]
+
+  aLlamadas = m_VincularCitas.Llamadas()
+  iFila = FMain.gvPropuestasIA.Row
+  PintarFila(iFila)
+  ArmarInforme()
+  For i = iFila + 1 To aLlamadas.Max
+    If aLlamadas[i].Estado = "pendiente" Then
+      FMain.gvPropuestasIA.Row = i
+      MostrarPropuesta(i)
+      Return
+    Endif
+  Next
+  MostrarPropuesta(iFila)
+
+End
+
+' ============================================
+' Función   : Corregir
+' Propósito : Un menú con las entradas para elegir otra: primero las
+'             candidatas de cada pieza, después todas las del proyecto
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Corregir()
+
+  Dim oLlamada As CLlamadaCita
+  Dim oPieza As CPiezaCita
+  Dim hPadre As Menu
+  Dim hOtras As Menu
+  Dim sClave As String
+
+  ' --- 1. LA LLAMADA ---
+  oLlamada = LlamadaElegida()
+  If Not oLlamada Then Return
+  If oLlamada.Estado <> "pendiente" Then Return
+  $oCorrigiendo = oLlamada
+
+  ' --- 2. EL MENÚ: UNA RAMA POR PIEZA SI HAY MÁS DE UNA ---
+  If $hMenuCorregir Then $hMenuCorregir.Delete()
+  $hMenuCorregir = New Menu(FMain, True)
+  For Each oPieza In oLlamada.Piezas
+    If oLlamada.Piezas.Count > 1 Then
+      hPadre = New Menu($hMenuCorregir)
+      hPadre.Text = Trim(oPieza.Autores & " " & oPieza.Anio)
+    Else
+      hPadre = $hMenuCorregir
+    Endif
+    ' LAS CANDIDATAS, LA MÁS PARECIDA PRIMERO
+    For Each sClave In oPieza.Candidatas
+      AgregarOpcion(hPadre, oPieza.N, sClave)
+    Next
+    ' TODAS LAS DEMÁS, POR CLAVE
+    hOtras = New Menu(hPadre)
+    hOtras.Text = "Otras entradas del proyecto"
+    For Each sClave In m_VincularCitas.ClavesDelProyecto()
+      If oPieza.Candidatas.Exist(sClave) Then Continue
+      AgregarOpcion(hOtras, oPieza.N, sClave)
+    Next
+  Next
+
+  ' --- 3. SE ABRE DONDE ESTÁ EL PUNTERO ---
+  $hMenuCorregir.Popup()
+
+End
+
+' ============================================
+' Función   : AgregarOpcion
+' Propósito : Una entrada en el menú de «Corregir»
+' Parámetros: hPadre As Menu — dónde va
+'             iN As Integer — la pieza
+'             sClave As String — la entrada
+' Retorna   : nada
+' ============================================
+Private Sub AgregarOpcion(hPadre As Menu, iN As Integer, sClave As String)
+
+  Dim hOpcion As Menu
+
+  hOpcion = New Menu(hPadre) As "mnuCorregirIA"
+  hOpcion.Text = String.Left(sClave & " — " & m_VincularCitas.DescribirEntrada(sClave), 120)
+  hOpcion.Tag = CStr(iN) & "|" & sClave
+
+End
+
+' ============================================
+' Función   : mnuCorregirIA_Click
+' Propósito : La persona eligió una entrada en el menú de «Corregir»: queda
+'             elegida (origen «persona») y falta aceptarla
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub mnuCorregirIA_Click()
+
+  Dim aTag As String[]
+  Dim iFila As Integer
+
+  If Not $oCorrigiendo Then Return
+  aTag = Split(Last.Tag, "|")
+  m_VincularCitas.Elegir($oCorrigiendo, CInt(aTag[0]), aTag[1])
+  iFila = FMain.gvPropuestasIA.Row
+  PintarFila(iFila)
+  MostrarPropuesta(iFila)
+  FMain.lblEstadoIA.Text = "Entrada elegida. «Aceptar» la escribe en el editor."
+
+End
+
+' ============================================
+' Función   : ArmarInforme
+' Propósito : La solapa «Informe»: cuántas resolvió cada uno, lo que no tiene
+'             entrada, lo que parece una llamada y no se pudo leer, y las
+'             entradas que no se citan en ningún .md del libro
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ArmarInforme()
+
+  Dim oLlamada As CLlamadaCita
+  Dim oPieza As CPiezaCita
+  Dim cCuenta As New Collection
+  Dim aSinEntrada As New String[]
+  Dim sOrigen As String
+  Dim sLinea As String
+  Dim sHtml As String
+
+  ' --- 1. LAS CUENTAS ---
+  For Each sOrigen In ["script", "modelo", "persona", "a decidir", "aceptada", "rechazada", "consulta"]
+    cCuenta[sOrigen] = 0
+  Next
+  For Each oLlamada In m_VincularCitas.Llamadas()
+    sOrigen = m_VincularCitas.Origen(oLlamada)
+    cCuenta[sOrigen] = cCuenta[sOrigen] + 1
+    If cCuenta.Exist(oLlamada.Estado) Then cCuenta[oLlamada.Estado] = cCuenta[oLlamada.Estado] + 1
+    For Each oPieza In oLlamada.Piezas
+      If oPieza.Estado = "sin_entrada" Then aSinEntrada.Add(Html$(Replace(oLlamada.Texto, "\n", " ")))
+    Next
+  Next
+
+  ' --- 2. EL INFORME ---
+  sHtml = "<b>Vincular citas con la bibliografía</b><br><br>" &
+    m_VincularCitas.Llamadas().Count & " llamadas: " & cCuenta["script"] & " las resolvió el script, " &
+    cCuenta["modelo"] & " el modelo, " & cCuenta["persona"] & " a mano; " & cCuenta["a decidir"] & " sin decidir.<br>" &
+    "Aceptadas: " & cCuenta["aceptada"] & " · Rechazadas: " & cCuenta["rechazada"] & " · Consultadas al autor: " & cCuenta["consulta"] & "<br>"
+  If aSinEntrada.Count > 0 Then
+    sHtml &= "<br><b>Llamadas sin entrada en la bibliografía</b> (para «Consultar»)<br>" & aSinEntrada.Join("<br>") & "<br>"
+  Endif
+  If m_VincularCitas.Sospechas().Count > 0 Then
+    sHtml &= "<br><b>Parecen llamadas pero no se pudieron leer</b> (revisar a mano)<br>"
+    For Each sLinea In m_VincularCitas.Sospechas()
+      sHtml &= Html$(sLinea) & "<br>"
+    Next
+  Endif
+  If m_VincularCitas.NoCitadas().Count > 0 Then
+    sHtml &= "<br><b>Entradas que no se citan en ningún .md del libro</b> (los demás archivos, como están en el disco)<br>"
+    For Each sLinea In m_VincularCitas.NoCitadas()
+      sHtml &= Html$(sLinea) & "<br>"
+    Next
+  Endif
+  FMain.txaInformeIA.RichText = sHtml
 
 End

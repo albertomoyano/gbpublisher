@@ -1,0 +1,806 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_VincularCitas
+' ------------------------------------------------------------------------------
+' LA TAREA «Vincular citas con la bibliografía» DE LA PESTAÑA «Asistente»
+' (SC-129, DECIDIDA POR ALBERTO EL 27/12/2026). PASA A [@clave] LAS LLAMADAS
+' ESCRITAS A MANO EN EL .md ABIERTO:
+'   1. EL SCRIPT (engine/vincular_citas.pl) LAS ENCUENTRA Y PROPONE SOLO LAS
+'      QUE COINCIDEN CON UNA ÚNICA ENTRADA DEL PROYECTO. NO CUESTA NADA
+'   2. LO DUDOSO VA AL MODELO: EL PÁRRAFO Y LAS CANDIDATAS, NUNCA EL ARCHIVO
+'      ENTERO. EL MODELO SOLO ELIGE UNA CLAVE DE ESA LISTA O NINGUNA
+'   3. LA GUARDA DESCARTA TODA CLAVE QUE NO ESTÉ ENTRE LAS CANDIDATAS
+'   4. LA PERSONA ACEPTA, RECHAZA, CORRIGE O CONSULTA CADA UNA. SE ESCRIBE EN
+'      EL EDITOR, NO EN EL DISCO, Y ANTES SE VUELVE A BUSCAR EL ANCLA
+' LO QUE SE DECIDIÓ SOBRE LA FORMA:
+'   NARRATIVA     «Thompson (1963: 45)» → «Thompson [-@clave, 45]»: EL NOMBRE
+'                 LO SIGUE ESCRIBIENDO EL AUTOR
+'   PARENTÉTICA   «(Thompson, 1963: 45)» → «[@clave, 45]»: LA PALABRA DE LA
+'                 PÁGINA LA PONE EL FILTRO SEGÚN EL ESTILO (pág. EN VERONA)
+'   CONSULTAR     AGREGA «**NO LA ENCUENTRO**» DETRÁS DE LA LLAMADA, COMO LO
+'                 HACE HOY ALBERTO A MANO
+' LA BASE LA LEE ESTE MÓDULO Y SE LA PASA AL SCRIPT EN UN ARCHIVO (SC-13).
+' ==============================================================================
+
+' LA TAREA: EL SUFIJO DE prompt-vincular.txt Y EL NOMBRE EN llm_consumo
+Public Const TAREA As String = "vincular"
+Private Const SCRIPT As String = "vincular_citas.pl"
+Private Const MARCA_CONSULTA As String = " **NO LA ENCUENTRO**"
+' EL PÁRRAFO QUE VE EL MODELO, COMO MUCHO: UN PÁRRAFO LARGO SE RECORTA
+' ALREDEDOR DE LA LLAMADA
+Private Const PARRAFO_MAXIMO As Integer = 1200
+' LLAMADAS POR CONSULTA AL MODELO: ACOTA LA RESPUESTA (CLAUDE, 4096 TOKENS)
+Public Const LLAMADAS_POR_CONSULTA As Integer = 30
+' CUÁNTAS OBRAS CITADAS ANTES SE OFRECEN PARA UN «ibid.»
+Private Const CANDIDATAS_CONTEXTO As Integer = 5
+
+Private $aLlamadas As New CLlamadaCita[]
+Private $aNoCitadas As New String[]
+Private $aSospechas As New String[]
+' clave → [autores, año, título] DE CADA ENTRADA DEL PROYECTO
+Private $cEntradas As New Collection
+' LAS CLAVES EN EL ORDEN DE LA BASE, PARA «Corregir»
+Private $aClaves As New String[]
+Private $sUltimoError As String
+
+' ============================================
+' Función   : UltimoError
+' Propósito : El motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — el motivo, o vacío
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Llamadas
+' Propósito : Las llamadas de la última búsqueda, una por fila de la grilla
+' Parámetros: ninguno
+' Retorna   : CLlamadaCita[] — en el orden del texto
+' ============================================
+Public Function Llamadas() As CLlamadaCita[]
+
+  Return $aLlamadas
+
+End
+
+' ============================================
+' Función   : NoCitadas
+' Propósito : Las entradas del proyecto que no se citan en ningún .md del
+'             libro, para el informe
+' Parámetros: ninguno
+' Retorna   : String[] — «clave — título»
+' ============================================
+Public Function NoCitadas() As String[]
+
+  Return $aNoCitadas
+
+End
+
+' ============================================
+' Función   : Sospechas
+' Propósito : Lo que parece una llamada pero el script no pudo leer o no se
+'             parece a ninguna entrada («Buenos Aires (1910)»): va al informe,
+'             no a la grilla
+' Parámetros: ninguno
+' Retorna   : String[] — «línea N: texto»
+' ============================================
+Public Function Sospechas() As String[]
+
+  Return $aSospechas
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida la última búsqueda (otro archivo, otro proyecto)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  $aLlamadas.Clear()
+  $aNoCitadas.Clear()
+  $aSospechas.Clear()
+  $cEntradas.Clear()
+  $aClaves.Clear()
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Corre el script sobre el texto del editor y deja las llamadas
+'             con lo que el script pudo resolver solo
+' Parámetros: sTexto As String — el texto del editor, tal como está
+' Retorna   : Boolean — True si el script corrió; si no, el motivo en
+'             UltimoError
+' ============================================
+Public Function Buscar(sTexto As String) As Boolean
+
+  Dim sEntradas As String
+  Dim sArchivo As String
+  Dim aArgumentos As String[]
+  Dim sSalida As String
+  Dim oLlamada As CLlamadaCita
+
+  ' --- 1. INICIALIZACIÓN Y PROYECTO ---
+  $sUltimoError = ""
+  Limpiar()
+  If m_InicioCierre.IdProyectoEnCurso <= 0 Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El editor está vacío."
+    Return False
+  Endif
+
+  ' --- 2. LOS INSUMOS DEL SCRIPT: LAS ENTRADAS Y EL TEXTO DEL EDITOR (SC-13) ---
+  ' EL TEXTO SALE DEL EDITOR Y NO DEL DISCO: LAS POSICIONES TIENEN QUE SER LAS
+  ' DEL EDITOR, CON LOS CAMBIOS SIN GUARDAR INCLUIDOS
+  sEntradas = Temp$("citas-entradas") & ".tsv"
+  sArchivo = Temp$("citas-texto") & ".md"
+  If Not EscribirEntradas(sEntradas) Then Return False
+  Try File.Save(sArchivo, sTexto)
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  ' --- 3. EL SCRIPT; LOS DEMÁS .md DEL LIBRO, SOLO PARA LAS ENTRADAS SIN CITAR ---
+  ' Exec CON ARRAY, NUNCA Shell (SC-05). -CSA: ARGUMENTOS Y SALIDA EN UTF-8,
+  ' COMO leer_volcado.pl
+  aArgumentos = ["perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT, sEntradas, sArchivo]
+  aArgumentos.Insert(OtrosArchivos())
+  Try Exec aArgumentos To sSalida
+  If Error Then
+    $sUltimoError = "No se pudo lanzar " & SCRIPT & ": " & Error.Text
+    Return False
+  Endif
+  If Process.LastValue <> 0 Then
+    $sUltimoError = SCRIPT & " terminó con el código " & Process.LastValue & "."
+    Return False
+  Endif
+  Try Kill sEntradas
+  Try Kill sArchivo
+
+  ' --- 4. LECTURA DE LA SALIDA Y CANDIDATAS DE LOS «ibid.» ---
+  LeerSalida(sSalida)
+  CompletarContexto()
+  ' EL ANCLA ES EL TEXTO REAL DEL EDITOR: EL REGISTRO L LO TRAE SIN SALTOS, Y
+  ' UNA LLAMADA PUEDE CORTARSE EN DOS LÍNEAS. LAS POSICIONES DEL SCRIPT SON EN
+  ' CARACTERES, COMO String.Mid (RC-GM-21)
+  For Each oLlamada In $aLlamadas
+    oLlamada.Texto = String.Mid(sTexto, oLlamada.Inicio + 1, oLlamada.Largo)
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EscribirEntradas
+' Propósito : Las entradas del proyecto en el archivo que lee el script:
+'             clave, autores (o editores), año, año original y título. Llena
+'             también $cEntradas para la grilla y el modelo
+' Parámetros: sRuta As String — el archivo a escribir
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function EscribirEntradas(sRuta As String) As Boolean
+
+  Dim rDatos As Result
+  Dim aLineas As New String[]
+  Dim sAutores As String
+  Dim sAnio As String
+  Dim sOriginal As String
+  Dim sTitulo As String
+
+  ' --- 1. CONSULTA: UNA FILA POR ENTRADA, CON SUS PARES (SC-102) ---
+  ' EL AÑO PUEDE ESTAR EN date O EN year; EL ORIGINAL, EN origdate U origyear
+  Try rDatos = m_ConexionBD.mConn.Exec("SELECT b.clave_bibtex, " &
+    "MAX(CASE WHEN c.campo = 'author' THEN c.valor END) AS autor, " &
+    "MAX(CASE WHEN c.campo = 'editor' THEN c.valor END) AS editor, " &
+    "MAX(CASE WHEN c.campo = 'date' THEN c.valor END) AS fecha, " &
+    "MAX(CASE WHEN c.campo = 'year' THEN c.valor END) AS anio, " &
+    "MAX(CASE WHEN c.campo = 'origdate' THEN c.valor END) AS fecha_original, " &
+    "MAX(CASE WHEN c.campo = 'origyear' THEN c.valor END) AS anio_original, " &
+    "MAX(CASE WHEN c.campo = 'title' THEN c.valor END) AS titulo " &
+    "FROM bibtex b LEFT JOIN bibtex_campo c ON c.id_bibtex = b.id " &
+    "WHERE b.id_proyecto = &1 GROUP BY b.id, b.clave_bibtex ORDER BY b.clave_bibtex", m_InicioCierre.IdProyectoEnCurso)
+  If Error Then
+    $sUltimoError = "No se pudo leer la bibliografía del proyecto: " & Error.Text
+    Return False
+  Endif
+
+  ' --- 2. UNA LÍNEA POR ENTRADA; SIN TABULADORES NI SALTOS DENTRO DE UN VALOR ---
+  For Each rDatos
+    If IsNull(rDatos!clave_bibtex) Then Continue
+    sAutores = Plano(If(IsNull(rDatos!autor), "", rDatos!autor))
+    If sAutores = "" And If Not IsNull(rDatos!editor) Then sAutores = Plano(rDatos!editor)
+    sAnio = Plano(If(IsNull(rDatos!fecha), "", rDatos!fecha))
+    If sAnio = "" And If Not IsNull(rDatos!anio) Then sAnio = Plano(rDatos!anio)
+    sOriginal = Plano(If(IsNull(rDatos!fecha_original), "", rDatos!fecha_original))
+    If sOriginal = "" And If Not IsNull(rDatos!anio_original) Then sOriginal = Plano(rDatos!anio_original)
+    sTitulo = Plano(If(IsNull(rDatos!titulo), "", rDatos!titulo))
+    aLineas.Add(rDatos!clave_bibtex & "\t" & sAutores & "\t" & sAnio & "\t" & sOriginal & "\t" & sTitulo)
+    $cEntradas[rDatos!clave_bibtex] = [sAutores, String.Left(sAnio, 4), sTitulo]
+    $aClaves.Add(rDatos!clave_bibtex)
+  Next
+
+  ' --- 3. ARCHIVO ---
+  Try File.Save(sRuta, aLineas.Join("\n") & "\n")
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Plano
+' Propósito : Un valor en una sola línea y sin tabuladores
+' Parámetros: sValor As String — el valor
+' Retorna   : String — el valor limpio
+' ============================================
+Private Function Plano(sValor As String) As String
+
+  Return Trim(Replace(Replace(Replace(sValor, "\t", " "), "\r", " "), "\n", " "))
+
+End
+
+' ============================================
+' Función   : OtrosArchivos
+' Propósito : Los .md de las piezas del libro, para saber qué entradas ya se
+'             citan en alguna parte
+' Parámetros: ninguno
+' Retorna   : String[] — rutas absolutas; vacío si no hay proyecto en disco
+' ============================================
+Private Function OtrosArchivos() As String[]
+
+  Dim aRutas As New String[]
+  Dim sCarpeta As String
+  Dim sArchivo As String
+
+  ' LAS TRES CARPETAS DE PIEZAS (carpeta_de_pieza EN comun.sh)
+  If m_InicioCierre.RutaProyectoEnCurso = "" Then Return aRutas
+  For Each sCarpeta In ["front-matter", "articulos", "back-matter"]
+    If Not IsDir(m_InicioCierre.RutaProyectoEnCurso &/ sCarpeta) Then Continue
+    For Each sArchivo In Dir(m_InicioCierre.RutaProyectoEnCurso &/ sCarpeta, "*.md", gb.File)
+      aRutas.Add(m_InicioCierre.RutaProyectoEnCurso &/ sCarpeta &/ sArchivo)
+    Next
+  Next
+
+  Return aRutas
+
+End
+
+' ============================================
+' Función   : LeerSalida
+' Propósito : Lee los registros L, P, N y S del script
+' Parámetros: sSalida As String — stdout del script
+' Retorna   : nada
+' ============================================
+Private Sub LeerSalida(sSalida As String)
+
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim oLlamada As CLlamadaCita
+  Dim oPieza As CPiezaCita
+
+  For Each sLinea In Split(sSalida, "\n", "", True)
+    aCampos = Split(sLinea, "\t", "", False, True)
+    Select Case aCampos[0]
+      ' UNA LLAMADA: id, inicio, largo, modo, párrafo, texto
+      Case "L"
+        If aCampos.Count < 8 Then Continue
+        oLlamada = New CLlamadaCita
+        oLlamada.Id = CInt(aCampos[1])
+        oLlamada.Inicio = CInt(aCampos[2])
+        oLlamada.Largo = CInt(aCampos[3])
+        oLlamada.Modo = aCampos[4]
+        oLlamada.ParrafoInicio = CInt(aCampos[5])
+        oLlamada.ParrafoLargo = CInt(aCampos[6])
+        oLlamada.Texto = aCampos[7]
+        $aLlamadas.Add(oLlamada)
+      ' UNA PIEZA DE LA ÚLTIMA LLAMADA; LA ÚNICA COINCIDENCIA YA QUEDA ELEGIDA
+      Case "P"
+        If aCampos.Count < 10 Then Continue
+        If Not oLlamada Then Continue
+        oPieza = New CPiezaCita
+        oPieza.N = CInt(aCampos[2])
+        oPieza.Prefijo = aCampos[3]
+        oPieza.Autores = aCampos[4]
+        oPieza.Anio = aCampos[5]
+        oPieza.Localizador = aCampos[6]
+        oPieza.Estado = aCampos[7]
+        oPieza.Candidatas = Split(aCampos[8], "|", "", True)
+        oPieza.Motivo = aCampos[9]
+        If oPieza.Estado = "unica" And If oPieza.Candidatas.Count = 1 Then
+          oPieza.Clave = oPieza.Candidatas[0]
+          oPieza.Origen = "script"
+        Endif
+        oLlamada.Piezas.Add(oPieza)
+      Case "N"
+        If aCampos.Count < 3 Then Continue
+        $aNoCitadas.Add(aCampos[1] & " — " & aCampos[2])
+      Case "S"
+        If aCampos.Count < 3 Then Continue
+        $aSospechas.Add("línea " & aCampos[2] & ": " & aCampos[1])
+    End Select
+  Next
+
+End
+
+' ============================================
+' Función   : CompletarContexto
+' Propósito : Un «ibid.» remite a lo citado antes: sus candidatas son las
+'             últimas obras ya resueltas en el archivo, la más cercana primero
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CompletarContexto()
+
+  Dim aRecientes As New String[]
+  Dim oLlamada As CLlamadaCita
+  Dim oPieza As CPiezaCita
+  Dim i As Integer
+
+  For Each oLlamada In $aLlamadas
+    For Each oPieza In oLlamada.Piezas
+      If oPieza.Estado = "contexto" Then
+        oPieza.Candidatas = New String[]
+        For i = aRecientes.Max To 0 Step -1
+          If oPieza.Candidatas.Count >= CANDIDATAS_CONTEXTO Then Break
+          If oPieza.Candidatas.Exist(aRecientes[i]) Then Continue
+          oPieza.Candidatas.Add(aRecientes[i])
+        Next
+      Else If oPieza.Candidatas.Count > 0 Then
+        ' LA OBRA MÁS PROBABLE DE CADA PIEZA ALIMENTA LOS «ibid.» QUE SIGUEN
+        aRecientes.Add(oPieza.Candidatas[0])
+      Endif
+    Next
+  Next
+
+End
+
+' ============================================
+' Función   : Propuesta
+' Propósito : El texto que reemplaza a la llamada, si todas sus piezas
+'             tienen una entrada elegida
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+' Retorna   : String — la propuesta; vacía si falta elegir alguna pieza
+' ============================================
+Public Function Propuesta(oLlamada As CLlamadaCita) As String
+
+  Dim aPartes As New String[]
+  Dim oPieza As CPiezaCita
+  Dim sParte As String
+  Dim sNombre As String
+  Dim iParentesis As Integer
+
+  ' --- 1. TODAS LAS PIEZAS CON SU ENTRADA ---
+  For Each oPieza In oLlamada.Piezas
+    If oPieza.Clave = "" Then Return ""
+  Next
+
+  ' --- 2. CADA PIEZA: PREFIJO, CLAVE Y PÁGINAS ---
+  ' EN LA NARRATIVA LA CLAVE VA CON «-»: EL NOMBRE YA ESTÁ ESCRITO Y SALE COMO
+  ' \autocite*, SOLO EL AÑO (DECISIÓN DE ALBERTO, 27/12/2026)
+  For Each oPieza In oLlamada.Piezas
+    sParte = If(oLlamada.Modo = "narrativa", "-@", "@") & oPieza.Clave
+    If oPieza.Prefijo <> "" Then sParte = oPieza.Prefijo & " " & sParte
+    If oPieza.Localizador <> "" Then sParte &= ", " & oPieza.Localizador
+    aPartes.Add(sParte)
+  Next
+
+  ' --- 3. NARRATIVA: EL NOMBRE COMO LO ESCRIBIÓ EL AUTOR, Y EL CORCHETE ---
+  If oLlamada.Modo = "narrativa" Then
+    iParentesis = String.InStr(oLlamada.Texto, "(")
+    sNombre = RTrim(String.Left(oLlamada.Texto, iParentesis - 1))
+    Return sNombre & " [" & aPartes.Join("; ") & "]"
+  Endif
+
+  Return "[" & aPartes.Join("; ") & "]"
+
+End
+
+' ============================================
+' Función   : Origen
+' Propósito : Quién resolvió la llamada, para la columna «Origen»
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+' Retorna   : String — script, modelo, persona o «a decidir»
+' ============================================
+Public Function Origen(oLlamada As CLlamadaCita) As String
+
+  Dim oPieza As CPiezaCita
+  Dim sOrigen As String = "script"
+
+  For Each oPieza In oLlamada.Piezas
+    If oPieza.Clave = "" Then Return "a decidir"
+    If oPieza.Origen = "persona" Then
+      sOrigen = "persona"
+    Else If oPieza.Origen = "modelo" And If sOrigen = "script" Then
+      sOrigen = "modelo"
+    Endif
+  Next
+
+  Return sOrigen
+
+End
+
+' ============================================
+' Función   : Motivo
+' Propósito : El porqué de la llamada, pieza por pieza
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+' Retorna   : String — una línea por pieza
+' ============================================
+Public Function Motivo(oLlamada As CLlamadaCita) As String
+
+  Dim aLineas As New String[]
+  Dim oPieza As CPiezaCita
+  Dim sLinea As String
+
+  For Each oPieza In oLlamada.Piezas
+    sLinea = Trim(oPieza.Autores & " " & oPieza.Anio) & ": "
+    If oPieza.Clave <> "" Then sLinea &= oPieza.Clave & " (" & DescribirEntrada(oPieza.Clave) & "). "
+    sLinea &= oPieza.Motivo
+    aLineas.Add(sLinea)
+  Next
+
+  Return aLineas.Join("\n")
+
+End
+
+' ============================================
+' Función   : DescribirEntrada
+' Propósito : Una entrada en pocas palabras: autores, año y título
+' Parámetros: sClave As String — la clave
+' Retorna   : String — la descripción; la clave si no está en el proyecto
+' ============================================
+Public Function DescribirEntrada(sClave As String) As String
+
+  Dim aDatos As String[]
+
+  If Not $cEntradas.Exist(sClave) Then Return sClave
+  aDatos = $cEntradas[sClave]
+  Return Trim(aDatos[0] & ", " & aDatos[1] & ". " & aDatos[2])
+
+End
+
+' ============================================
+' Función   : ClavesDelProyecto
+' Propósito : Todas las claves del proyecto, para elegir otra en «Corregir»
+' Parámetros: ninguno
+' Retorna   : String[] — en orden de clave
+' ============================================
+Public Function ClavesDelProyecto() As String[]
+
+  Return $aClaves
+
+End
+
+' ============================================
+' Función   : NecesitaModelo
+' Propósito : Si la llamada tiene alguna pieza que el modelo puede resolver:
+'             sin elegir y con candidatas para elegir
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+' Retorna   : Boolean — True si va en la consulta
+' ============================================
+Public Function NecesitaModelo(oLlamada As CLlamadaCita) As Boolean
+
+  Dim oPieza As CPiezaCita
+
+  If oLlamada.Estado <> "pendiente" Then Return False
+  For Each oPieza In oLlamada.Piezas
+    If oPieza.Clave = "" And If oPieza.Candidatas.Count > 0 Then Return True
+  Next
+  Return False
+
+End
+
+' ============================================
+' Función   : ArmarConsulta
+' Propósito : Lo que sale al modelo: por cada llamada dudosa, su párrafo (o el
+'             tramo alrededor, si es largo), la llamada y las candidatas de
+'             cada pieza sin resolver. Es lo que muestra «Ver salida»
+' Parámetros: sTexto As String — el texto del editor
+'             aLlamadas As CLlamadaCita[] — las llamadas de esta consulta
+' Retorna   : String — JSON
+' ============================================
+Public Function ArmarConsulta(sTexto As String, aLlamadas As CLlamadaCita[]) As String
+
+  Dim aLista As New Variant[]
+  Dim cLlamada As Collection
+  Dim aPiezas As Variant[]
+  Dim cPieza As Collection
+  Dim aCandidatas As Variant[]
+  Dim cCandidata As Collection
+  Dim cRaiz As New Collection
+  Dim oLlamada As CLlamadaCita
+  Dim oPieza As CPiezaCita
+  Dim sClave As String
+  Dim aDatos As String[]
+
+  For Each oLlamada In aLlamadas
+    cLlamada = New Collection
+    cLlamada["id"] = oLlamada.Id
+    cLlamada["parrafo"] = TramoDelParrafo(sTexto, oLlamada)
+    cLlamada["llamada"] = String.Mid(sTexto, oLlamada.Inicio + 1, oLlamada.Largo)
+    aPiezas = New Variant[]
+    For Each oPieza In oLlamada.Piezas
+      ' SOLO LO QUE FALTA ELEGIR, Y SOLO SUS CANDIDATAS (SC-129)
+      If oPieza.Clave <> "" Then Continue
+      If oPieza.Candidatas.Count = 0 Then Continue
+      cPieza = New Collection
+      cPieza["n"] = oPieza.N
+      ' UNA CLAVE CON CADENA VACÍA NO SE CREA (GV-98): SE MANDA IGUAL CON «-»
+      cPieza["autores"] = If(oPieza.Autores = "", "-", oPieza.Autores)
+      cPieza["anio"] = If(oPieza.Anio = "", "-", oPieza.Anio)
+      aCandidatas = New Variant[]
+      For Each sClave In oPieza.Candidatas
+        If Not $cEntradas.Exist(sClave) Then Continue
+        aDatos = $cEntradas[sClave]
+        cCandidata = New Collection
+        cCandidata["clave"] = sClave
+        cCandidata["autores"] = If(aDatos[0] = "", "-", aDatos[0])
+        cCandidata["anio"] = If(aDatos[1] = "", "-", aDatos[1])
+        cCandidata["titulo"] = If(aDatos[2] = "", "-", aDatos[2])
+        aCandidatas.Add(cCandidata)
+      Next
+      cPieza["candidatas"] = aCandidatas
+      aPiezas.Add(cPieza)
+    Next
+    cLlamada["piezas"] = aPiezas
+    aLista.Add(cLlamada)
+  Next
+  cRaiz["llamadas"] = aLista
+
+  Return JSON.Encode(cRaiz)
+
+End
+
+' ============================================
+' Función   : TramoDelParrafo
+' Propósito : El párrafo de la llamada; si es largo, el tramo alrededor
+' Parámetros: sTexto As String — el texto del editor
+'             oLlamada As CLlamadaCita — la llamada
+' Retorna   : String — el texto que ve el modelo
+' ============================================
+Private Function TramoDelParrafo(sTexto As String, oLlamada As CLlamadaCita) As String
+
+  Dim iDesde As Integer
+  Dim iLargo As Integer
+
+  iDesde = oLlamada.ParrafoInicio
+  iLargo = oLlamada.ParrafoLargo
+  ' UN PÁRRAFO LARGO: LO QUE RODEA A LA LLAMADA, CENTRADO
+  If iLargo > PARRAFO_MAXIMO Then
+    iDesde = Max(oLlamada.ParrafoInicio, oLlamada.Inicio - PARRAFO_MAXIMO \ 2)
+    iLargo = Min(PARRAFO_MAXIMO, oLlamada.ParrafoInicio + oLlamada.ParrafoLargo - iDesde)
+  Endif
+
+  Return String.Mid(sTexto, iDesde + 1, iLargo)
+
+End
+
+' ============================================
+' Función   : AplicarRespuesta
+' Propósito : Toma las elecciones del modelo. GUARDA (SC-129): una clave que
+'             no está entre las candidatas de esa pieza se descarta sin
+'             mostrarla; «ninguna» deja la pieza para la persona
+' Parámetros: sContenido As String — el texto del modelo (JSON)
+' Retorna   : Integer — cuántas piezas quedaron elegidas; -1 si la respuesta
+'             no se pudo leer (motivo en UltimoError)
+' ============================================
+Public Function AplicarRespuesta(sContenido As String) As Integer
+
+  Dim vRaiz As Variant
+  Dim cRaiz As Collection
+  Dim vLista As Variant
+  Dim vEleccion As Variant
+  Dim cEleccion As Collection
+  Dim oLlamada As CLlamadaCita
+  Dim oPieza As CPiezaCita
+  Dim sClave As String
+  Dim iElegidas As Integer
+  Dim iDescartadas As Integer
+
+  ' --- 1. DECODIFICACIÓN: LA RAÍZ TIENE QUE SER UN OBJETO CON «elecciones» ---
+  $sUltimoError = ""
+  Try vRaiz = JSON.Decode(QuitarCercas(sContenido))
+  If Error Then
+    $sUltimoError = "La respuesta del modelo no es JSON válido."
+    Return -1
+  Endif
+  ' TypeOf Y Object.Type EN If SEPARADOS (GV-98, RC-GM-17)
+  If TypeOf(vRaiz) <> gb.Object Then
+    $sUltimoError = "La respuesta del modelo no tiene la forma pedida."
+    Return -1
+  Endif
+  If Not (vRaiz Is Collection) Then
+    $sUltimoError = "La respuesta del modelo no tiene la forma pedida."
+    Return -1
+  Endif
+  cRaiz = vRaiz
+  If Not cRaiz.Exist("elecciones") Then
+    $sUltimoError = "La respuesta del modelo no trae «elecciones»."
+    Return -1
+  Endif
+  vLista = cRaiz["elecciones"]
+  If TypeOf(vLista) <> gb.Object Then Return 0
+  If Not (vLista Is Variant[]) Then Return 0
+
+  ' --- 2. CADA ELECCIÓN, CONTRA LA LLAMADA Y LA PIEZA QUE NOMBRA ---
+  For Each vEleccion In vLista
+    If TypeOf(vEleccion) <> gb.Object Then Continue
+    If Not (vEleccion Is Collection) Then Continue
+    cEleccion = vEleccion
+    If Not cEleccion.Exist("id") Then Continue
+    If Not cEleccion.Exist("n") Then Continue
+    ' null NO CREA LA CLAVE (GV-98): SIN «clave», NINGUNA
+    sClave = ""
+    If cEleccion.Exist("clave") Then Try sClave = Trim(CStr(cEleccion["clave"]))
+    oPieza = BuscarPieza(CInt(cEleccion["id"]), CInt(cEleccion["n"]), ByRef oLlamada)
+    If Not oPieza Then Continue
+    If oPieza.Clave <> "" Then Continue
+    If sClave = "" Then
+      If cEleccion.Exist("motivo") Then oPieza.Motivo = "El modelo no eligió ninguna: " & CStr(cEleccion["motivo"])
+      Continue
+    Endif
+    ' LA GUARDA: SOLO UNA CANDIDATA DE ESA PIEZA
+    If Not oPieza.Candidatas.Exist(sClave) Then
+      Inc iDescartadas
+      Continue
+    Endif
+    oPieza.Clave = sClave
+    oPieza.Origen = "modelo"
+    If cEleccion.Exist("motivo") Then oPieza.Motivo = "El modelo: " & CStr(cEleccion["motivo"])
+    Inc iElegidas
+  Next
+
+  If iDescartadas > 0 Then $sUltimoError = iDescartadas & " elección(es) del modelo fuera de la lista: descartadas."
+  Return iElegidas
+
+End
+
+' ============================================
+' Función   : QuitarCercas
+' Propósito : Algunos modelos envuelven el JSON en ```json … ```
+' Parámetros: sTexto As String — el texto del modelo
+' Retorna   : String — el texto sin las cercas
+' ============================================
+Private Function QuitarCercas(sTexto As String) As String
+
+  Dim aSalida As New String[]
+  Dim sLinea As String
+
+  For Each sLinea In Split(sTexto, "\n")
+    If Left$(LTrim(sLinea), 3) = "```" Then Continue
+    aSalida.Add(sLinea)
+  Next
+
+  Return Trim(aSalida.Join("\n"))
+
+End
+
+' ============================================
+' Función   : BuscarPieza
+' Propósito : La pieza n de la llamada id
+' Parámetros: iId As Integer — id de la llamada
+'             iN As Integer — número de la pieza
+'             oLlamada As CLlamadaCita — devuelve la llamada (ByRef)
+' Retorna   : CPiezaCita — la pieza, o Null
+' ============================================
+Private Function BuscarPieza(iId As Integer, iN As Integer, ByRef oLlamada As CLlamadaCita) As CPiezaCita
+
+  Dim oUna As CLlamadaCita
+  Dim oPieza As CPiezaCita
+
+  For Each oUna In $aLlamadas
+    If oUna.Id <> iId Then Continue
+    For Each oPieza In oUna.Piezas
+      If oPieza.N = iN Then
+        oLlamada = oUna
+        Return oPieza
+      Endif
+    Next
+  Next
+
+  Return Null
+
+End
+
+' ============================================
+' Función   : Elegir
+' Propósito : La persona eligió otra entrada para una pieza («Corregir»)
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+'             iN As Integer — número de la pieza
+'             sClave As String — la entrada elegida
+' Retorna   : nada
+' ============================================
+Public Sub Elegir(oLlamada As CLlamadaCita, iN As Integer, sClave As String)
+
+  Dim oPieza As CPiezaCita
+
+  For Each oPieza In oLlamada.Piezas
+    If oPieza.N <> iN Then Continue
+    oPieza.Clave = sClave
+    oPieza.Origen = "persona"
+    oPieza.Motivo = "Elegida a mano."
+  Next
+
+End
+
+' ============================================
+' Función   : UbicarAncla
+' Propósito : Antes de escribir, vuelve a encontrar la llamada en el editor:
+'             donde estaba, o una sola vez en su párrafo si el texto se movió.
+'             Si no aparece, la propuesta se cae en lugar de pisar otra cosa
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+'             sTexto As String — el texto actual del editor
+' Retorna   : Integer — la posición (base 0), o -1 si no está
+' ============================================
+Public Function UbicarAncla(oLlamada As CLlamadaCita, sTexto As String) As Integer
+
+  Dim sOriginal As String
+  Dim iDesde As Integer
+  Dim iPrimera As Integer
+  Dim iSegunda As Integer
+
+  ' --- 1. DONDE ESTABA ---
+  sOriginal = oLlamada.Texto
+  If String.Mid(sTexto, oLlamada.Inicio + 1, oLlamada.Largo) = sOriginal Then Return oLlamada.Inicio
+
+  ' --- 2. UNA SOLA VEZ CERCA: EL PÁRRAFO, CON MARGEN POR LO QUE SE ESCRIBIÓ ---
+  iDesde = Max(1, oLlamada.ParrafoInicio + 1 - 500)
+  iPrimera = String.InStr(sTexto, sOriginal, iDesde)
+  If iPrimera = 0 Then Return -1
+  If iPrimera > oLlamada.ParrafoInicio + oLlamada.ParrafoLargo + 1000 Then Return -1
+  iSegunda = String.InStr(sTexto, sOriginal, iPrimera + 1)
+  If iSegunda > 0 And If iSegunda <= oLlamada.ParrafoInicio + oLlamada.ParrafoLargo + 1000 Then Return -1
+
+  Return iPrimera - 1
+
+End
+
+' ============================================
+' Función   : TextoDeConsulta
+' Propósito : Lo que escribe «Consultar»: la llamada como está y la marca
+'             «NO LA ENCUENTRO» en negrita detrás
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+' Retorna   : String — el texto que la reemplaza
+' ============================================
+Public Function TextoDeConsulta(oLlamada As CLlamadaCita) As String
+
+  Return oLlamada.Texto & MARCA_CONSULTA
+
+End
+
+' ============================================
+' Función   : CorrerPosiciones
+' Propósito : Después de escribir en el editor, las llamadas que siguen se
+'             corren lo que creció o se achicó el texto
+' Parámetros: iDesde As Integer — dónde estaba lo reemplazado
+'             iDiferencia As Integer — largo nuevo menos largo viejo
+' Retorna   : nada
+' ============================================
+Public Sub CorrerPosiciones(iDesde As Integer, iDiferencia As Integer)
+
+  Dim oLlamada As CLlamadaCita
+
+  For Each oLlamada In $aLlamadas
+    If oLlamada.Inicio > iDesde Then oLlamada.Inicio += iDiferencia
+    If oLlamada.ParrafoInicio > iDesde Then
+      oLlamada.ParrafoInicio += iDiferencia
+    Else If oLlamada.ParrafoInicio + oLlamada.ParrafoLargo >= iDesde Then
+      oLlamada.ParrafoLargo += iDiferencia
+    Endif
+  Next
+
+End

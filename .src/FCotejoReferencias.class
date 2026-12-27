@@ -1,0 +1,269 @@
+' Gambas class file
+
+' ============================================
+' Clase     : FCotejoReferencias
+' Propósito : Ventana no modal con el informe del cotejo entre la lista de
+'             referencias del autor y el texto (m_CotejoReferencias). Queda
+'             encima de la principal (TopOnly, como FOrtografia) para ir y
+'             venir: un clic lleva al párrafo de la lista o a la llamada, y la
+'             persona decide y marca con los botones de siempre. LA VENTANA NO
+'             DECIDE NI PINTA NADA (SC-129).
+' Proyecto  : gbpublisher
+' ============================================
+
+' LAS FILAS QUE SE VEN, EN EL ORDEN DE LA GRILLA (EL FILTRO OCULTA OTRAS)
+Private $aVisibles As New CFilaCotejo[]
+
+' ============================================
+' Función   : Form_Open
+' Propósito : Prepara la grilla y el filtro, y muestra el último cotejo o
+'             coteja si no hay uno
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub Form_Open()
+
+  ' --- 1. LA VENTANA AVISA QUE ESTÁ ABIERTA (VER m_CotejoReferencias) ---
+  m_CotejoReferencias.VentanaAbierta(True)
+
+  ' --- 2. GRILLA Y FILTRO ---
+  With gvCotejo
+    .Columns.Count = 3
+    .Rows.Count = 0
+    .Columns[0].Title = "Estado"
+    .Columns[0].Width = 130
+    .Columns[1].Title = "Dónde"
+    .Columns[1].Width = 230
+    .Columns[2].Title = "Texto"
+    .Columns[2].Expand = True
+  End With
+  cmbFiltroCotejo.Clear()
+  cmbFiltroCotejo.Add(m_CotejoReferencias.FILTRO_REVISAR)
+  cmbFiltroCotejo.Add(m_CotejoReferencias.FILTRO_TODO)
+  cmbFiltroCotejo.Add(m_CotejoReferencias.FILTRO_NO_CITADAS)
+  cmbFiltroCotejo.Add(m_CotejoReferencias.FILTRO_PROBABLES)
+  cmbFiltroCotejo.Add(m_CotejoReferencias.FILTRO_FALTAN)
+  cmbFiltroCotejo.Add(m_CotejoReferencias.FILTRO_SIN_LEER)
+  cmbFiltroCotejo.Add(m_CotejoReferencias.FILTRO_JUNTAS)
+  cmbFiltroCotejo.Add(m_CotejoReferencias.FILTRO_CITADAS)
+  cmbFiltroCotejo.Index = 0
+
+  ' --- 3. EL INFORME ---
+  ' SI YA HAY UNO DE ESTE PROYECTO, SE MUESTRA: VOLVER A COTEJAR ES UN BOTÓN
+  If m_CotejoReferencias.HayCotejo() Then
+    MostrarInforme()
+  Else
+    Cotejar()
+  Endif
+
+End
+
+' ============================================
+' Función   : Form_Close
+' Propósito : Avisa al módulo que la ventana se cerró
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub Form_Close()
+
+  m_CotejoReferencias.VentanaAbierta(False)
+
+End
+
+' ============================================
+' Función   : Cotejar
+' Propósito : Corre el cotejo y muestra el informe, o dice por qué no
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Private Sub Cotejar()
+
+  ' --- 1. LA LISTA ABIERTA, O LA DE NOMBRE ACORDADO ---
+  If Not m_CotejoReferencias.AbrirLista() Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("No hay una lista de referencias abierta." & gb.NewLine & gb.NewLine &
+      "Póngala en /originales como referencias.rtf, o elíjala en el combo de la pestaña «Ref.».")
+    MostrarInforme()
+    Return
+  Endif
+
+  ' --- 2. EL COTEJO ---
+  ' UN FALLO SIN MOTIVO YA LO INFORMÓ QUIEN PREGUNTÓ (CAMBIOS SIN GUARDAR)
+  If Not m_CotejoReferencias.Cotejar() Then
+    If m_CotejoReferencias.UltimoError() <> "" Then
+      m_Sonido.sonar("Error")
+      Message.Error(m_CotejoReferencias.UltimoError())
+    Endif
+  Endif
+  MostrarInforme()
+
+End
+
+' ============================================
+' Función   : MostrarInforme
+' Propósito : Resumen, notas y grilla del último cotejo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Private Sub MostrarInforme()
+
+  lblResumenCotejo.Text = IIf(m_CotejoReferencias.HayCotejo(), m_CotejoReferencias.Resumen(), "Sin cotejo.")
+  txaNotasCotejo.Text = m_CotejoReferencias.Notas().Join(gb.NewLine)
+  LlenarGrilla()
+
+End
+
+' ============================================
+' Función   : LlenarGrilla
+' Propósito : Las filas que pasan el filtro elegido
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Private Sub LlenarGrilla()
+
+  Dim oFila As CFilaCotejo
+  Dim iFila As Integer
+
+  ' --- 1. FILTRO ---
+  $aVisibles.Clear()
+  For Each oFila In m_CotejoReferencias.Filas()
+    If m_CotejoReferencias.PasaFiltro(oFila, cmbFiltroCotejo.Text) Then $aVisibles.Add(oFila)
+  Next
+
+  ' --- 2. GRILLA ---
+  gvCotejo.Rows.Count = $aVisibles.Count
+  For iFila = 0 To $aVisibles.Max
+    oFila = $aVisibles[iFila]
+    gvCotejo[iFila, 0].Text = m_CotejoReferencias.NombreEstado(oFila)
+    gvCotejo[iFila, 1].Text = m_CotejoReferencias.Donde(oFila)
+    gvCotejo[iFila, 2].Text = oFila.Texto
+    ' EL COLOR DICE QUÉ PIDE UNA DECISIÓN: ROJO LO QUE SOBRA O FALTA,
+    ' NARANJA LO QUE COINCIDE A MEDIAS
+    Select Case oFila.Estado
+      Case "no_citada", "falta"
+        gvCotejo[iFila, 0].Foreground = Color.Red
+      Case "probable", "repetida", "sin_leer"
+        gvCotejo[iFila, 0].Foreground = Color.Orange
+    End Select
+  Next
+  txaMotivoCotejo.Text = ""
+  btnVerEnListaCotejo.Enabled = False
+
+End
+
+' ============================================
+' Función   : FilaElegida
+' Propósito : La fila del informe que está seleccionada
+' Parámetros: ninguno
+' Retorna   : CFilaCotejo — la fila; Null si no hay
+' ============================================
+
+Private Function FilaElegida() As CFilaCotejo
+
+  ' If SEPARADOS: Or NO CORTOCIRCUITA (RC-GM-17)
+  If gvCotejo.Row < 0 Then Return Null
+  If gvCotejo.Row > $aVisibles.Max Then Return Null
+  Return $aVisibles[gvCotejo.Row]
+
+End
+
+' ============================================
+' Función   : cmbFiltroCotejo_Click
+' Propósito : Cambia el filtro del informe
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub cmbFiltroCotejo_Click()
+
+  LlenarGrilla()
+
+End
+
+' ============================================
+' Función   : gvCotejo_Click
+' Propósito : Muestra el motivo de la fila y lleva a lo que señala
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub gvCotejo_Click()
+
+  Dim oFila As CFilaCotejo
+
+  ' --- 1. LA FILA Y SU MOTIVO ---
+  oFila = FilaElegida()
+  If Not oFila Then Return
+  txaMotivoCotejo.Text = oFila.Motivo
+  ' «Ver en la lista» VA AL PÁRRAFO CANDIDATO DE UNA LLAMADA O AL SEGUNDO DE
+  ' UN PAR; EN UN PÁRRAFO DE LA LISTA EL CLIC YA LLEVA AHÍ
+  btnVerEnListaCotejo.Enabled = (oFila.Lado = "texto" And oFila.Renglon >= 0) Or oFila.Lado = "par"
+
+  ' --- 2. EL SALTO ---
+  Ir(oFila, False)
+
+End
+
+' ============================================
+' Función   : btnVerEnListaCotejo_Click
+' Propósito : Lleva al párrafo de la lista que corresponde a la fila
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub btnVerEnListaCotejo_Click()
+
+  Ir(FilaElegida(), True)
+
+End
+
+' ============================================
+' Función   : Ir
+' Propósito : Salta a lo que señala una fila y avisa si no pudo
+' Parámetros: oFila As CFilaCotejo — la fila
+'             bEnLaLista As Boolean — ver m_CotejoReferencias.Mostrar
+' Retorna   : nada
+' ============================================
+
+Private Sub Ir(oFila As CFilaCotejo, bEnLaLista As Boolean)
+
+  If Not oFila Then Return
+  If m_CotejoReferencias.Mostrar(oFila, bEnLaLista) Then Return
+  ' NINGUNA SALIDA ES MUDA (GV-23)
+  If m_CotejoReferencias.UltimoError() <> "" Then
+    m_Sonido.sonar("Info")
+    Message.Info(m_CotejoReferencias.UltimoError())
+  Endif
+
+End
+
+' ============================================
+' Función   : btnRecotejar_Click
+' Propósito : Vuelve a cotejar con la lista y el texto como están ahora
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub btnRecotejar_Click()
+
+  Cotejar()
+
+End
+
+' ============================================
+' Función   : btnCerrarCotejo_Click
+' Propósito : Cierra la ventana; el informe queda en el módulo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+
+Public Sub btnCerrarCotejo_Click()
+
+  Me.Close()
+
+End

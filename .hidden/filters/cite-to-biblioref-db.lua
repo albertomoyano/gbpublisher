@@ -29,6 +29,10 @@
 --           SALEN COMO <xref linkend="fig-…"/>.
 --   Note  →CONVIERTE NOTAS AL PIE A <footnote> INLINE EN DOCBOOK,
 --           PERMITIENDO QUE LAS CITAS ANIDADAS SE PROCESEN.
+--   Pandoc → LEE -M gb-estilo-cita (LA PALABRA DEL LOCATOR IMPLÍCITO) Y
+--           RECORRE EL DOCUMENTO CON Cite Y Note. LOS DOS SON LOCALES: SI
+--           FUERAN GLOBALES, PANDOC LOS CORRERÍA ANTES QUE Pandoc, CON LA
+--           PALABRA TODAVÍA SIN LEER (LOS INLINES VAN ANTES QUE EL DOCUMENTO).
 -- =====================================================
 
 -- =====================================================
@@ -85,6 +89,15 @@ end
 -- DEVUELVE UNA NUEVA LISTA DE INLINES.
 -- IDÉNTICA A LA VERSIÓN JATS: LA NORMALIZACIÓN ES INDEPENDIENTE
 -- DEL TARGET DE SALIDA.
+-- LA PALABRA DEL LOCATOR IMPLÍCITO, SEGÚN EL ESTILO DEL LIBRO. VERONA USA
+-- «pág.» Y «págs.», LAS ABREVIATURAS DE spanish.lbx DE biblatex; LOS DEMÁS
+-- ESTILOS SIGUEN CON «p.» Y «pp.» (DECISIÓN DE ALBERTO, 27/12/2026). EL
+-- FILTRO ESCRIBE LA PALABRA EN EL CANÓNICO, ASÍ QUE biblatex RECIBE UNA
+-- POSTNOTA QUE NO ES UN NÚMERO Y NO LE ANTEPONE LA SUYA: LA DEL ESTILO NO
+-- LLEGA SOLA. LA FIJA Pandoc, AL FINAL DEL ARCHIVO
+local locator_singular = "p."
+local locator_plural = "pp."
+
 local function normalizar_inlines_sufijo(inlines)
   if not inlines or #inlines == 0 then return inlines end
   -- COPIA MUTABLE
@@ -189,7 +202,7 @@ local function normalizar_inlines_sufijo(inlines)
         break
       end
     end
-    local prefijo_pp = tiene_rango and "pp." or "p."
+    local prefijo_pp = tiene_rango and locator_plural or locator_singular
     -- EL PREFIJO VA PEGADO AL NÚMERO CON UN ESPACIO DURO, EN EL MISMO Str:
     -- CON UN Space, «p. 22» PODÍA PARTIRSE AL FIN DE LÍNEA (SC-68)
     lista[1] = pandoc.Str(prefijo_pp .. '\u{00A0}' .. lista[1].text)
@@ -266,7 +279,7 @@ local function es_referencia(clave)
   return false
 end
 
-function Cite(el)
+local function Cite(el)
   local result = {}
   local referencias = 0
 
@@ -397,7 +410,7 @@ end
 -- ESO VA EL NOMBRE (ast, dag…) Y NO EL SIGNO (GV-191).
 local MARCA_SIMBOLO = '^<%?gb%-nota%-simbolo (%w+)%?>$'
 
-function Note(el)
+local function Note(el)
   local label = ''
   local primero = el.content[1]
   if primero and (primero.t == 'Para' or primero.t == 'Plain')
@@ -412,4 +425,23 @@ function Note(el)
   local content = pandoc.write(pandoc.Pandoc(el.content), 'docbook5')
   content = content:gsub("^%s+", ""):gsub("%s+$", "")
   return pandoc.RawInline('docbook', '<footnote' .. label .. '>' .. content .. '</footnote>')
+end
+
+-- =====================================================
+-- FUNCIÓN Pandoc: EL ESTILO DEL LIBRO Y EL RECORRIDO
+-- =====================================================
+-- -M gb-estilo-cita LO PASA generar_canonicos_capitulos.sh DESDE EL info DE
+-- LA PIEZA (verona-modern, apa…). SIN ÉL (vista_cuadro.sh), «p.» Y «pp.».
+-- EL RECORRIDO ES DE ABAJO HACIA ARRIBA, COMO EL FILTRO IMPLÍCITO DE ANTES:
+-- LAS CITAS DE UNA NOTA PASAN POR Cite ANTES DE QUE Note LA SERIALICE
+function Pandoc(doc)
+  local estilo = ''
+  if doc.meta['gb-estilo-cita'] then
+    estilo = pandoc.utils.stringify(doc.meta['gb-estilo-cita'])
+  end
+  if estilo:match('^verona') then
+    locator_singular = "pág."
+    locator_plural = "págs."
+  end
+  return doc:walk({ Cite = Cite, Note = Note })
 end
