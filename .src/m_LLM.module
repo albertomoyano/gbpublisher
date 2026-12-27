@@ -272,9 +272,10 @@ End
 ' Función   : ProveedorParaFormatear
 ' Propósito : Proveedor con el que «Dar forma con IA» trabaja mientras no
 '             exista el combo único de la pestaña IA (SC-129, decisión de
-'             Alberto del 27/12/2026: el botón queda activo con el último
-'             proveedor usado). Es el último elegido en el modo FORMATEAR si
-'             sigue utilizable; si no, el primero utilizable del catálogo
+'             Alberto del 27/12/2026: el botón queda activo hasta el paso 4).
+'             Es el primero utilizable en el orden declarado de los .conf.
+'             Ya no mira el último elegido: sin cmbLLM nadie lo actualiza y
+'             quedaba congelado en la elección vieja (27/12)
 ' Parámetros: (ninguno)
 ' Retorna   : String — identificador del proveedor; vacío si no hay ninguno
 ' ============================================
@@ -285,20 +286,9 @@ Public Function ProveedorParaFormatear() As String
   Dim hProveedor As Settings
   Dim sArchivo As String
   Dim sId As String
-  Dim sUltimo As String
   Dim iOrden As Integer
 
-  ' --- 1. EL ÚLTIMO ELEGIDO, SI SIGUE UTILIZABLE ---
-  ' UNA CREDENCIAL BORRADA O UN .conf RETIRADO LO DEJAN AFUERA
-  sUltimo = LeerPreferencia(CLAVE_ULTIMO & MODO_FORMATEAR, "")
-  If sUltimo <> "" Then
-    hProveedor = ObtenerProveedor(sUltimo)
-    If hProveedor Then
-      If ProveedorUtilizable(hProveedor, MODO_FORMATEAR) Then Return sUltimo
-    Endif
-  Endif
-
-  ' --- 2. SI NO, EL PRIMERO UTILIZABLE EN EL ORDEN DECLARADO ---
+  ' --- 1. EL PRIMERO UTILIZABLE EN EL ORDEN DECLARADO ---
   ' MISMO CRITERIO QUE LlenarCombo; UN ARCHIVO ILEGIBLE SE SALTEA EN SILENCIO:
   ' ESTO NO ABRE NINGUNA LISTA, SOLO ELIGE
   Try aArchivos = Dir(RutaLLM() &/ "proveedores", "*.conf", gb.File)
@@ -548,7 +538,9 @@ Public Function ArmarCuerpo(hProveedor As Settings, sPrompt As String, sReferenc
 
   ' LA TEMPERATURA VA SOLO SI EL .conf LA DECLARA: LOS MODELOS DE
   ' RAZONAMIENTO DE OpenAI NO LA ADMITEN Y SU .conf LA DEJA AFUERA (27/12)
-  sTemperatura = Trim(hProveedor["Proveedor/Temperatura", ""])
+  ' CStr OBLIGATORIO: Settings DEVUELVE Integer PARA Temperatura=0 Y Trim
+  ' NO CONVIERTE UN Variant NUMÉRICO (PROBADO CON gbs3, 27/12)
+  sTemperatura = Trim(CStr(hProveedor["Proveedor/Temperatura", ""]))
   If sTemperatura <> "" Then
     fTemperatura = 0
     Try fTemperatura = CFloat(sTemperatura)
