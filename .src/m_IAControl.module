@@ -1,0 +1,816 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo    : m_IAControl
+' Propósito : El control de la IA que la editorial fija en FSysAdmin (SC-129,
+'             paso 2, decidido por Alberto el 27/12/2026):
+'             - LOS MODELOS habilitados, con sus precios (llm_modelos)
+'             - EL CONSUMO de cada consulta, con su costo fijo (llm_consumo)
+'             - EL SALDO de cada proveedor, prepago o mensual (llm_saldo,
+'               esquema 2.17.0; decidido por Alberto el 27/12/2026): frena las
+'               consultas pagas de ese proveedor al llegar al 100 % o al
+'               vencer, y avisa desde el porcentaje fijado. Reemplaza al tope
+'               mensual único de la 2.16.0 (llm_presupuesto), que ya no se usa
+'             - EL PROMPT de cada tarea, uno para toda la editorial
+'               (llm_prompts); sin fila vale el original del paquete
+'             - LA DECLARACIÓN de facturación de cada clave remota
+'               (api_facturacion)
+'             Tablas del esquema 2.16.0. Los precios son USD por millón de
+'             tokens y el costo se calcula al registrar: un precio nuevo no
+'             reescribe el pasado.
+' Conexión  : LA DE FSysAdmin SI LA FIJÓ CON EstablecerConexion; SI NO,
+'             m_ConexionBD.mConn (MISMO PATRÓN QUE m_ApiCredenciales).
+' Dependencias: m_ConexionBD, m_InicioCierre.
+' ==============================================================================
+
+' --- ESTADOS DEL SALDO DE UN PROVEEDOR ---
+Public Const PRESUPUESTO_SIN_CARGAR As Integer = 0
+Public Const PRESUPUESTO_DISPONIBLE As Integer = 1
+Public Const PRESUPUESTO_EN_AVISO As Integer = 2
+Public Const PRESUPUESTO_AGOTADO As Integer = 3
+
+' --- TIPOS DE SALDO, COMO LOS GUARDA EL ENUM DE llm_saldo ---
+Public Const SALDO_PREPAGO As String = "prepago"
+Public Const SALDO_MENSUAL As String = "mensual"
+
+' --- CONEXIÓN ADMINISTRATIVA, CUANDO LA FIJA FSysAdmin ---
+Private $hConexionAdmin As Connection
+
+' --- ÚLTIMO ERROR: CANAL DE SALIDA DE LAS FUNCIONES QUE FALLAN (GV-24) ---
+Private $sUltimoError As String
+
+' ============================================
+' Función   : EstablecerConexion
+' Propósito : Fija la conexión que usa FSysAdmin, que puede ser la del
+'             servidor y no la de la sesión
+' Parámetros: hConn As Connection — conexión abierta
+' Retorna   : nada
+' ============================================
+Public Sub EstablecerConexion(hConn As Connection)
+
+  $hConexionAdmin = hConn
+
+End
+
+' ============================================
+' Función   : LiberarConexion
+' Propósito : Suelta la conexión de FSysAdmin al cerrarlo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub LiberarConexion()
+
+  $hConexionAdmin = Null
+
+End
+
+' ============================================
+' Función   : UltimoError
+' Propósito : Motivo del último fallo de una función del módulo
+' Parámetros: ninguno
+' Retorna   : String — el motivo, vacío si no hubo fallo
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Conexion
+' Propósito : La conexión activa: la de FSysAdmin o la de la sesión
+' Parámetros: ninguno
+' Retorna   : Connection — abierta, o Null si no hay ninguna
+' ============================================
+Private Function Conexion() As Connection
+
+  If $hConexionAdmin Then
+    If $hConexionAdmin.Opened Then Return $hConexionAdmin
+  Endif
+  If m_ConexionBD.mConn Then
+    If m_ConexionBD.mConn.Opened Then Return m_ConexionBD.mConn
+  Endif
+
+  Return Null
+
+End
+
+' ============================================
+' Función   : LeerNumero
+' Propósito : Convierte lo que escribe una persona en un número: acepta coma
+'             o punto decimal, porque en es_AR se escribe con coma
+' Parámetros: sTexto As String — el texto del campo
+' Retorna   : Variant — Float, Null si está vacío, o el texto sin tocar si no
+'             es un número (el que llama lo detecta con TypeOf)
+' ============================================
+Public Function LeerNumero(sTexto As String) As Variant
+
+  Dim sLimpio As String
+  Dim fValor As Float
+
+  ' --- 1. VACÍO = SIN DATO ---
+  sLimpio = Trim(sTexto)
+  If sLimpio = "" Then Return Null
+
+  ' --- 2. CONVERSIÓN CON PUNTO DECIMAL ---
+  ' CFloat LEE EL PUNTO EN CUALQUIER LOCALE (PROBADO CON es_AR, 27/12)
+  sLimpio = Replace(sLimpio, ",", ".")
+  Try fValor = CFloat(sLimpio)
+  If Error Then Return sTexto
+
+  Return fValor
+
+End
+
+' ============================================
+' Función   : NumeroComoTexto
+' Propósito : Un número de la base para mostrarlo en un campo, con coma
+'             decimal como se escribe acá y al menos dos decimales (1,00 ·
+'             0,05 · 0,0375); vacío si es NULL
+' Parámetros: vValor As Variant — lo que devolvió la base
+' Retorna   : String — el número con coma, o vacío
+' ============================================
+Public Function NumeroComoTexto(vValor As Variant) As String
+
+  If IsNull(vValor) Then Return ""
+  ' Format USA EL LOCALE DEL SISTEMA: EN es_AR SALE CON COMA. HASTA CUATRO
+  ' DECIMALES, LOS QUE GUARDA DECIMAL(10,4) (PROBADO CON es_AR, 27/12)
+  Return Format(CFloat(vValor), "0.00##")
+
+End
+
+' ============================================
+' Función   : ListarModelos
+' Propósito : Todos los modelos declarados, para la grilla de FSysAdmin. Los
+'             DECIMAL llegan como texto desde gb.db.mysql: se piden como
+'             DOUBLE para que lleguen como Float (PROBADO, 27/12)
+' Parámetros: ninguno
+' Retorna   : Result — los modelos, o Null si falló
+' ============================================
+Public Function ListarModelos() As Result
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  ' --- 1. CONEXIÓN ---
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return Null
+  Endif
+
+  ' --- 2. CONSULTA ---
+  Try rDatos = hConn.Exec("SELECT id, proveedor, modelo, nombre, es_local, " &
+    "CAST(precio_entrada AS DOUBLE) AS precio_entrada, " &
+    "CAST(precio_cache_lectura AS DOUBLE) AS precio_cache_lectura, " &
+    "CAST(precio_cache_escritura AS DOUBLE) AS precio_cache_escritura, " &
+    "CAST(precio_salida AS DOUBLE) AS precio_salida, " &
+    "precio_verificado, activo, orden FROM llm_modelos ORDER BY orden, nombre")
+  If Error Then
+    $sUltimoError = "No se pudieron leer los modelos: " & Error.Text
+    Return Null
+  Endif
+
+  Return rDatos
+
+End
+
+' ============================================
+' Función   : ModeloActivoDeProveedor
+' Propósito : El modelo activo de un proveedor con el que se trabaja: el de
+'             menor orden. Hasta el combo del paso 4, es el que FSysAdmin
+'             pone primero para ese proveedor
+' Parámetros: sProveedor As String — nombre del .conf, sin extensión
+' Retorna   : Result — una fila disponible, o Null si no hay ninguno
+' ============================================
+Public Function ModeloActivoDeProveedor(sProveedor As String) As Result
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  ' --- 1. CONEXIÓN ---
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return Null
+  Endif
+
+  ' --- 2. CONSULTA: SOLO LOS ACTIVOS ---
+  Try rDatos = hConn.Exec("SELECT id, proveedor, modelo, nombre, es_local, " &
+    "CAST(precio_entrada AS DOUBLE) AS precio_entrada, " &
+    "CAST(precio_cache_lectura AS DOUBLE) AS precio_cache_lectura, " &
+    "CAST(precio_cache_escritura AS DOUBLE) AS precio_cache_escritura, " &
+    "CAST(precio_salida AS DOUBLE) AS precio_salida, orden " &
+    "FROM llm_modelos WHERE proveedor = &1 AND activo = 1 ORDER BY orden, id LIMIT 1", sProveedor)
+  If Error Then
+    $sUltimoError = "No se pudieron leer los modelos: " & Error.Text
+    Return Null
+  Endif
+  If Not rDatos.Available Then Return Null
+
+  Return rDatos
+
+End
+
+' ============================================
+' Función   : GuardarModelo
+' Propósito : Da de alta (iId = 0) o actualiza un modelo. Los CHECK de la
+'             tabla exigen precios y fecha a un modelo remoto
+' Parámetros: iId As Integer — 0 para un alta
+'             sProveedor, sModelo, sNombre As String — identificación
+'             bLocal As Boolean — modelo local (sin costo)
+'             vEntrada, vCacheLectura, vCacheEscritura, vSalida As Variant —
+'               precios en USD por millón; Null = sin dato
+'             vVerificado As Variant — Date de la verificación, o Null
+'             bActivo As Boolean — se ofrece o no
+'             iOrden As Integer — orden en la lista
+' Retorna   : Integer — el id guardado, 0 si falló (ver UltimoError)
+' ============================================
+Public Function GuardarModelo(iId As Integer, sProveedor As String, sModelo As String, sNombre As String, bLocal As Boolean, vEntrada As Variant, vCacheLectura As Variant, vCacheEscritura As Variant, vSalida As Variant, vVerificado As Variant, bActivo As Boolean, iOrden As Integer) As Integer
+
+  Dim hConn As Connection
+  Dim rId As Result
+
+  ' --- 1. CONEXIÓN ---
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return 0
+  Endif
+
+  ' --- 2. ALTA O CAMBIO ---
+  If iId = 0 Then
+    Try hConn.Exec("INSERT INTO llm_modelos (proveedor, modelo, nombre, es_local, precio_entrada, precio_cache_lectura, " &
+      "precio_cache_escritura, precio_salida, precio_verificado, activo, orden) VALUES (&1, &2, &3, &4, &5, &6, &7, &8, &9, &{10}, &{11})",
+      sProveedor, sModelo, sNombre, If(bLocal, 1, 0), vEntrada, vCacheLectura, vCacheEscritura, vSalida, vVerificado, If(bActivo, 1, 0), iOrden)
+  Else
+    Try hConn.Exec("UPDATE llm_modelos SET proveedor = &1, modelo = &2, nombre = &3, es_local = &4, precio_entrada = &5, " &
+      "precio_cache_lectura = &6, precio_cache_escritura = &7, precio_salida = &8, precio_verificado = &9, activo = &{10}, " &
+      "orden = &{11} WHERE id = &{12}",
+      sProveedor, sModelo, sNombre, If(bLocal, 1, 0), vEntrada, vCacheLectura, vCacheEscritura, vSalida, vVerificado, If(bActivo, 1, 0), iOrden, iId)
+  Endif
+  If Error Then
+    $sUltimoError = "No se pudo guardar el modelo: " & Error.Text
+    Return 0
+  Endif
+
+  ' --- 3. EL ID DEL ALTA ---
+  If iId <> 0 Then Return iId
+  Try rId = hConn.Exec("SELECT id FROM llm_modelos WHERE proveedor = &1 AND modelo = &2", sProveedor, sModelo)
+  If Error Or If Not rId.Available Then Return 0
+
+  Return rId!id
+
+End
+
+' ============================================
+' Función   : BorrarModelo
+' Propósito : Borra un modelo declarado. El gasto registrado no se pierde:
+'             llm_consumo guarda proveedor y modelo como texto
+' Parámetros: iId As Integer — el modelo
+' Retorna   : Boolean — True si se borró
+' ============================================
+Public Function BorrarModelo(iId As Integer) As Boolean
+
+  Dim hConn As Connection
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return False
+  Endif
+
+  Try hConn.Exec("DELETE FROM llm_modelos WHERE id = &1", iId)
+  If Error Then
+    $sUltimoError = "No se pudo borrar el modelo: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : CostoConsulta
+' Propósito : Costo en USD de una consulta con los precios de un modelo. La
+'             entrada total incluye la caché: lo leído y lo escrito en caché
+'             se cobran con su propio precio EN LUGAR del de entrada, y un
+'             precio de caché vacío vale como el de entrada (lo prudente).
+'             Lo medido con OpenAI el 27/12 (llm-uso.log) confirma que
+'             cached_tokens y cache_write_tokens están dentro de prompt_tokens
+' Parámetros: rModelo As Result — fila de ModeloActivoDeProveedor
+'             iEntrada, iCacheLectura, iCacheEscritura, iSalida As Integer —
+'               tokens informados por el proveedor
+' Retorna   : Float — el costo; 0 para un modelo local
+' ============================================
+Public Function CostoConsulta(rModelo As Result, iEntrada As Integer, iCacheLectura As Integer, iCacheEscritura As Integer, iSalida As Integer) As Float
+
+  Dim fEntrada As Float
+  Dim fLectura As Float
+  Dim fEscritura As Float
+  Dim fSalida As Float
+  Dim iComun As Integer
+
+  ' --- 1. UN MODELO LOCAL NO CUESTA ---
+  If rModelo!es_local Then Return 0
+
+  ' --- 2. PRECIOS, CON EL DE ENTRADA EN LUGAR DE LOS DE CACHÉ VACÍOS ---
+  fEntrada = If(IsNull(rModelo!precio_entrada), 0, rModelo!precio_entrada)
+  fSalida = If(IsNull(rModelo!precio_salida), 0, rModelo!precio_salida)
+  fLectura = If(IsNull(rModelo!precio_cache_lectura), fEntrada, rModelo!precio_cache_lectura)
+  fEscritura = If(IsNull(rModelo!precio_cache_escritura), fEntrada, rModelo!precio_cache_escritura)
+
+  ' --- 3. LA ENTRADA COMÚN ES LO QUE NO PASÓ POR LA CACHÉ ---
+  iComun = Max(0, iEntrada - iCacheLectura - iCacheEscritura)
+
+  Return (iComun * fEntrada + iCacheLectura * fLectura + iCacheEscritura * fEscritura + iSalida * fSalida) / 1000000
+
+End
+
+' ============================================
+' Función   : RegistrarConsumo
+' Propósito : Anota una consulta en llm_consumo con su costo ya calculado.
+'             Un fallo no interrumpe a la persona: la respuesta ya llegó y
+'             se muestra igual; queda en Debug
+' Parámetros: sProveedor, sModelo, sTarea As String — qué se consultó
+'             iEntrada, iCacheLectura, iCacheEscritura, iSalida,
+'               iRazonamiento As Integer — tokens informados
+'             fCosto As Float — el costo calculado con CostoConsulta
+' Retorna   : nada
+' ============================================
+Public Sub RegistrarConsumo(sProveedor As String, sModelo As String, sTarea As String, iEntrada As Integer, iCacheLectura As Integer, iCacheEscritura As Integer, iSalida As Integer, iRazonamiento As Integer, fCosto As Float)
+
+  Dim hConn As Connection
+  Dim vUsuario As Variant
+  Dim vProyecto As Variant
+
+  ' --- 1. CONEXIÓN ---
+  hConn = Conexion()
+  If Not hConn Then Return
+
+  ' --- 2. QUIÉN Y DÓNDE; 0 = SIN DATO, VA COMO NULL POR LAS CLAVES FORÁNEAS ---
+  vUsuario = If(m_InicioCierre.IdUsuarioEnCurso > 0, m_InicioCierre.IdUsuarioEnCurso, Null)
+  vProyecto = If(m_InicioCierre.IdProyectoEnCurso > 0, m_InicioCierre.IdProyectoEnCurso, Null)
+
+  ' --- 3. ALTA ---
+  Try hConn.Exec("INSERT INTO llm_consumo (id_usuario, id_proyecto, proveedor, modelo, tarea, tokens_entrada, " &
+    "tokens_cache_lectura, tokens_cache_escritura, tokens_salida, tokens_razonamiento, costo_usd) " &
+    "VALUES (&1, &2, &3, &4, &5, &6, &7, &8, &9, &{10}, &{11})",
+    vUsuario, vProyecto, sProveedor, sModelo, sTarea, iEntrada, iCacheLectura, iCacheEscritura, iSalida, iRazonamiento, fCosto)
+  If Error Then Debug "NO SE PUDO REGISTRAR EL CONSUMO: "; Error.Text
+
+End
+
+' ============================================
+' Función   : ListarSaldos
+' Propósito : Todos los saldos cargados, para la grilla de FSysAdmin
+' Parámetros: ninguno
+' Retorna   : Result — los saldos (monto_usd como Float), o Null si falló
+' ============================================
+Public Function ListarSaldos() As Result
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return Null
+  Endif
+
+  ' LOS DECIMAL LLEGAN COMO TEXTO DESDE gb.db.mysql: SE PIDEN COMO DOUBLE
+  Try rDatos = hConn.Exec("SELECT proveedor, tipo, CAST(monto_usd AS DOUBLE) AS monto_usd, desde, vence, aviso_porcentaje, " &
+    "modificado_por, modificado_el FROM llm_saldo ORDER BY proveedor")
+  If Error Then
+    $sUltimoError = "No se pudieron leer los saldos: " & Error.Text
+    Return Null
+  Endif
+
+  Return rDatos
+
+End
+
+' ============================================
+' Función   : LeerSaldo
+' Propósito : El saldo de un proveedor
+' Parámetros: sProveedor As String — nombre del .conf, sin extensión
+' Retorna   : Result — la fila disponible, o Null si no tiene saldo cargado
+' ============================================
+Public Function LeerSaldo(sProveedor As String) As Result
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return Null
+  Endif
+
+  Try rDatos = hConn.Exec("SELECT proveedor, tipo, CAST(monto_usd AS DOUBLE) AS monto_usd, desde, vence, aviso_porcentaje " &
+    "FROM llm_saldo WHERE proveedor = &1", sProveedor)
+  If Error Then
+    $sUltimoError = "No se pudo leer el saldo: " & Error.Text
+    Return Null
+  Endif
+  If Not rDatos.Available Then Return Null
+
+  Return rDatos
+
+End
+
+' ============================================
+' Función   : GuardarSaldo
+' Propósito : Carga o cambia el saldo de un proveedor
+' Parámetros: sProveedor As String — nombre del .conf
+'             sTipo As String — SALDO_PREPAGO o SALDO_MENSUAL
+'             fMonto As Float — USD cargados (prepago) o tope del mes (mensual)
+'             dDesde As Date — prepago: desde cuándo se cuenta el gasto
+'             vVence As Variant — prepago: Date del último día; Null = no vence
+'             iAviso As Integer — porcentaje del aviso, de 1 a 99
+'             sQuien As String — el administrador
+' Retorna   : Boolean — True si se guardó
+' ============================================
+Public Function GuardarSaldo(sProveedor As String, sTipo As String, fMonto As Float, dDesde As Date, vVence As Variant, iAviso As Integer, sQuien As String) As Boolean
+
+  Dim hConn As Connection
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return False
+  Endif
+
+  ' UN SALDO MENSUAL NO VENCE: EL CHECK chk_llm_saldo_vence LO EXIGE
+  If sTipo = SALDO_MENSUAL Then vVence = Null
+  Try hConn.Exec("INSERT INTO llm_saldo (proveedor, tipo, monto_usd, desde, vence, aviso_porcentaje, modificado_por, modificado_el) " &
+    "VALUES (&1, &2, &3, &4, &5, &6, &7, NOW()) ON DUPLICATE KEY UPDATE tipo = VALUES(tipo), monto_usd = VALUES(monto_usd), " &
+    "desde = VALUES(desde), vence = VALUES(vence), aviso_porcentaje = VALUES(aviso_porcentaje), " &
+    "modificado_por = VALUES(modificado_por), modificado_el = NOW()",
+    sProveedor, sTipo, fMonto, dDesde, vVence, iAviso, sQuien)
+  If Error Then
+    $sUltimoError = "No se pudo guardar el saldo: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : AjustarSaldo
+' Propósito : Copia el saldo real del panel del proveedor: queda como una
+'             carga nueva desde este momento, con el mismo vencimiento. Lo
+'             que cuenta la aplicación es una estimación y se corrige así
+' Parámetros: sProveedor As String — nombre del .conf (saldo prepago)
+'             fReal As Float — el saldo que muestra el proveedor, en USD
+'             sQuien As String — el administrador
+' Retorna   : Boolean — True si se ajustó
+' ============================================
+Public Function AjustarSaldo(sProveedor As String, fReal As Float, sQuien As String) As Boolean
+
+  Dim hConn As Connection
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return False
+  Endif
+
+  ' desde = NOW() DEL SERVIDOR: EL GASTO QUE CUENTA ES EL QUE SIGUE AL AJUSTE
+  Try hConn.Exec("UPDATE llm_saldo SET monto_usd = &1, desde = NOW(), modificado_por = &2, modificado_el = NOW() " &
+    "WHERE proveedor = &3 AND tipo = 'prepago'", fReal, sQuien, sProveedor)
+  If Error Then
+    $sUltimoError = "No se pudo ajustar el saldo: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : BorrarSaldo
+' Propósito : Borra el saldo de un proveedor: sus consultas pagas quedan
+'             frenadas hasta cargar otro. El gasto registrado no se toca
+' Parámetros: sProveedor As String — nombre del .conf
+' Retorna   : Boolean — True si se borró
+' ============================================
+Public Function BorrarSaldo(sProveedor As String) As Boolean
+
+  Dim hConn As Connection
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return False
+  Endif
+
+  Try hConn.Exec("DELETE FROM llm_saldo WHERE proveedor = &1", sProveedor)
+  If Error Then
+    $sUltimoError = "No se pudo borrar el saldo: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : GastoDelSaldo
+' Propósito : Lo gastado contra el saldo de un proveedor: desde la carga si
+'             es prepago, desde el primer día del mes si es mensual. Con el
+'             reloj del servidor, para que todos los equipos corten igual
+' Parámetros: rSaldo As Result — fila de LeerSaldo o ListarSaldos
+' Retorna   : Float — USD; 0 si no se pudo leer
+' ============================================
+Public Function GastoDelSaldo(rSaldo As Result) As Float
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  ' --- 1. CONEXIÓN ---
+  hConn = Conexion()
+  If Not hConn Then Return 0
+
+  ' --- 2. SUMA SEGÚN EL TIPO ---
+  ' PREPAGO: ESTRICTAMENTE DESPUÉS DE desde, PARA QUE UNA CONSULTA DEL MISMO
+  ' SEGUNDO QUE UN «Ajustar saldo» NO SE CUENTE DOS VECES (YA ESTÁ EN EL SALDO
+  ' REAL QUE SE COPIÓ)
+  If rSaldo!tipo = SALDO_PREPAGO Then
+    Try rDatos = hConn.Exec("SELECT CAST(COALESCE(SUM(costo_usd), 0) AS DOUBLE) AS gasto FROM llm_consumo " &
+      "WHERE proveedor = &1 AND fecha > &2", rSaldo!proveedor, rSaldo!desde)
+  Else
+    Try rDatos = hConn.Exec("SELECT CAST(COALESCE(SUM(costo_usd), 0) AS DOUBLE) AS gasto FROM llm_consumo " &
+      "WHERE proveedor = &1 AND fecha >= DATE_FORMAT(NOW(), '%Y-%m-01')", rSaldo!proveedor)
+  Endif
+  If Error Or If Not rDatos.Available Then Return 0
+
+  Return rDatos!gasto
+
+End
+
+' ============================================
+' Función   : SaldoVencido
+' Propósito : Si un saldo prepago ya pasó su último día, con la fecha del
+'             servidor
+' Parámetros: rSaldo As Result — fila de LeerSaldo o ListarSaldos
+' Retorna   : Boolean — True si venció
+' ============================================
+Public Function SaldoVencido(rSaldo As Result) As Boolean
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  If rSaldo!tipo <> SALDO_PREPAGO Or If IsNull(rSaldo!vence) Then Return False
+  hConn = Conexion()
+  If Not hConn Then Return False
+
+  Try rDatos = hConn.Exec("SELECT CURDATE() > &1 AS vencido", rSaldo!vence)
+  If Error Or If Not rDatos.Available Then Return False
+
+  Return rDatos!vencido
+
+End
+
+' ============================================
+' Función   : EstadoSaldo
+' Propósito : Dónde está el gasto de un proveedor respecto de su saldo. Sin
+'             saldo cargado no se consulta nada pago a ese proveedor: es la
+'             regla de la editorial (nada sin control de gasto, SC-129)
+' Parámetros: sProveedor As String — nombre del .conf
+' Retorna   : Integer — una de las constantes PRESUPUESTO_*; el texto para
+'             la persona queda en UltimoError
+' ============================================
+Public Function EstadoSaldo(sProveedor As String) As Integer
+
+  Dim rSaldo As Result
+  Dim fGasto As Float
+  Dim fMonto As Float
+  Dim sCierre As String
+
+  ' --- 1. SALDO CARGADO ---
+  rSaldo = LeerSaldo(sProveedor)
+  If Not rSaldo Then
+    If $sUltimoError = "" Then $sUltimoError = "No hay un saldo cargado para «" & sProveedor & "». Lo carga el administrador en el panel de administración, pestaña «IA»."
+    Return PRESUPUESTO_SIN_CARGAR
+  Endif
+
+  ' --- 2. VENCIMIENTO DEL PREPAGO ---
+  If SaldoVencido(rSaldo) Then
+    $sUltimoError = "El saldo de «" & sProveedor & "» venció el " & Format(rSaldo!vence, "dd/mm/yyyy") & ". El administrador puede cargar uno nuevo en el panel de administración, pestaña «IA». Los modelos locales siguen disponibles."
+    Return PRESUPUESTO_AGOTADO
+  Endif
+
+  ' --- 3. COMPARACIÓN CON LO GASTADO ---
+  fMonto = rSaldo!monto_usd
+  fGasto = GastoDelSaldo(rSaldo)
+  sCierre = If(rSaldo!tipo = SALDO_MENSUAL, " este mes", "")
+  If fGasto >= fMonto Then
+    $sUltimoError = "Se agotó el saldo de «" & sProveedor & "»" & sCierre & ": USD " & Format(fGasto, "0.00") & " de " & Format(fMonto, "0.00") & "."
+    If rSaldo!tipo = SALDO_MENSUAL Then
+      $sUltimoError &= " Las consultas vuelven el mes que viene, o antes si el administrador sube el tope."
+    Else
+      $sUltimoError &= " Hace falta una recarga, cargada también en el panel de administración."
+    Endif
+    $sUltimoError &= " Los modelos locales siguen disponibles."
+    Return PRESUPUESTO_AGOTADO
+  Endif
+  If fGasto >= fMonto * rSaldo!aviso_porcentaje / 100 Then
+    $sUltimoError = "Atención: el saldo de «" & sProveedor & "» va en USD " & Format(fGasto, "0.00") & " de " & Format(fMonto, "0.00") & sCierre & "."
+    Return PRESUPUESTO_EN_AVISO
+  Endif
+
+  $sUltimoError = ""
+  Return PRESUPUESTO_DISPONIBLE
+
+End
+
+' ============================================
+' Función   : PromptEditado
+' Propósito : Quién cambió el prompt de una tarea, y cuándo
+' Parámetros: sTarea As String — la tarea
+' Retorna   : String — «usuario, fecha»; vacío si vale el original
+' ============================================
+Public Function PromptEditado(sTarea As String) As String
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  hConn = Conexion()
+  If Not hConn Then Return ""
+
+  Try rDatos = hConn.Exec("SELECT modificado_por, modificado_el FROM llm_prompts WHERE tarea = &1", sTarea)
+  If Error Or If Not rDatos.Available Then Return ""
+
+  Return If(IsNull(rDatos!modificado_por), "", rDatos!modificado_por) & ", " & If(IsNull(rDatos!modificado_el), "", Format(rDatos!modificado_el, "dd/mm/yyyy"))
+
+End
+
+' ============================================
+' Función   : PromptDeTarea
+' Propósito : El prompt de una tarea editado por la editorial
+' Parámetros: sTarea As String — la tarea (hoy: m_LLM.MODO_FORMATEAR)
+' Retorna   : String — el texto; vacío si no hay fila: entonces vale el
+'             original del paquete
+' ============================================
+Public Function PromptDeTarea(sTarea As String) As String
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  hConn = Conexion()
+  If Not hConn Then Return ""
+
+  Try rDatos = hConn.Exec("SELECT texto FROM llm_prompts WHERE tarea = &1", sTarea)
+  If Error Or If Not rDatos.Available Then Return ""
+
+  Return rDatos!texto
+
+End
+
+' ============================================
+' Función   : GuardarPrompt
+' Propósito : Guarda el prompt de una tarea para toda la editorial
+' Parámetros: sTarea As String — la tarea
+'             sTexto As String — el prompt
+'             sQuien As String — el administrador
+' Retorna   : Boolean — True si se guardó
+' ============================================
+Public Function GuardarPrompt(sTarea As String, sTexto As String, sQuien As String) As Boolean
+
+  Dim hConn As Connection
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return False
+  Endif
+
+  Try hConn.Exec("INSERT INTO llm_prompts (tarea, texto, modificado_por, modificado_el) VALUES (&1, &2, &3, NOW()) " &
+    "ON DUPLICATE KEY UPDATE texto = VALUES(texto), modificado_por = VALUES(modificado_por), modificado_el = NOW()",
+    sTarea, sTexto, sQuien)
+  If Error Then
+    $sUltimoError = "No se pudo guardar el prompt: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : RestaurarPrompt
+' Propósito : Vuelve al original del paquete borrando la fila de la tarea
+' Parámetros: sTarea As String — la tarea
+' Retorna   : Boolean — True si se restauró
+' ============================================
+Public Function RestaurarPrompt(sTarea As String) As Boolean
+
+  Dim hConn As Connection
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return False
+  Endif
+
+  Try hConn.Exec("DELETE FROM llm_prompts WHERE tarea = &1", sTarea)
+  If Error Then
+    $sUltimoError = "No se pudo restaurar el prompt: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : FacturacionDeclarada
+' Propósito : Quién declaró, y cuándo, que una clave tiene facturación
+'             activa y tope de gasto en el proveedor
+' Parámetros: iIdCredencial As Integer — la clave en api_credenciales
+' Retorna   : String — «usuario, fecha»; vacío si no está declarada
+' ============================================
+Public Function FacturacionDeclarada(iIdCredencial As Integer) As String
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  hConn = Conexion()
+  If Not hConn Then Return ""
+
+  Try rDatos = hConn.Exec("SELECT declarado_por, declarado_el FROM api_facturacion WHERE id_credencial = &1", iIdCredencial)
+  If Error Or If Not rDatos.Available Then Return ""
+
+  Return rDatos!declarado_por & ", " & Format(rDatos!declarado_el, "dd/mm/yyyy")
+
+End
+
+' ============================================
+' Función   : FacturacionDeclaradaPorProveedor
+' Propósito : Lo mismo, buscando la clave activa por el nombre del proveedor
+'             (el campo Credencial del .conf)
+' Parámetros: sProveedor As String — nombre en api_credenciales
+' Retorna   : Boolean — True si la clave activa está declarada
+' ============================================
+Public Function FacturacionDeclaradaPorProveedor(sProveedor As String) As Boolean
+
+  Dim hConn As Connection
+  Dim rDatos As Result
+
+  hConn = Conexion()
+  If Not hConn Then Return False
+
+  Try rDatos = hConn.Exec("SELECT COUNT(*) AS n FROM api_facturacion f JOIN api_credenciales c ON c.id = f.id_credencial " &
+    "WHERE c.proveedor = &1 AND c.activo = 1", sProveedor)
+  If Error Or If Not rDatos.Available Then Return False
+
+  Return rDatos!n > 0
+
+End
+
+' ============================================
+' Función   : DeclararFacturacion
+' Propósito : Anota o retira la declaración de facturación de una clave
+' Parámetros: iIdCredencial As Integer — la clave
+'             bDeclarada As Boolean — True para anotarla, False para retirarla
+'             sQuien As String — el administrador
+' Retorna   : Boolean — True si se guardó
+' ============================================
+Public Function DeclararFacturacion(iIdCredencial As Integer, bDeclarada As Boolean, sQuien As String) As Boolean
+
+  Dim hConn As Connection
+
+  $sUltimoError = ""
+  hConn = Conexion()
+  If Not hConn Then
+    $sUltimoError = "No hay conexión con la base."
+    Return False
+  Endif
+
+  ' UNA DECLARACIÓN YA HECHA NO SE PISA: CONSERVA QUIÉN Y CUÁNDO LA HIZO
+  If bDeclarada Then
+    Try hConn.Exec("INSERT IGNORE INTO api_facturacion (id_credencial, declarado_por) VALUES (&1, &2)", iIdCredencial, sQuien)
+  Else
+    Try hConn.Exec("DELETE FROM api_facturacion WHERE id_credencial = &1", iIdCredencial)
+  Endif
+  If Error Then
+    $sUltimoError = "No se pudo guardar la declaración de facturación: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End

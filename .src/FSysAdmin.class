@@ -81,6 +81,19 @@ Private $iCreditoActual As Integer = -1
 ' DIÁLOGO FVocabularios ABIERTO DESDE «Editorial»: ES UN CATÁLOGO GLOBAL, NO
 ' DE LA EDITORIAL. LA LÓGICA SIGUE EN m_Vocabularios
 Private Const PESTANA_CATALOGOS As Integer = 8
+' «IA» (SC-129, PASO 2, ESQUEMAS 2.16.0 Y 2.17.0): LOS MODELOS HABILITADOS
+' CON SUS PRECIOS, EL SALDO DE CADA PROVEEDOR (PREPAGO O MENSUAL) Y EL PROMPT
+' DE CADA TAREA. LA LÓGICA ESTÁ EN m_IAControl
+Private Const PESTANA_IA As Integer = 9
+Private Const COLUMNAS_MODELOS As Integer = 8
+' --- MODELO EN EDICIÓN (0 = ALTA) Y LOS IDS DE LA GRILLA, FILA POR FILA ---
+Private $iIdModelo As Integer
+Private $aIdsModelos As New Integer[]
+Private Const COLUMNAS_SALDOS As Integer = 8
+Private Const COLUMNAS_PROMPTS As Integer = 2
+' --- LOS PROVEEDORES DE LA GRILLA DE SALDOS Y LAS TAREAS DE LA DE PROMPTS ---
+Private $aProveedoresSaldos As New String[]
+Private $aTareasPrompts As New String[]
 ' COLUMNAS DE LAS GRILLAS (GV-58: CONTEO FIJO)
 Private Const COLUMNAS_ROLES_CREDIT As Integer = 2
 Private Const COLUMNAS_NOMBRES_ROL As Integer = 2
@@ -159,6 +172,10 @@ Public Sub Form_Open()
   HBox3a.Visible = True
   HBox4a.Visible = True
   SplitterPDF.Layout = [1, 3]
+  ' EL SPRING OCUPA EL LUGAR DEL PANEL DE GESTIÓN, QUE TODAVÍA ESTÁ OCULTO, PARA
+  ' QUE PanelAdmin QUEDE ARRIBA Y NO CENTRADO (EL MISMO RECURSO QUE EN FMain)
+  SpringTemporal.Enabled = True
+  SpringTemporal.Visible = True
 
   txtAdministrador.SetFocus()
 
@@ -397,6 +414,9 @@ End
 Private Sub HabilitarABMUsuarios()
 
   ' --- 1. Mostrar panel y configurar botones ---
+  ' AL ENTRAR, EL PANEL DE GESTIÓN TOMA EL LUGAR DEL SPRING DE LA APERTURA
+  SpringTemporal.Enabled = False
+  SpringTemporal.Visible = False
   PanelAdminUsuarios.Visible = True
   btnCrearUsuario.Visible = True
   btnGuardarUsuario.Visible = False
@@ -414,6 +434,8 @@ Private Sub HabilitarABMUsuarios()
 
   ' --- 3. Inicializar módulo de APIs ---
   m_ApiCredenciales.EstablecerConexion(hConnServidor)
+  ' LA DECLARACIÓN DE FACTURACIÓN Y LA PESTAÑA «IA» VAN POR LA MISMA CONEXIÓN
+  m_IAControl.EstablecerConexion(hConnServidor)
   ConfigurarGridView()
   txtApiKey.Password = True
   CargarCredenciales()
@@ -744,6 +766,7 @@ Public Sub btnCerrar_Click()
 
   m_FormatosPDF.LiberarConexion()
   m_ApiCredenciales.LiberarConexion()
+  m_IAControl.LiberarConexion()
 
   ' If ANIDADOS: And NO CORTA, Y .Opened SOBRE Null FALLA (RC-GM-17)
   If hConnServidor Then
@@ -1162,7 +1185,7 @@ Private Sub AsegurarMes(sMes As String)
 
   ' --- 2. EL NODO ---
   AsegurarAnio(sAnio)
-  If Not tvwRespaldos.Exist("M" & sMes) Then tvwRespaldos.Add("M" & sMes, aNombres[CInt(Mid$(sMes, 3, 2)) - 1] & " " & sAnio, , "A" & sAnio)
+  If Not tvwRespaldos.Exist("M" & sMes) Then tvwRespaldos.Add("M" & sMes, aNombres[CInt(Mid$(sMes, 3, 2)) - 1] & " " & sAnio,, "A" & sAnio)
 
 End
 
@@ -1179,7 +1202,7 @@ Private Sub AgregarDia(sDia As String, sArchivo As String, sMiembro As String)
   ' UN DÍA PUEDE APARECER DOS VECES SI UNA ROTACIÓN SE CORTÓ ANTES DE BORRAR
   ' LOS SUELTOS: VALE EL PRIMERO (SON IGUALES; LA ROTACIÓN LO RESUELVE SOLA)
   If tvwRespaldos.Exist("D" & sDia) Then Return
-  tvwRespaldos.Add("D" & sDia, Right$(sDia, 2) & "/" & Mid$(sDia, 3, 2) & "/20" & Left$(sDia, 2), , "M" & Left$(sDia, 4))
+  tvwRespaldos.Add("D" & sDia, Right$(sDia, 2) & "/" & Mid$(sDia, 3, 2) & "/20" & Left$(sDia, 2),, "M" & Left$(sDia, 4))
   $cRespaldos["D" & sDia] = [sArchivo, sMiembro]
 
 End
@@ -1406,11 +1429,11 @@ Public Sub btnRestaurarBase_Click()
       "Se va a pedir la contraseña de administrador. Al terminar, se restaure o no, gbpublisher se cierra.",
       "Restaurar", "Cancelar") <> 1 Then Return
 
-  ' --- 4. SIN CONEXIONES ABIERTAS ---
-  CerrarConexionesParaRestaurar()
+    ' --- 4. SIN CONEXIONES ABIERTAS ---
+    CerrarConexionesParaRestaurar()
 
-  ' --- 5. LANZAMIENTO ---
-  LanzarRestauracion(False)
+    ' --- 5. LANZAMIENTO ---
+    LanzarRestauracion(False)
 
 End
 
@@ -1428,6 +1451,7 @@ Private Sub CerrarConexionesParaRestaurar()
   ' --- 1. LAS DE ESTE FORMULARIO ---
   m_FormatosPDF.LiberarConexion()
   m_ApiCredenciales.LiberarConexion()
+  m_IAControl.LiberarConexion()
   ' If ANIDADO: And NO CORTA, Y .Opened SOBRE Null FALLA (RC-GM-17)
   If hConnServidor Then
     If hConnServidor.Opened Then hConnServidor.Close()
@@ -1661,6 +1685,8 @@ Private Sub LimpiarFormulario()
   txtRegion.Text = ""
   txtComentarios.Text = ""
   ckbActivo.Value = True
+  ckbFacturacion.Value = False
+  lblFacturacion.Text = ""
   btnGuardarAPI.Enabled = True
   btnGuardarCambiosAPI.Enabled = False
   txtProveedor.SetFocus()
@@ -1676,6 +1702,7 @@ End
 Private Sub CargarCredencialEnFormulario(iId As Integer)
 
   Dim hResult As Result = m_ApiCredenciales.ObtenerCredencialPorId(iId)
+  Dim sDeclarada As String
 
   If hResult = Null Or Not hResult.Available Then
     Message.Error("No se pudo cargar la credencial seleccionada.")
@@ -1690,6 +1717,10 @@ Private Sub CargarCredencialEnFormulario(iId As Integer)
   txtRegion.Text = If(hResult!region, hResult!region, "")
   txtComentarios.Text = If(hResult!comentarios, hResult!comentarios, "")
   ckbActivo.Value = hResult!activo
+  ' LA DECLARACIÓN DE FACTURACIÓN: QUIÉN Y CUÁNDO (SC-129)
+  sDeclarada = m_IAControl.FacturacionDeclarada(hResult!id)
+  ckbFacturacion.Value = (sDeclarada <> "")
+  lblFacturacion.Text = If(sDeclarada <> "", "Declarada por " & sDeclarada, "")
   btnGuardarAPI.Enabled = False
   btnGuardarCambiosAPI.Enabled = True
 
@@ -1749,6 +1780,10 @@ Public Sub btnGuardarAPI_Click()
     Trim$(txtComentarios.Text))
 
   If iId > 0 Then
+    ' LA DECLARACIÓN VA APARTE (api_facturacion): SI FALLA, LA CLAVE YA QUEDÓ
+    If ckbFacturacion.Value Then
+      If Not m_IAControl.DeclararFacturacion(iId, True, sUsuarioActual) Then Message.Warning(m_IAControl.UltimoError())
+    Endif
     Message.Info("Credencial guardada correctamente con ID: " & Str$(iId))
     CargarCredenciales()
     LimpiarFormulario()
@@ -1789,6 +1824,8 @@ Public Sub btnGuardarCambiosAPI_Click()
   If m_ApiCredenciales.ActualizarAPI(iId, Trim$(txtProveedor.Text), Trim$(txtApiKey.Text),
       Trim$(txtIdentificador.Text), Trim$(txtRegion.Text),
       Trim$(txtComentarios.Text), ckbActivo.Value) Then
+    ' LA DECLARACIÓN SE ANOTA O SE RETIRA SEGÚN LA MARCA (SC-129)
+    If Not m_IAControl.DeclararFacturacion(iId, ckbFacturacion.Value, sUsuarioActual) Then Message.Warning(m_IAControl.UltimoError())
     Message.Info("Credencial actualizada correctamente.")
     CargarCredenciales()
     LimpiarFormulario()
@@ -3324,6 +3361,7 @@ Public Sub tsFSysAdmin_Click()
   If tsFSysAdmin.Index = PESTANA_NOTAS Then CargarNotasAdmin()
   If tsFSysAdmin.Index = PESTANA_EDITORIAL Then CargarPestanaEditorial()
   If tsFSysAdmin.Index = PESTANA_CATALOGOS Then CargarPestanaCatalogos()
+  If tsFSysAdmin.Index = PESTANA_IA Then CargarPestanaIA()
 
 End
 
@@ -5027,5 +5065,830 @@ Public Sub btnBorrarTerminoVoc_Click()
   ' --- 3. BORRADO Y RELECTURA ---
   If Not m_Vocabularios.BorrarTermino(hConnServidor, $iIdTerminoVoc) Then Return
   CargarTerminosVoc(0)
+
+End
+
+' ════════════════════════════════════════════════════════════════════════════
+' PESTAÑA «IA» (SC-129, PASO 2, ESQUEMA 2.16.0)
+' LOS MODELOS QUE LA EDITORIAL HABILITA CON SUS PRECIOS, EL PRESUPUESTO MENSUAL
+' DE LA IA PAGA Y EL PROMPT DE CADA TAREA. LA LÓGICA ESTÁ EN m_IAControl
+' ════════════════════════════════════════════════════════════════════════════
+
+' ============================================
+' Función   : CargarPestanaIA
+' Propósito : Prepara la pestaña al entrar: proveedores del paquete, grilla
+'             de modelos, formulario vacío y presupuesto con el gasto del mes
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarPestanaIA()
+
+  Dim sId As String
+
+  ' --- 1. PROVEEDORES DEL PAQUETE, PARA LOS MODELOS Y PARA LOS SALDOS ---
+  cmbProveedorIA.Clear()
+  cmbProveedorSaldo.Clear()
+  For Each sId In m_LLM.ProveedoresDelCatalogo()
+    cmbProveedorIA.Add(sId)
+    cmbProveedorSaldo.Add(sId)
+  Next
+  If m_LLM.UltimoError() <> "" Then lblModeloEstado.Text = m_LLM.UltimoError()
+  cmbTipoSaldo.Clear()
+  cmbTipoSaldo.Add(m_IAControl.SALDO_PREPAGO)
+  cmbTipoSaldo.Add(m_IAControl.SALDO_MENSUAL)
+
+  ' --- 2. GRILLAS Y FORMULARIOS ---
+  ConfigurarGridModelos()
+  CargarModelos()
+  LimpiarModelo()
+  ConfigurarGridSaldos()
+  CargarSaldos()
+  LimpiarSaldo()
+  ConfigurarGridPrompts()
+  CargarPrompts()
+
+End
+
+' ============================================
+' Función   : ConfigurarGridModelos
+' Propósito : Columnas de la grilla de modelos (conteo fijo, GV-58)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ConfigurarGridModelos()
+
+  With gvModelos
+    .Header = GridView.Horizontal
+    .Grid = True
+    .Mode = Select.Single
+    .Columns.Count = COLUMNAS_MODELOS
+    .Columns[0].Title = "Nombre"
+    .Columns[0].Width = 200
+    .Columns[1].Title = "Proveedor"
+    .Columns[1].Width = 90
+    .Columns[2].Title = "Modelo"
+    .Columns[2].Width = 160
+    .Columns[3].Title = "Entrada"
+    .Columns[3].Width = 70
+    .Columns[4].Title = "Salida"
+    .Columns[4].Width = 70
+    .Columns[5].Title = "Verificado"
+    .Columns[5].Width = 90
+    .Columns[6].Title = "Orden"
+    .Columns[6].Width = 50
+    .Columns[7].Title = "Estado"
+    .Columns[7].Width = 90
+    .Rows.Count = 0
+  End With
+
+End
+
+' ============================================
+' Función   : CargarModelos
+' Propósito : Llena la grilla con los modelos declarados
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarModelos()
+
+  Dim rModelos As Result
+  Dim iFila As Integer
+
+  ' --- 1. LECTURA ---
+  gvModelos.Rows.Count = 0
+  $aIdsModelos.Clear()
+  rModelos = m_IAControl.ListarModelos()
+  If Not rModelos Then
+    lblModeloEstado.Text = m_IAControl.UltimoError()
+    Return
+  Endif
+
+  ' --- 2. UNA FILA POR MODELO; EL ID VA EN $aIdsModelos, NO EN LA GRILLA ---
+  gvModelos.Rows.Count = rModelos.Count
+  iFila = 0
+  For Each rModelos
+    $aIdsModelos.Add(rModelos!id)
+    gvModelos[iFila, 0].Text = rModelos!nombre
+    gvModelos[iFila, 1].Text = rModelos!proveedor
+    gvModelos[iFila, 2].Text = rModelos!modelo
+    If rModelos!es_local Then
+      gvModelos[iFila, 3].Text = "local"
+      gvModelos[iFila, 4].Text = "local"
+      gvModelos[iFila, 5].Text = ""
+    Else
+      gvModelos[iFila, 3].Text = m_IAControl.NumeroComoTexto(rModelos!precio_entrada)
+      gvModelos[iFila, 4].Text = m_IAControl.NumeroComoTexto(rModelos!precio_salida)
+      gvModelos[iFila, 5].Text = If(IsNull(rModelos!precio_verificado), "", Format(rModelos!precio_verificado, "dd/mm/yyyy"))
+    Endif
+    gvModelos[iFila, 6].Text = rModelos!orden
+    gvModelos[iFila, 7].Text = If(rModelos!activo, "activo", "inactivo")
+    Inc iFila
+  Next
+
+End
+
+' ============================================
+' Función   : LimpiarModelo
+' Propósito : Deja el formulario listo para un modelo nuevo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub LimpiarModelo()
+
+  $iIdModelo = 0
+  If cmbProveedorIA.Count > 0 Then cmbProveedorIA.Index = 0
+  txtModeloIA.Text = ""
+  txtNombreModeloIA.Text = ""
+  txtPrecioEntrada.Text = ""
+  txtPrecioCacheLectura.Text = ""
+  txtPrecioCacheEscritura.Text = ""
+  txtPrecioSalida.Text = ""
+  dtbPrecioVerificado.Value = Date(Now)
+  txtOrdenIA.Text = "0"
+  ckbLocalIA.Value = False
+  ckbActivoIA.Value = True
+  HabilitarPrecios()
+  btnBorrarModelo.Enabled = False
+
+End
+
+' ============================================
+' Función   : HabilitarPrecios
+' Propósito : Un modelo local no lleva precios ni fecha de verificación
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub HabilitarPrecios()
+
+  Dim bRemoto As Boolean
+
+  bRemoto = Not ckbLocalIA.Value
+  txtPrecioEntrada.Enabled = bRemoto
+  txtPrecioCacheLectura.Enabled = bRemoto
+  txtPrecioCacheEscritura.Enabled = bRemoto
+  txtPrecioSalida.Enabled = bRemoto
+  dtbPrecioVerificado.Enabled = bRemoto
+
+End
+
+' ============================================
+' Función   : ckbLocalIA_Click
+' Propósito : Habilita o apaga los precios según el modelo sea local
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ckbLocalIA_Click()
+
+  HabilitarPrecios()
+
+End
+
+' ============================================
+' Función   : btnNuevoModelo_Click
+' Propósito : Formulario vacío para dar de alta un modelo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnNuevoModelo_Click()
+
+  LimpiarModelo()
+  lblModeloEstado.Text = ""
+  txtModeloIA.SetFocus()
+
+End
+
+' ============================================
+' Función   : gvModelos_Click
+' Propósito : Carga en el formulario el modelo elegido en la grilla
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvModelos_Click()
+
+  Dim rModelos As Result
+  Dim iId As Integer
+  Dim iIndice As Integer
+
+  ' --- 1. FILA ELEGIDA ---
+  If gvModelos.Row < 0 Or gvModelos.Row >= $aIdsModelos.Count Then Return
+  iId = $aIdsModelos[gvModelos.Row]
+
+  ' --- 2. LOS DATOS SE RELEEN DE LA BASE: LA GRILLA MUESTRA SOLO UNA PARTE ---
+  rModelos = m_IAControl.ListarModelos()
+  If Not rModelos Then
+    lblModeloEstado.Text = m_IAControl.UltimoError()
+    Return
+  Endif
+  For Each rModelos
+    If rModelos!id <> iId Then Continue
+    $iIdModelo = iId
+    iIndice = cmbProveedorIA.Find(rModelos!proveedor)
+    ' UN PROVEEDOR QUE YA NO ESTÁ EN EL PAQUETE SE MUESTRA IGUAL, PARA PODER BORRARLO
+    If iIndice < 0 Then
+      cmbProveedorIA.Add(rModelos!proveedor)
+      iIndice = cmbProveedorIA.Count - 1
+    Endif
+    cmbProveedorIA.Index = iIndice
+    txtModeloIA.Text = rModelos!modelo
+    txtNombreModeloIA.Text = rModelos!nombre
+    ckbLocalIA.Value = rModelos!es_local
+    txtPrecioEntrada.Text = m_IAControl.NumeroComoTexto(rModelos!precio_entrada)
+    txtPrecioCacheLectura.Text = m_IAControl.NumeroComoTexto(rModelos!precio_cache_lectura)
+    txtPrecioCacheEscritura.Text = m_IAControl.NumeroComoTexto(rModelos!precio_cache_escritura)
+    txtPrecioSalida.Text = m_IAControl.NumeroComoTexto(rModelos!precio_salida)
+    If Not IsNull(rModelos!precio_verificado) Then dtbPrecioVerificado.Value = rModelos!precio_verificado
+    txtOrdenIA.Text = rModelos!orden
+    ckbActivoIA.Value = rModelos!activo
+    HabilitarPrecios()
+    btnBorrarModelo.Enabled = True
+    lblModeloEstado.Text = ""
+    Break
+  Next
+
+End
+
+' ============================================
+' Función   : btnGuardarModelo_Click
+' Propósito : Valida y guarda el modelo del formulario (alta o cambio)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnGuardarModelo_Click()
+
+  Dim vEntrada As Variant
+  Dim vLectura As Variant
+  Dim vEscritura As Variant
+  Dim vSalida As Variant
+  Dim vVerificado As Variant
+  Dim vOrden As Variant
+  Dim iId As Integer
+  Dim bLocal As Boolean
+
+  ' --- 1. IDENTIFICACIÓN ---
+  If cmbProveedorIA.Index < 0 Or Trim(txtModeloIA.Text) = "" Or Trim(txtNombreModeloIA.Text) = "" Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("Faltan el proveedor, el modelo o el nombre.")
+    Return
+  Endif
+  ' EL MODELO ES EL IDENTIFICADOR DEL PROVEEDOR, NO UN NOMBRE: SIN ESPACIOS
+  ' (UN «GPT-6.1 Terra» EN LUGAR DE gpt-6.1-terra DA UN ERROR 400, 27/12)
+  If Not IdModeloValido(Trim(txtModeloIA.Text)) Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El modelo tiene que ser el identificador exacto del proveedor, sin espacios (por ejemplo gpt-6.1-terra). El nombre visible va en «nombre».")
+    txtModeloIA.SetFocus()
+    Return
+  Endif
+
+  ' --- 2. NÚMEROS: COMA O PUNTO; UN TEXTO QUE NO ES NÚMERO LLEGA COMO String ---
+  bLocal = ckbLocalIA.Value
+  vOrden = m_IAControl.LeerNumero(txtOrdenIA.Text)
+  If IsNull(vOrden) Then vOrden = 0
+  If TypeOf(vOrden) <> gb.Float Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El orden tiene que ser un número.")
+    Return
+  Endif
+  If Not bLocal Then
+    vEntrada = m_IAControl.LeerNumero(txtPrecioEntrada.Text)
+    vLectura = m_IAControl.LeerNumero(txtPrecioCacheLectura.Text)
+    vEscritura = m_IAControl.LeerNumero(txtPrecioCacheEscritura.Text)
+    vSalida = m_IAControl.LeerNumero(txtPrecioSalida.Text)
+    ' UN MODELO REMOTO NECESITA LOS PRECIOS DE ENTRADA Y SALIDA: SIN ELLOS NO
+    ' HAY CONTROL DE GASTO (TAMBIÉN LO EXIGE UN CHECK DE llm_modelos)
+    If IsNull(vEntrada) Or IsNull(vSalida) Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("Un modelo remoto necesita los precios de entrada y de salida, en USD por millón de tokens.")
+      Return
+    Endif
+    If TypeOf(vEntrada) = gb.String Or TypeOf(vLectura) = gb.String Or TypeOf(vEscritura) = gb.String Or TypeOf(vSalida) = gb.String Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("Algún precio no es un número. Use coma o punto para los decimales.")
+      Return
+    Endif
+    vVerificado = dtbPrecioVerificado.Value
+  Else
+    vEntrada = Null
+    vLectura = Null
+    vEscritura = Null
+    vSalida = Null
+    vVerificado = Null
+  Endif
+
+  ' --- 3. GUARDADO ---
+  iId = m_IAControl.GuardarModelo($iIdModelo, cmbProveedorIA.Text, Trim(txtModeloIA.Text), Trim(txtNombreModeloIA.Text),
+    bLocal, vEntrada, vLectura, vEscritura, vSalida, vVerificado, ckbActivoIA.Value, CInt(vOrden))
+  If iId = 0 Then
+    m_Sonido.sonar("Error")
+    Message.Error(m_IAControl.UltimoError())
+    Return
+  Endif
+
+  ' --- 4. RESULTADO ---
+  CargarModelos()
+  LimpiarModelo()
+  lblModeloEstado.Text = "Modelo guardado."
+
+End
+
+' ============================================
+' Función   : btnBorrarModelo_Click
+' Propósito : Borra el modelo elegido, con confirmación
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnBorrarModelo_Click()
+
+  ' --- 1. VALIDACIÓN Y CONFIRMACIÓN ---
+  If $iIdModelo = 0 Then Return
+  m_Sonido.sonar("Question")
+  If Message.Question("¿Borrar el modelo «" & txtNombreModeloIA.Text & "»?" & gb.NewLine & "El gasto ya registrado se conserva. Para dejar de ofrecerlo sin borrarlo, destilde «Activo».", "Borrar", "Cancelar") <> 1 Then Return
+
+  ' --- 2. BORRADO ---
+  If Not m_IAControl.BorrarModelo($iIdModelo) Then
+    m_Sonido.sonar("Error")
+    Message.Error(m_IAControl.UltimoError())
+    Return
+  Endif
+  CargarModelos()
+  LimpiarModelo()
+  lblModeloEstado.Text = "Modelo borrado."
+
+End
+
+' ============================================
+' Función   : IdModeloValido
+' Propósito : El identificador de un modelo, como lo escriben los
+'             proveedores: letras, cifras y . _ - : / sin espacios
+'             (gpt-6.1-terra, gemini-3.8-flash, qwen3:8b)
+' Parámetros: sId As String — lo escrito en «modelo»
+' Retorna   : Boolean — True si tiene esa forma
+' ============================================
+Private Function IdModeloValido(sId As String) As Boolean
+
+  Dim iPos As Integer
+  Dim sCaracter As String
+
+  If sId = "" Then Return False
+  ' RECORRIDO POR BYTES: CUALQUIER BYTE FUERA DE LA LISTA (TILDES, ESPACIOS) LO INVALIDA
+  For iPos = 1 To Len(sId)
+    sCaracter = Mid$(sId, iPos, 1)
+    If InStr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-:/", sCaracter) = 0 Then Return False
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : btnVerificarModelo_Click
+' Propósito : Le pregunta al proveedor si el modelo existe (GET .../models/ID,
+'             que no gasta tokens). La respuesta se juzga por el cuerpo y no
+'             por el código HTTP: un modelo que existe vuelve con su "id", y
+'             uno que no, con "error"
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnVerificarModelo_Click()
+
+  Dim hProveedor As Settings
+  Dim hHttp As HttpClient
+  Dim sUrl As String
+  Dim sModelo As String
+  Dim sCuerpo As String
+  Dim vRaiz As Variant
+  Dim cRaiz As Collection
+
+  ' --- 1. VALIDACIÓN ---
+  sModelo = Trim(txtModeloIA.Text)
+  If cmbProveedorIA.Index < 0 Or Not IdModeloValido(sModelo) Then
+    lblModeloEstado.Text = "Elija el proveedor y escriba el identificador del modelo, sin espacios."
+    Return
+  Endif
+  hProveedor = m_LLM.ObtenerProveedor(cmbProveedorIA.Text)
+  If Not hProveedor Then
+    lblModeloEstado.Text = m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 2. DIRECCIÓN: LA DEL CHAT SIN /chat/completions, MÁS /models/ID ---
+  ' ES LA RUTA DE LA API COMPATIBLE CON OpenAI (OpenAI, GEMINI, OLLAMA)
+  sUrl = hProveedor["Proveedor/Url", ""]
+  ' PARÉNTESIS OBLIGATORIOS: Not SE APLICA ANTES QUE Ends (COMO CON Begins)
+  If Not (sUrl Ends "/chat/completions") Then
+    lblModeloEstado.Text = "No se puede verificar: la dirección del proveedor no termina en /chat/completions."
+    Return
+  Endif
+  sUrl = Left$(sUrl, Len(sUrl) - Len("/chat/completions")) & "/models/" & sModelo
+
+  ' --- 3. CONSULTA SINCRÓNICA, CON PLAZO CORTO ---
+  lblModeloEstado.Text = "Consultando al proveedor…"
+  Wait
+  hHttp = New HttpClient
+  hHttp.URL = sUrl
+  hHttp.Async = False
+  hHttp.Timeout = 15
+  Try hHttp.Get(m_LLM.Encabezados(hProveedor))
+  If Error Then
+    lblModeloEstado.Text = "No se pudo consultar al proveedor: " & Error.Text
+    Return
+  Endif
+  Try sCuerpo = hHttp.Peek()
+
+  ' --- 4. RESULTADO POR EL CUERPO ---
+  Try vRaiz = JSON.Decode(sCuerpo)
+  Try cRaiz = vRaiz
+  If cRaiz Then
+    If cRaiz.Exist("id") And Not cRaiz.Exist("error") Then
+      lblModeloEstado.Text = "El proveedor confirma el modelo «" & sModelo & "»."
+      Return
+    Endif
+  Endif
+  lblModeloEstado.Text = "El proveedor no reconoce «" & sModelo & "»: revise el identificador en su página de modelos."
+
+End
+
+' ============================================
+' Función   : ConfigurarGridSaldos
+' Propósito : Columnas de la grilla de saldos (conteo fijo, GV-58)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ConfigurarGridSaldos()
+
+  With gvSaldos
+    .Header = GridView.Horizontal
+    .Grid = True
+    .Mode = Select.Single
+    .Columns.Count = COLUMNAS_SALDOS
+    .Columns[0].Title = "Proveedor"
+    .Columns[0].Width = 90
+    .Columns[1].Title = "Tipo"
+    .Columns[1].Width = 70
+    .Columns[2].Title = "Monto"
+    .Columns[2].Width = 70
+    .Columns[3].Title = "Desde"
+    .Columns[3].Width = 90
+    .Columns[4].Title = "Vence"
+    .Columns[4].Width = 90
+    .Columns[5].Title = "Gastado"
+    .Columns[5].Width = 70
+    .Columns[6].Title = "Queda"
+    .Columns[6].Width = 70
+    .Columns[7].Title = "Estado"
+    .Columns[7].Width = 180
+    .Rows.Count = 0
+  End With
+
+End
+
+' ============================================
+' Función   : CargarSaldos
+' Propósito : Llena la grilla con el saldo de cada proveedor, lo gastado
+'             contra él y su estado
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarSaldos()
+
+  Dim rSaldos As Result
+  Dim iFila As Integer
+  Dim fGasto As Float
+  Dim sEstado As String
+
+  ' --- 1. LECTURA ---
+  gvSaldos.Rows.Count = 0
+  $aProveedoresSaldos.Clear()
+  rSaldos = m_IAControl.ListarSaldos()
+  If Not rSaldos Then
+    lblSaldoEstado.Text = m_IAControl.UltimoError()
+    Return
+  Endif
+
+  ' --- 2. UNA FILA POR PROVEEDOR; LOS MONTOS CON DOS DECIMALES ---
+  gvSaldos.Rows.Count = rSaldos.Count
+  iFila = 0
+  For Each rSaldos
+    $aProveedoresSaldos.Add(rSaldos!proveedor)
+    fGasto = m_IAControl.GastoDelSaldo(rSaldos)
+    gvSaldos[iFila, 0].Text = rSaldos!proveedor
+    gvSaldos[iFila, 1].Text = rSaldos!tipo
+    gvSaldos[iFila, 2].Text = Format(rSaldos!monto_usd, "0.00")
+    gvSaldos[iFila, 3].Text = If(rSaldos!tipo = m_IAControl.SALDO_PREPAGO, Format(rSaldos!desde, "dd/mm/yyyy"), "cada mes")
+    gvSaldos[iFila, 4].Text = If(IsNull(rSaldos!vence), "", Format(rSaldos!vence, "dd/mm/yyyy"))
+    gvSaldos[iFila, 5].Text = Format(fGasto, "0.00")
+    gvSaldos[iFila, 6].Text = Format(Max(0, rSaldos!monto_usd - fGasto), "0.00")
+    ' EL ESTADO SALE DE LA MISMA FUNCIÓN QUE FRENA LAS CONSULTAS
+    Select Case m_IAControl.EstadoSaldo(rSaldos!proveedor)
+      Case m_IAControl.PRESUPUESTO_AGOTADO
+        sEstado = If(m_IAControl.SaldoVencido(rSaldos), "vencido", "agotado")
+      Case m_IAControl.PRESUPUESTO_EN_AVISO
+        sEstado = "en aviso"
+      Case m_IAControl.PRESUPUESTO_DISPONIBLE
+        sEstado = "disponible"
+      Case Else
+        sEstado = ""
+    End Select
+    gvSaldos[iFila, 7].Text = sEstado
+    Inc iFila
+  Next
+
+End
+
+' ============================================
+' Función   : LimpiarSaldo
+' Propósito : Deja el formulario del saldo listo para cargar uno
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub LimpiarSaldo()
+
+  If cmbProveedorSaldo.Count > 0 Then cmbProveedorSaldo.Index = 0
+  cmbTipoSaldo.Index = 0
+  txtMontoSaldo.Text = ""
+  txtAvisoSaldo.Text = "80"
+  dtbDesdeSaldo.Value = Date(Now)
+  ckbVenceSaldo.Value = False
+  dtbVenceSaldo.Value = DateAdd(Date(Now), gb.Year, 1)
+  HabilitarFechasSaldo()
+  btnBorrarSaldo.Enabled = False
+  btnAjustarSaldo.Enabled = False
+
+End
+
+' ============================================
+' Función   : HabilitarFechasSaldo
+' Propósito : Las fechas son del prepago; el mensual corta solo cada mes
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub HabilitarFechasSaldo()
+
+  Dim bPrepago As Boolean
+
+  bPrepago = (cmbTipoSaldo.Text = m_IAControl.SALDO_PREPAGO)
+  dtbDesdeSaldo.Enabled = bPrepago
+  ckbVenceSaldo.Enabled = bPrepago
+  dtbVenceSaldo.Enabled = bPrepago And ckbVenceSaldo.Value
+
+End
+
+' ============================================
+' Función   : cmbTipoSaldo_Click
+' Propósito : Habilita o apaga las fechas según el tipo de saldo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub cmbTipoSaldo_Click()
+
+  HabilitarFechasSaldo()
+
+End
+
+' ============================================
+' Función   : ckbVenceSaldo_Click
+' Propósito : Habilita la fecha de vencimiento cuando el saldo vence
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ckbVenceSaldo_Click()
+
+  HabilitarFechasSaldo()
+
+End
+
+' ============================================
+' Función   : gvSaldos_Click
+' Propósito : Carga en el formulario el saldo elegido en la grilla
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub gvSaldos_Click()
+
+  Dim rSaldo As Result
+  Dim iIndice As Integer
+
+  ' --- 1. FILA ELEGIDA ---
+  If gvSaldos.Row < 0 Or gvSaldos.Row >= $aProveedoresSaldos.Count Then Return
+  rSaldo = m_IAControl.LeerSaldo($aProveedoresSaldos[gvSaldos.Row])
+  If Not rSaldo Then
+    lblSaldoEstado.Text = m_IAControl.UltimoError()
+    Return
+  Endif
+
+  ' --- 2. CAMPOS ---
+  iIndice = cmbProveedorSaldo.Find(rSaldo!proveedor)
+  ' UN PROVEEDOR QUE YA NO ESTÁ EN EL PAQUETE SE MUESTRA IGUAL, PARA PODER BORRARLO
+  If iIndice < 0 Then
+    cmbProveedorSaldo.Add(rSaldo!proveedor)
+    iIndice = cmbProveedorSaldo.Count - 1
+  Endif
+  cmbProveedorSaldo.Index = iIndice
+  cmbTipoSaldo.Index = cmbTipoSaldo.Find(rSaldo!tipo)
+  txtMontoSaldo.Text = Format(rSaldo!monto_usd, "0.00")
+  txtAvisoSaldo.Text = rSaldo!aviso_porcentaje
+  dtbDesdeSaldo.Value = Date(rSaldo!desde)
+  ckbVenceSaldo.Value = Not IsNull(rSaldo!vence)
+  If Not IsNull(rSaldo!vence) Then dtbVenceSaldo.Value = rSaldo!vence
+  HabilitarFechasSaldo()
+  btnBorrarSaldo.Enabled = True
+  btnAjustarSaldo.Enabled = (rSaldo!tipo = m_IAControl.SALDO_PREPAGO)
+  lblSaldoEstado.Text = ""
+
+End
+
+' ============================================
+' Función   : btnGuardarSaldo_Click
+' Propósito : Valida y guarda el saldo del proveedor elegido
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnGuardarSaldo_Click()
+
+  Dim vMonto As Variant
+  Dim vAviso As Variant
+  Dim vVence As Variant
+  Dim bPrepago As Boolean
+
+  ' --- 1. VALIDACIÓN ---
+  If cmbProveedorSaldo.Index < 0 Or cmbTipoSaldo.Index < 0 Then Return
+  vMonto = m_IAControl.LeerNumero(txtMontoSaldo.Text)
+  vAviso = m_IAControl.LeerNumero(txtAvisoSaldo.Text)
+  If TypeOf(vMonto) <> gb.Float Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El monto tiene que ser un número en USD.")
+    Return
+  Endif
+  If vMonto < 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El monto no puede ser negativo.")
+    Return
+  Endif
+  If TypeOf(vAviso) <> gb.Float Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El aviso tiene que ser un porcentaje entre 1 y 99.")
+    Return
+  Endif
+  If vAviso < 1 Or vAviso > 99 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El aviso tiene que ser un porcentaje entre 1 y 99.")
+    Return
+  Endif
+  bPrepago = (cmbTipoSaldo.Text = m_IAControl.SALDO_PREPAGO)
+  vVence = Null
+  If bPrepago And ckbVenceSaldo.Value Then
+    vVence = dtbVenceSaldo.Value
+    If vVence < dtbDesdeSaldo.Value Then
+      m_Sonido.sonar("Warning")
+      Message.Warning("El vencimiento no puede ser anterior a la carga.")
+      Return
+    Endif
+  Endif
+
+  ' --- 2. GUARDADO ---
+  If Not m_IAControl.GuardarSaldo(cmbProveedorSaldo.Text, cmbTipoSaldo.Text, vMonto, dtbDesdeSaldo.Value, vVence, CInt(vAviso), sUsuarioActual) Then
+    m_Sonido.sonar("Error")
+    Message.Error(m_IAControl.UltimoError())
+    Return
+  Endif
+  CargarSaldos()
+  LimpiarSaldo()
+  lblSaldoEstado.Text = "Saldo guardado."
+
+End
+
+' ============================================
+' Función   : btnAjustarSaldo_Click
+' Propósito : Copia el saldo real del panel del proveedor (solo prepago): la
+'             aplicación cuenta una estimación y así se corrige
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnAjustarSaldo_Click()
+
+  Dim sTexto As String
+  Dim vReal As Variant
+
+  ' --- 1. EL SALDO REAL ---
+  If cmbProveedorSaldo.Index < 0 Then Return
+  sTexto = InputBox("Saldo que muestra hoy el panel de «" & cmbProveedorSaldo.Text & "», en USD:", ("Ajustar saldo"), "")
+  If Trim(sTexto) = "" Then Return
+  vReal = m_IAControl.LeerNumero(sTexto)
+  If TypeOf(vReal) <> gb.Float Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El saldo tiene que ser un número en USD.")
+    Return
+  Endif
+  If vReal < 0 Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El saldo no puede ser negativo.")
+    Return
+  Endif
+
+  ' --- 2. AJUSTE: UNA CARGA NUEVA DESDE AHORA, CON EL MISMO VENCIMIENTO ---
+  If Not m_IAControl.AjustarSaldo(cmbProveedorSaldo.Text, vReal, sUsuarioActual) Then
+    m_Sonido.sonar("Error")
+    Message.Error(m_IAControl.UltimoError())
+    Return
+  Endif
+  CargarSaldos()
+  LimpiarSaldo()
+  lblSaldoEstado.Text = "Saldo ajustado: el gasto se cuenta desde ahora."
+
+End
+
+' ============================================
+' Función   : btnBorrarSaldo_Click
+' Propósito : Borra el saldo del proveedor elegido, con confirmación
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnBorrarSaldo_Click()
+
+  If cmbProveedorSaldo.Index < 0 Then Return
+  m_Sonido.sonar("Question")
+  If Message.Question("¿Borrar el saldo de «" & cmbProveedorSaldo.Text & "»?" & gb.NewLine & "Sus consultas pagas quedan frenadas hasta cargar otro. El gasto registrado se conserva.", "Borrar", "Cancelar") <> 1 Then Return
+
+  If Not m_IAControl.BorrarSaldo(cmbProveedorSaldo.Text) Then
+    m_Sonido.sonar("Error")
+    Message.Error(m_IAControl.UltimoError())
+    Return
+  Endif
+  CargarSaldos()
+  LimpiarSaldo()
+  lblSaldoEstado.Text = "Saldo borrado."
+
+End
+
+' ============================================
+' Función   : ConfigurarGridPrompts
+' Propósito : Columnas de la grilla de prompts (conteo fijo, GV-58)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ConfigurarGridPrompts()
+
+  With gvPrompts
+    .Header = GridView.Horizontal
+    .Grid = True
+    .Mode = Select.Single
+    .Columns.Count = COLUMNAS_PROMPTS
+    .Columns[0].Title = "Tarea"
+    .Columns[0].Width = 300
+    .Columns[1].Title = "Prompt"
+    .Columns[1].Width = 360
+    .Rows.Count = 0
+  End With
+
+End
+
+' ============================================
+' Función   : CargarPrompts
+' Propósito : Una fila por tarea de la IA, con el estado de su prompt
+'             (el original del paquete o el editado, por quién y cuándo)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CargarPrompts()
+
+  Dim sTarea As String
+  Dim sEditado As String
+  Dim iFila As Integer
+
+  gvPrompts.Rows.Count = 0
+  $aTareasPrompts = m_LLM.TareasConPrompt()
+  gvPrompts.Rows.Count = $aTareasPrompts.Count
+  iFila = 0
+  For Each sTarea In $aTareasPrompts
+    gvPrompts[iFila, 0].Text = m_LLM.NombreTarea(sTarea)
+    sEditado = m_IAControl.PromptEditado(sTarea)
+    gvPrompts[iFila, 1].Text = If(sEditado = "", "original del paquete", "editado por " & sEditado)
+    Inc iFila
+  Next
+  If gvPrompts.Rows.Count > 0 Then gvPrompts.Row = 0
+
+End
+
+' ============================================
+' Función   : btnEditarPrompt_Click
+' Propósito : Abre el editor del prompt de la tarea elegida, que se guarda
+'             en la base para toda la editorial
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub btnEditarPrompt_Click()
+
+  Dim hForm As FPromptLLM
+
+  ' --- 1. TAREA ELEGIDA ---
+  If gvPrompts.Row < 0 Or gvPrompts.Row >= $aTareasPrompts.Count Then
+    lblModeloEstado.Text = "Elija una tarea en la lista de prompts."
+    Return
+  Endif
+
+  ' --- 2. EDITOR Y ESTADO ACTUALIZADO AL VOLVER ---
+  hForm = New FPromptLLM
+  hForm.Iniciar($aTareasPrompts[gvPrompts.Row], sUsuarioActual)
+  hForm.ShowModal()
+  CargarPrompts()
 
 End

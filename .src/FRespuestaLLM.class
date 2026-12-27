@@ -14,7 +14,12 @@
 ' Uso       : hForm = New FRespuestaLLM
 '             hForm.Iniciar(sIdProveedor, sReferencia, sModo)
 '             hForm.ShowModal()
-' Dependencias: m_LLM, m_AplicarBib, m_Sonido, m_Ventana.
+'             Desde el esquema 2.16.0 (SC-129, paso 2): el modelo es el que
+'             la editorial declaró en FSysAdmin; una consulta paga no sale si
+'             el saldo del proveedor está agotado, vencido o sin cargar
+'             (esquema 2.17.0); cada respuesta
+'             queda en llm_consumo con sus tokens y su costo.
+' Dependencias: m_LLM, m_IAControl, m_AplicarBib, m_Sonido, m_Ventana.
 ' ==============================================================================
 
 ' --- FLAG QUE PERMITE EL CIERRE DESDE EL BOTÓN O ESCAPE Y BLOQUEA LA X ---
@@ -24,6 +29,10 @@ Private $bCierrePermitido As Boolean
 Private $sIdProveedor As String
 Private $sReferencia As String
 Private $sModo As String
+
+' --- EL MODELO DECLARADO Y EL AVISO DEL PRESUPUESTO, FIJADOS EN Lanzar ---
+Private $rModelo As Result
+Private $sAvisoPresupuesto As String
 
 ' --- CONSULTA HTTP ---
 Private $hHttp As HttpClient
@@ -85,12 +94,33 @@ Private Sub Lanzar()
   Dim sPrompt As String
   Dim sCuerpo As String
   Dim fPlazo As Float
+  Dim iEstado As Integer
 
-  ' --- 1. PROVEEDOR ---
+  ' --- 1. PROVEEDOR Y MODELO DECLARADO EN FSysAdmin ---
   hProveedor = m_LLM.ObtenerProveedor($sIdProveedor)
   If Not hProveedor Then
     MostrarFallo(m_LLM.UltimoError(), "")
     Return
+  Endif
+  $rModelo = m_IAControl.ModeloActivoDeProveedor($sIdProveedor)
+  If Not $rModelo Then
+    MostrarFallo("No hay un modelo activo declarado para «" & $sIdProveedor & "» en el panel de administración, pestaña «IA».", "")
+    Return
+  Endif
+
+  ' --- 1.5 SALDO DEL PROVEEDOR: UNA CONSULTA PAGA NO SALE SIN SALDO, CON EL
+  ' SALDO AGOTADO O VENCIDO ---
+  ' DECIDIDO POR ALBERTO, 27/12/2026: SALDO POR PROVEEDOR, PREPAGO O MENSUAL;
+  ' FRENA AL 100 %, AVISA DESDE EL PORCENTAJE FIJADO (80 POR OMISIÓN); LO
+  ' LOCAL NO CUESTA Y NO SE FRENA (SC-129)
+  $sAvisoPresupuesto = ""
+  If Not $rModelo!es_local Then
+    iEstado = m_IAControl.EstadoSaldo($sIdProveedor)
+    If iEstado = m_IAControl.PRESUPUESTO_SIN_CARGAR Or iEstado = m_IAControl.PRESUPUESTO_AGOTADO Then
+      MostrarFallo(m_IAControl.UltimoError(), "")
+      Return
+    Endif
+    If iEstado = m_IAControl.PRESUPUESTO_EN_AVISO Then $sAvisoPresupuesto = m_IAControl.UltimoError()
   Endif
 
   ' --- 2. PROMPT CON LOS VOCABULARIOS DE LA BASE ---
@@ -101,7 +131,7 @@ Private Sub Lanzar()
   Endif
 
   ' --- 3. CUERPO Y PLAZO ---
-  sCuerpo = m_LLM.ArmarCuerpo(hProveedor, sPrompt, $sReferencia)
+  sCuerpo = m_LLM.ArmarCuerpo(hProveedor, sPrompt, $sReferencia, $rModelo!modelo)
   fPlazo = 60
   Try fPlazo = CFloat(hProveedor["Proveedor/Plazo", 60])
 
@@ -113,7 +143,7 @@ Private Sub Lanzar()
   $hHttp.Async = True
   $hHttp.Timeout = fPlazo
 
-  lblEstado.Text = "Consultando a " & hProveedor["Proveedor/Nombre", $sIdProveedor] & " (" & hProveedor["Proveedor/Modelo", ""] & ")…"
+  lblEstado.Text = "Consultando a " & $rModelo!nombre & "…"
   $bActiva = True
   $hHttp.Post("application/json", sCuerpo, m_LLM.Encabezados(hProveedor))
 
@@ -172,8 +202,9 @@ Public Sub hHttp_Finished()
   Endif
 
   ' --- 3. TEXTO DEL MODELO ---
-  ' MINI-TEST DEL PASO 2: ANOTA LOS TOKENS QUE INFORMA EL PROVEEDOR
-  m_LLM.RegistrarUso($sIdProveedor, $sRespuesta)
+  ' TODA RESPUESTA CORRECTA SE COBRA, AUNQUE DESPUÉS NO SE PUEDA SEPARAR:
+  ' SE REGISTRA ANTES DE INTERPRETARLA (SC-129, PASO 2)
+  m_LLM.RegistrarConsumo($sIdProveedor, $rModelo, $sModo, $sRespuesta)
   sContenido = m_LLM.ExtraerContenido($sRespuesta)
   If sContenido = "" Then
     MostrarFallo(m_LLM.UltimoError(), $sRespuesta)
@@ -192,6 +223,8 @@ Public Sub hHttp_Finished()
   ' CON NEGRITAS Y CÓDIGO DE MARKDOWN AUNQUE EL PROMPT NO LO PIDA (27/12)
   txaDiagnostico.Text = Replace(Replace(aPartes[1], "**", ""), "`", "")
   lblEstado.Text = "Respuesta recibida. «Aplicar» la vuelca en el formulario, sin guardar."
+  ' EL AVISO DEL PRESUPUESTO SE VE JUNTO CON EL RESULTADO, SIN FRENAR
+  If $sAvisoPresupuesto <> "" Then lblEstado.Text &= "  " & $sAvisoPresupuesto
   btnAplicar.Enabled = True
   btnCopiar.Enabled = True
   m_Sonido.sonar("Info")
