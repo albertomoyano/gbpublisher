@@ -177,14 +177,14 @@ Public Function ListarModelos() As Result
 End
 
 ' ============================================
-' Función   : ModeloActivoDeProveedor
-' Propósito : El modelo activo de un proveedor con el que se trabaja: el de
-'             menor orden. Hasta el combo del paso 4, es el que FSysAdmin
-'             pone primero para ese proveedor
-' Parámetros: sProveedor As String — nombre del .conf, sin extensión
-' Retorna   : Result — una fila disponible, o Null si no hay ninguno
+' Función   : LeerModelo
+' Propósito : Un modelo declarado, por su id: el que eligió la persona en el
+'             combo de la pestaña «Asistente» (SC-129, paso 4). Mismas
+'             columnas que ModeloActivoDeProveedor, más activo
+' Parámetros: iId As Integer — id en llm_modelos
+' Retorna   : Result — una fila disponible, o Null si no existe (ver UltimoError)
 ' ============================================
-Public Function ModeloActivoDeProveedor(sProveedor As String) As Result
+Public Function LeerModelo(iId As Integer) As Result
 
   Dim hConn As Connection
   Dim rDatos As Result
@@ -197,20 +197,56 @@ Public Function ModeloActivoDeProveedor(sProveedor As String) As Result
     Return Null
   Endif
 
-  ' --- 2. CONSULTA: SOLO LOS ACTIVOS ---
+  ' --- 2. CONSULTA; LOS DECIMAL COMO DOUBLE (GV-260) ---
   Try rDatos = hConn.Exec("SELECT id, proveedor, modelo, nombre, es_local, " &
     "CAST(precio_entrada AS DOUBLE) AS precio_entrada, " &
     "CAST(precio_cache_lectura AS DOUBLE) AS precio_cache_lectura, " &
     "CAST(precio_cache_escritura AS DOUBLE) AS precio_cache_escritura, " &
-    "CAST(precio_salida AS DOUBLE) AS precio_salida, orden " &
-    "FROM llm_modelos WHERE proveedor = &1 AND activo = 1 ORDER BY orden, id LIMIT 1", sProveedor)
+    "CAST(precio_salida AS DOUBLE) AS precio_salida, orden, activo " &
+    "FROM llm_modelos WHERE id = &1", iId)
   If Error Then
-    $sUltimoError = "No se pudieron leer los modelos: " & Error.Text
+    $sUltimoError = "No se pudo leer el modelo: " & Error.Text
     Return Null
   Endif
-  If Not rDatos.Available Then Return Null
+  If Not rDatos.Available Then
+    $sUltimoError = "El modelo elegido ya no está declarado en el panel de administración."
+    Return Null
+  Endif
 
   Return rDatos
+
+End
+
+' ============================================
+' Función   : ResumenSaldo
+' Propósito : Una línea con lo que queda del saldo de un proveedor, para el
+'             rótulo de la pestaña «Asistente»
+' Parámetros: sProveedor As String — nombre del .conf
+' Retorna   : String — p. ej. «openai: quedan USD 9,92 de 9,93, vence el
+'             27/12/2027»; vacío si no hay saldo cargado
+' ============================================
+Public Function ResumenSaldo(sProveedor As String) As String
+
+  Dim rSaldo As Result
+  Dim fMonto As Float
+  Dim fQueda As Float
+  Dim sLinea As String
+
+  ' --- 1. SALDO CARGADO ---
+  rSaldo = LeerSaldo(sProveedor)
+  If Not rSaldo Then Return ""
+
+  ' --- 2. LO QUE QUEDA; NUNCA NEGATIVO EN PANTALLA ---
+  fMonto = rSaldo!monto_usd
+  fQueda = Max(0, fMonto - GastoDelSaldo(rSaldo))
+  sLinea = sProveedor & ": quedan USD " & Format(fQueda, "0.00") & " de " & Format(fMonto, "0.00")
+  If rSaldo!tipo = SALDO_MENSUAL Then
+    sLinea &= " este mes"
+  Else If Not IsNull(rSaldo!vence) Then
+    sLinea &= ", vence el " & Format(rSaldo!vence, "dd/mm/yyyy")
+  Endif
+
+  Return sLinea
 
 End
 

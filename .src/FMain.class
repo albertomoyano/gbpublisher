@@ -98,8 +98,8 @@ Public Sub Form_Open()
   ' VACÍA Y EL INDICADOR DE HBox3 OCULTO (m_Notas)
   m_Notas.InicializarTab()
 
-  ' PESTAÑA «IA» (ÍNDICE 5 DE tsPrincipal): MAQUETA DE DISEÑO, SIN LÓGICA
-  ' TODAVÍA (SC-129). EL DUEÑO ES m_PestanaIA
+  ' PESTAÑA «Asistente» (ÍNDICE 5 DE tsPrincipal): EL COMBO DE MODELOS YA
+  ' FUNCIONA (SC-129, PASO 4); EL RESTO SIGUE COMO MAQUETA. EL DUEÑO ES m_PestanaIA
   m_PestanaIA.InicializarTab()
 
   ' OCULTAR EL CAMPO DE IR A LÍNEA. TabPanelIzquierdaInferior YA NO SE OCULTA:
@@ -3330,6 +3330,32 @@ End
 Public Sub btnSiglas_Click()
 
   FSiglas.ShowModal()
+
+End
+
+' ============================================
+' Función   : cmbModeloIA_Click
+' Propósito : La persona eligió el modelo de IA con el que trabaja
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub cmbModeloIA_Click()
+
+  m_PestanaIA.ElegirModelo()
+
+End
+
+' ============================================
+' Función   : tsPrincipal_Click
+' Propósito : Al entrar en la pestaña «Asistente», el combo de modelos se
+'             vuelve a llenar: el saldo cambia con cada consulta y los modelos
+'             se cambian desde el panel de administración
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub tsPrincipal_Click()
+
+  If tsPrincipal.Index = m_Constantes.PESTANA_ASISTENTE Then m_PestanaIA.CargarModelos()
 
 End
 
@@ -7017,7 +7043,6 @@ Private Sub BuscarReferenciaPegada()
 
   Dim aIds As Integer[]
   Dim sReferencia As String
-  Dim sProveedor As String
 
   ' --- 1. VALIDACIÓN ---
   sReferencia = Trim(txtTMPbiblio.Text)
@@ -7041,8 +7066,7 @@ Private Sub BuscarReferenciaPegada()
   If m_BuscarBib.UltimoError() <> "" Then
     ' SIN MARCAR COMO BUSCADA: EL PRÓXIMO CAMBIO VUELVE A INTENTARLO
     $sUltimaBuscadaBib = ""
-    sProveedor = m_LLM.ProveedorParaFormatear()
-    MostrarAvisoBib("No se pudo buscar en la base: " & m_BuscarBib.UltimoError(), False, sProveedor <> "")
+    MostrarAvisoBib("No se pudo buscar en la base: " & m_BuscarBib.UltimoError(), False, m_LLM.HayModelosActivos())
     Return
   Endif
 
@@ -7057,9 +7081,10 @@ Private Sub BuscarReferenciaPegada()
     Return
   Endif
 
-  ' NADA EN LA BASE: SE OFRECE «DAR FORMA CON IA» SI HAY CON QUÉ
-  sProveedor = m_LLM.ProveedorParaFormatear()
-  If sProveedor <> "" Then
+  ' NADA EN LA BASE: SE OFRECE «DAR FORMA CON IA» SI LA EDITORIAL DECLARÓ
+  ' ALGÚN MODELO. SI EL ELEGIDO NO SE PUEDE USAR, EL BOTÓN LO DICE (TOOLTIP Y
+  ' CLIC): ESCONDERLO DEJARÍA A LA PERSONA SIN SABER POR QUÉ
+  If m_LLM.HayModelosActivos() Then
     MostrarAvisoBib("No está en la base.", False, True)
   Else
     MostrarAvisoBib("No está en la base. Cargue los datos en la ficha.", False, False)
@@ -7079,7 +7104,7 @@ End
 ' ============================================
 Private Sub MostrarAvisoBib(sTexto As String, bCoincidencias As Boolean, bIA As Boolean)
 
-  Dim sProveedor As String
+  Dim rModelo As Result
 
   ' --- 1. TEXTO: LO QUE HAY QUE MIRAR VA EN COLOR ---
   lblAvisoBib.Text = sTexto
@@ -7093,8 +7118,13 @@ Private Sub MostrarAvisoBib(sTexto As String, bCoincidencias As Boolean, bIA As 
   btnVerCandidatos.Visible = bCoincidencias
   btnDarFormaIA.Visible = bIA
   If bIA Then
-    sProveedor = m_LLM.ProveedorParaFormatear()
-    btnDarFormaIA.ToolTip = "Darle forma con " & m_LLM.NombreProveedor(sProveedor)
+    ' EL MODELO ELEGIDO EN LA PESTAÑA «Asistente», O POR QUÉ NO SE PUEDE USAR
+    rModelo = m_LLM.ModeloParaFormatear()
+    If rModelo Then
+      btnDarFormaIA.ToolTip = "Darle forma con " & rModelo!nombre
+    Else
+      btnDarFormaIA.ToolTip = m_LLM.UltimoError()
+    Endif
   Endif
 
 End
@@ -7238,24 +7268,24 @@ End
 Private Sub DarFormaConIA(sReferencia As String)
 
   Dim hForm As FRespuestaLLM
-  Dim sId As String
+  Dim rModelo As Result
 
   ' --- 1. VALIDACIÓN: REFERENCIA ---
   If Not txtTMPbiblio.Enabled Or If sReferencia = "" Then Return
 
-  ' --- 2. VALIDACIÓN: PROVEEDOR ---
-  sId = m_LLM.ProveedorParaFormatear()
-  If sId = "" Then
+  ' --- 2. VALIDACIÓN: EL MODELO ELEGIDO EN LA PESTAÑA «Asistente» ---
+  rModelo = m_LLM.ModeloParaFormatear()
+  If Not rModelo Then
     m_Sonido.sonar("Info")
-    ' m_LLM DEJA EL MOTIVO DE CADA MODELO DECLARADO QUE NO SE PUEDE USAR
-    ' (CLAVE ILEGIBLE, SIN FACTURACIÓN DECLARADA, FALTA EL .conf; SC-129)
+    ' m_LLM DEJA EL MOTIVO: SIN SALDO, SIN CLAVE, SIN FACTURACIÓN DECLARADA,
+    ' FALTA EL .conf (SC-129). NO SE SALTA A OTRO MODELO
     Message.Info(m_LLM.UltimoError())
     Return
   Endif
 
   ' --- 3. CONSULTA Y RESPUESTA ---
   hForm = New FRespuestaLLM
-  hForm.Iniciar(sId, sReferencia, m_LLM.MODO_FORMATEAR)
+  hForm.Iniciar(rModelo!id, sReferencia, m_LLM.MODO_FORMATEAR)
   hForm.ShowModal()
 
 End

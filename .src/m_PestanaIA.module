@@ -28,6 +28,9 @@ Private Const COL_PROPUESTA As Integer = 4
 ' MOTIVO DE CADA FILA DE EJEMPLO (MISMO ÍNDICE QUE LA GRILLA)
 Private $aMotivos As New String[]
 
+' --- EL COMBO DE MODELOS SE ESTÁ LLENANDO: SUS Click NO SON ELECCIONES ---
+Private $bCargandoModelos As Boolean
+
 ' ============================================
 ' Función   : InicializarTab
 ' Propósito : Arma la pestaña «IA» en su estado de maqueta: semáforo apagado,
@@ -38,9 +41,10 @@ Private $aMotivos As New String[]
 ' ============================================
 Public Sub InicializarTab()
 
-  ' --- 1. SEMÁFORO: LO QUE SE PUEDE Y LO QUE SE DEBE, LOS DOS APAGADOS (SC-129) ---
-  FMain.lblSemaforoIA.Text = "IA apagada: sin hardware local ni credenciales"
-  FMain.lblPermisoProyectoIA.Text = "Proyecto: no admite modelo externo"
+  ' --- 1. EL COMBO ÚNICO DE MODELOS Y EL ESTADO DEL ELEGIDO (SC-129, PASO 4) ---
+  ' lblPermisoProyectoIA NACE OCULTO: LA MARCA «ADMITE MODELO EXTERNO» DEL
+  ' PROYECTO TODAVÍA NO EXISTE EN LA BASE (PENDIENTE 13 DE SC-129)
+  CargarModelos()
 
   ' --- 2. TAREAS Y ALCANCES DE EJEMPLO ---
   ' CADA TAREA DECLARA SU PROMPT, SUS NORMAS, LO QUE PUEDE TOCAR Y SUS ZONAS PROHIBIDAS
@@ -65,6 +69,88 @@ Public Sub InicializarTab()
 
   ' --- 6. LÍNEA DE ESTADO ---
   FMain.lblEstadoIA.Text = "Maqueta de diseño: los botones todavía no hacen nada"
+
+End
+
+' ============================================
+' Función   : CargarModelos
+' Propósito : Llena el combo de modelos con lo declarado en FSysAdmin y
+'             muestra el estado del elegido. Se llama al armar la pestaña y
+'             cada vez que se entra en ella: el saldo cambia con cada consulta
+'             y los modelos, desde el panel de administración
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub CargarModelos()
+
+  ' LLENAR EL COMBO ASIGNA Index Y DISPARA Click (GV-53): MIENTRAS TANTO, LA
+  ' ELECCIÓN NO SE GUARDA COMO SI LA HUBIERA HECHO LA PERSONA
+  $bCargandoModelos = True
+  m_LLM.LlenarComboModelos(FMain.cmbModeloIA)
+  $bCargandoModelos = False
+  MostrarEstadoModelo()
+
+End
+
+' ============================================
+' Función   : ElegirModelo
+' Propósito : La persona eligió un modelo en el combo: se recuerda para la
+'             próxima vez y se muestra su estado
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ElegirModelo()
+
+  ' UN Click DEL LLENADO NO ES UNA ELECCIÓN (VER CargarModelos)
+  If $bCargandoModelos Then Return
+  m_LLM.RecordarModelo(m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index))
+  MostrarEstadoModelo()
+
+End
+
+' ============================================
+' Función   : MostrarEstadoModelo
+' Propósito : En lblSemaforoIA, lo que hay que saber del modelo elegido: lo
+'             que queda del saldo de su proveedor, «sin costo» si es local o
+'             por qué no se puede usar
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarEstadoModelo()
+
+  Dim rModelo As Result
+  Dim iId As Integer
+  Dim sResumen As String
+
+  ' --- 1. SIN MODELOS DECLARADOS ---
+  iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
+  If iId = 0 Then
+    FMain.lblSemaforoIA.Text = "Sin modelos de IA: se declaran en el panel de administración, pestaña «IA»"
+    FMain.lblSemaforoIA.Foreground = &H0000FF
+    Return
+  Endif
+  rModelo = m_IAControl.LeerModelo(iId)
+  If Not rModelo Then
+    FMain.lblSemaforoIA.Text = m_IAControl.UltimoError()
+    FMain.lblSemaforoIA.Foreground = Color.Red
+    Return
+  Endif
+
+  ' --- 2. NO SE PUEDE USAR: EL MOTIVO, EN ROJO ---
+  If m_LLM.MotivoModelo(rModelo) <> "" Then
+    FMain.lblSemaforoIA.Text = m_LLM.UltimoError()
+    FMain.lblSemaforoIA.Foreground = Color.Red
+    Return
+  Endif
+
+  ' --- 3. SE PUEDE USAR: SIN COSTO, O LO QUE QUEDA DEL SALDO ---
+  FMain.lblSemaforoIA.Foreground = &H0000FF
+  If rModelo!es_local Then
+    FMain.lblSemaforoIA.Text = rModelo!nombre & ": local, sin costo"
+  Else
+    sResumen = m_IAControl.ResumenSaldo(rModelo!proveedor)
+    FMain.lblSemaforoIA.Text = If(sResumen <> "", sResumen, rModelo!nombre)
+  Endif
 
 End
 

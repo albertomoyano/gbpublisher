@@ -32,9 +32,10 @@
 Private Const MARCA_APERTURA As String = "{{cmb:"
 Private Const MARCA_CIERRE As String = "}}"
 ' PREFERENCIAS EN gbpublisher.conf (SC-17), NO EN EL Settings GLOBAL: ESTE
-' ESCRIBE EN OTRO ARCHIVO. LA BARRA SEPARA SECCIÓN Y CLAVE: [LLM] Y [LLM/Ultimo]
-Private Const CLAVE_ULTIMO As String = "LLM/Ultimo/"
-Private Const CLAVE_MODO As String = "LLM/Modo"
+' ESCRIBE EN OTRO ARCHIVO. LA BARRA SEPARA SECCIÓN Y CLAVE: [LLM]
+' EL MODELO ELEGIDO EN EL COMBO DE LA PESTAÑA «Asistente» (SC-129, PASO 4): SU
+' id EN llm_modelos. gbpublisher.conf ES DE CADA USUARIO DEL SISTEMA
+Private Const CLAVE_MODELO As String = "LLM/Modelo"
 
 ' --- MODOS DE CONSULTA: EL VALOR ES TAMBIÉN EL SUFIJO DEL ARCHIVO DE PROMPT ---
 Public Const MODO_FORMATEAR As String = "formatear"
@@ -59,8 +60,12 @@ Private Const ANTHROPIC_MAX_TOKENS As Integer = 4096
 ' VARIABLE DE MÓDULO CON ACCESOR, NO UN PARÁMETRO (GV-24, ALTERNATIVA 4)
 Private $sUltimoError As String
 
-' --- IDENTIFICADORES DE LOS PROVEEDORES EN EL ORDEN EN QUE ESTÁN EN EL COMBO ---
-Private $aIdsEnCombo As New String[]
+' --- ids DE llm_modelos EN EL ORDEN DEL COMBO DE LA PESTAÑA «Asistente» ---
+Private $aIdsModelos As New Integer[]
+
+' --- MOTIVO BREVE DEL ÚLTIMO MODELO O PROVEEDOR QUE NO SE PUEDE USAR, PARA
+' MOSTRARLO AL LADO DE SU NOMBRE EN EL COMBO ---
+Private $sMotivoBreve As String
 
 ' ============================================
 ' Función   : UltimoError
@@ -183,99 +188,6 @@ Public Function ConsultarDisponible() As Boolean
 End
 
 ' ============================================
-' Función   : ModoGuardado
-' Propósito : Modo elegido en la sesión anterior, si sigue disponible
-' Parámetros: (ninguno)
-' Retorna   : String — MODO_FORMATEAR o MODO_CONSULTAR
-' ============================================
-Public Function ModoGuardado() As String
-
-  If LeerPreferencia(CLAVE_MODO, MODO_FORMATEAR) = MODO_CONSULTAR And If ConsultarDisponible() Then Return MODO_CONSULTAR
-
-  Return MODO_FORMATEAR
-
-End
-
-' ============================================
-' Función   : RecordarModo
-' Propósito : Guarda el modo elegido para la próxima vez
-' Parámetros: sModo As String — MODO_FORMATEAR o MODO_CONSULTAR
-' Retorna   : (Sub, sin retorno)
-' ============================================
-Public Sub RecordarModo(sModo As String)
-
-  GuardarPreferencia(CLAVE_MODO, sModo)
-
-End
-
-' ============================================
-' Función   : LlenarCombo
-' Propósito : Carga en el combo los proveedores utilizables en el modo
-'             elegido, en el orden declarado en cada archivo, y repone la
-'             última elección de ese modo
-' Parámetros: cmb As ComboBox — combo a llenar (FMain.cmbLLM)
-'             sModo As String — MODO_FORMATEAR o MODO_CONSULTAR
-' Retorna   : (Sub, sin retorno)
-' ============================================
-Public Sub LlenarCombo(cmb As ComboBox, sModo As String)
-
-  Dim aArchivos As String[]
-  Dim aOrdenados As New String[]
-  Dim cNombres As New Collection
-  Dim hProveedor As Settings
-  Dim sArchivo As String
-  Dim sId As String
-  Dim sEntrada As String
-  Dim sUltimo As String
-  Dim iOrden As Integer
-  Dim iIndice As Integer
-
-  ' --- 1. INICIALIZACIÓN ---
-  cmb.Clear()
-  $aIdsEnCombo.Clear()
-
-  ' --- 2. ARCHIVOS DEL CATÁLOGO ---
-  Try aArchivos = Dir(RutaLLM() &/ "proveedores", "*.conf", gb.File)
-  If Error Then
-    m_Sonido.sonar("Error")
-    Message.Error("No se pudo leer el catálogo de proveedores LLM:" & gb.NewLine & Error.Text)
-    Return
-  Endif
-
-  ' --- 3. ORDEN Y NOMBRE; UN ARCHIVO ILEGIBLE O SIN CREDENCIAL NO SE OFRECE ---
-  For Each sArchivo In aArchivos
-    sId = File.BaseName(sArchivo)
-    hProveedor = ObtenerProveedor(sId)
-    If Not hProveedor Then
-      Message.Warning($sUltimoError)
-      Continue
-    Endif
-    If Not ProveedorUtilizable(hProveedor, sModo) Then Continue
-    iOrden = 999
-    Try iOrden = hProveedor["Proveedor/Orden", 999]
-    cNombres[sId] = hProveedor["Proveedor/Nombre", sId]
-    ' CLAVE DE ORDEN CON CEROS A LA IZQUIERDA PARA QUE Sort ORDENE COMO NÚMERO
-    aOrdenados.Add(Format$(iOrden, "000") & "|" & sId)
-  Next
-
-  ' --- 4. COMBO EN EL ORDEN DECLARADO ---
-  aOrdenados.Sort()
-  For Each sEntrada In aOrdenados
-    sId = Mid$(sEntrada, InStr(sEntrada, "|") + 1)
-    $aIdsEnCombo.Add(sId)
-    cmb.Add(cNombres[sId])
-  Next
-
-  ' --- 5. ÚLTIMA ELECCIÓN DE ESTE MODO ---
-  ' ASIGNAR Index DISPARA Click AUNQUE NO CAMBIE (GV-53): SE COMPARA ANTES
-  sUltimo = LeerPreferencia(CLAVE_ULTIMO & sModo, "")
-  iIndice = $aIdsEnCombo.Find(sUltimo)
-  If iIndice < 0 And If $aIdsEnCombo.Count > 0 Then iIndice = 0
-  If iIndice >= 0 And If cmb.Index <> iIndice Then cmb.Index = iIndice
-
-End
-
-' ============================================
 ' Función   : ProveedoresDelCatalogo
 ' Propósito : Los proveedores instalados en el paquete (un .conf cada uno),
 '             para el combo de la pestaña IA de FSysAdmin
@@ -353,52 +265,47 @@ Public Function NombreTarea(sTarea As String) As String
 End
 
 ' ============================================
-' Función   : ProveedorHabilitado
-' Propósito : Decide si un proveedor del catálogo se puede usar: el .conf
-'             utilizable (URL y, si la declara, una clave legible), un modelo
-'             activo declarado en FSysAdmin y, si es remoto, la facturación
-'             de su clave declarada (SC-129, paso 2)
-' Parámetros: sId As String — nombre del .conf, sin extensión
+' Función   : ProveedorUsable
+' Propósito : Lo que el proveedor de un modelo necesita para consultarse: su
+'             .conf en el paquete, una clave legible si la declara y, si es
+'             remoto, la facturación declarada (nada gratuito, SC-129)
+' Parámetros: sId As String — nombre del .conf
+'             sNombre As String — nombre del modelo, para el mensaje
 '             sModo As String — MODO_FORMATEAR o MODO_CONSULTAR
-' Retorna   : Boolean — True si se puede usar; si no, el motivo queda en
-'             $sUltimoError, vacío cuando el proveedor no está declarado
-'             (no es un problema: la editorial no lo eligió)
+' Retorna   : Boolean — True si se puede; si no, el motivo en $sUltimoError
+'             y el breve en $sMotivoBreve
 ' ============================================
-Public Function ProveedorHabilitado(sId As String, sModo As String) As Boolean
+Private Function ProveedorUsable(sId As String, sNombre As String, sModo As String) As Boolean
 
   Dim hProveedor As Settings
-  Dim rModelo As Result
   Dim sCredencial As String
-  Dim sNombre As String
 
-  ' --- 1. UN MODELO ACTIVO DECLARADO: SI NO, LA EDITORIAL NO LO ELIGIÓ ---
+  ' --- 1. EL .conf DEL PAQUETE ---
   $sUltimoError = ""
-  rModelo = m_IAControl.ModeloActivoDeProveedor(sId)
-  If Not rModelo Then
-    $sUltimoError = m_IAControl.UltimoError()
-    Return False
-  Endif
-  sNombre = rModelo!nombre
-
-  ' --- 2. EL .conf DEL PAQUETE ---
+  $sMotivoBreve = ""
   hProveedor = ObtenerProveedor(sId)
   If Not hProveedor Then
     $sUltimoError = sNombre & ": falta el proveedor «" & sId & "» en el catálogo instalado (llm/proveedores/)."
+    $sMotivoBreve = "falta el proveedor"
     Return False
   Endif
+
+  ' --- 2. LA CLAVE, SI LA DECLARA ---
   If Not ProveedorUtilizable(hProveedor, sModo) Then
     If m_ApiCredenciales.UltimoError() <> "" Then
       $sUltimoError = sNombre & ": " & m_ApiCredenciales.UltimoError()
     Else
       $sUltimoError = sNombre & ": no hay una clave activa para «" & hProveedor["Proveedor/Credencial", ""] & "» en el panel de administración."
     Endif
+    $sMotivoBreve = "sin clave"
     Return False
   Endif
 
   ' --- 3. REMOTO: LA FACTURACIÓN DECLARADA (NADA GRATUITO, SC-129) ---
-  sCredencial = Trim(hProveedor["Proveedor/Credencial", ""])
+  sCredencial = Trim(CStr(hProveedor["Proveedor/Credencial", ""]))
   If sCredencial <> "" And If Not m_IAControl.FacturacionDeclaradaPorProveedor(sCredencial) Then
     $sUltimoError = sNombre & ": falta declarar que la clave de «" & sCredencial & "» tiene facturación activa y tope de gasto (panel de administración, pestaña «API Keys»)."
+    $sMotivoBreve = "falta la facturación"
     Return False
   Endif
 
@@ -407,108 +314,187 @@ Public Function ProveedorHabilitado(sId As String, sModo As String) As Boolean
 End
 
 ' ============================================
-' Función   : ProveedorParaFormatear
-' Propósito : Proveedor con el que «Dar forma con IA» trabaja mientras no
-'             exista el combo único de la pestaña IA (SC-129, decisión de
-'             Alberto del 27/12/2026: el botón queda activo hasta el paso 4).
-'             Es el primero habilitado (ProveedorHabilitado) en el orden de su
-'             modelo activo en FSysAdmin. Ya no mira el último elegido: sin
-'             cmbLLM nadie lo actualiza y quedaba congelado (27/12)
-' Parámetros: (ninguno)
-' Retorna   : String — identificador del proveedor; vacío si no hay ninguno
+' Función   : MotivoModelo
+' Propósito : Por qué no se puede consultar un modelo declarado: lo que pide
+'             su proveedor (ProveedorUsable) y, si es pago, el saldo del
+'             proveedor, que frena agotado o vencido (SC-129)
+' Parámetros: rModelo As Result — el modelo (LeerModelo o ListarModelos)
+' Retorna   : String — el motivo breve para el combo; vacío si se puede
+'             consultar. El motivo completo queda en UltimoError
 ' ============================================
-Public Function ProveedorParaFormatear() As String
+Public Function MotivoModelo(rModelo As Result) As String
 
-  Dim aArchivos As String[]
-  Dim aOrdenados As New String[]
-  Dim sArchivo As String
-  Dim sId As String
-  Dim sMotivos As String
-  Dim rModelo As Result
+  Dim iEstado As Integer
 
-  ' --- 1. EL PRIMERO HABILITADO EN EL ORDEN DE SU MODELO EN FSysAdmin ---
-  ' MISMO CRITERIO QUE LlenarCombo; UN ARCHIVO ILEGIBLE SE SALTEA EN SILENCIO:
-  ' ESTO NO ABRE NINGUNA LISTA, SOLO ELIGE
-  Try aArchivos = Dir(RutaLLM() &/ "proveedores", "*.conf", gb.File)
-  If Error Then
-    $sUltimoError = "No se pudo leer el catálogo de proveedores LLM: " & Error.Text
-    Return ""
+  ' --- 1. EL PROVEEDOR ---
+  If Not ProveedorUsable(rModelo!proveedor, rModelo!nombre, MODO_FORMATEAR) Then Return $sMotivoBreve
+
+  ' --- 2. EL SALDO, SOLO PARA LO PAGO: LO LOCAL NO CUESTA ---
+  If rModelo!es_local Then Return ""
+  iEstado = m_IAControl.EstadoSaldo(rModelo!proveedor)
+  If iEstado = m_IAControl.PRESUPUESTO_SIN_CARGAR Then
+    $sUltimoError = rModelo!nombre & ": " & m_IAControl.UltimoError()
+    Return "sin saldo cargado"
   Endif
-  For Each sArchivo In aArchivos
-    sId = File.BaseName(sArchivo)
-    If Not ProveedorHabilitado(sId, MODO_FORMATEAR) Then
-      ' EL MOTIVO DE UN PROVEEDOR CON MODELO DECLARADO SÍ LE SIRVE A LA PERSONA
-      If $sUltimoError <> "" Then sMotivos &= gb.NewLine & "- " & $sUltimoError
-      Continue
+  If iEstado = m_IAControl.PRESUPUESTO_AGOTADO Then
+    $sUltimoError = rModelo!nombre & ": " & m_IAControl.UltimoError()
+    Return "saldo agotado o vencido"
+  Endif
+
+  $sUltimoError = ""
+  Return ""
+
+End
+
+' ============================================
+' Función   : LlenarComboModelos
+' Propósito : El combo único de la pestaña «Asistente» (SC-129, paso 4): una
+'             línea por modelo activo declarado en FSysAdmin, en su orden,
+'             con «pago» o «local» y, si no se puede consultar, el motivo al
+'             lado (un ComboBox no deshabilita líneas). Repone el último
+'             elegido; si no hay, el primero que se puede usar
+' Parámetros: cmb As ComboBox — FMain.cmbModeloIA
+' Retorna   : nada
+' ============================================
+Public Sub LlenarComboModelos(cmb As ComboBox)
+
+  Dim rModelos As Result
+  Dim sLinea As String
+  Dim sMotivo As String
+  Dim iUltimo As Integer
+  Dim iIndice As Integer
+  Dim iPrimeroUsable As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  cmb.Clear()
+  $aIdsModelos.Clear()
+  iPrimeroUsable = -1
+
+  ' --- 2. LOS MODELOS ACTIVOS, EN EL ORDEN DE FSysAdmin ---
+  rModelos = m_IAControl.ListarModelos()
+  If Not rModelos Then Return
+  For Each rModelos
+    If Not rModelos!activo Then Continue
+    sLinea = rModelos!nombre & " · " & If(rModelos!es_local, "local", "pago")
+    sMotivo = MotivoModelo(rModelos)
+    If sMotivo <> "" Then
+      sLinea &= "  (" & sMotivo & ")"
+    Else If iPrimeroUsable < 0 Then
+      iPrimeroUsable = $aIdsModelos.Count
     Endif
-    rModelo = m_IAControl.ModeloActivoDeProveedor(sId)
-    ' CEROS A LA IZQUIERDA PARA QUE Sort ORDENE COMO NÚMERO; 10000 + orden
-    ' PORQUE orden PUEDE SER NEGATIVO (SMALLINT)
-    aOrdenados.Add(Format$(10000 + rModelo!orden, "00000") & "|" & sId)
+    $aIdsModelos.Add(rModelos!id)
+    cmb.Add(sLinea)
   Next
 
-  ' --- 2. NINGUNO: SE DEJA DICHO POR QUÉ ---
-  If aOrdenados.Count = 0 Then
-    $sUltimoError = "No hay ningún modelo de IA habilitado." & sMotivos
-    If sMotivos = "" Then $sUltimoError &= gb.NewLine & "Los modelos se declaran en el panel de administración, pestaña «IA»."
-    Return ""
-  Endif
-  $sUltimoError = ""
-  aOrdenados.Sort()
-
-  Return Mid$(aOrdenados[0], InStr(aOrdenados[0], "|") + 1)
+  ' --- 3. EL ÚLTIMO ELEGIDO; SI NO, EL PRIMERO QUE SE PUEDE USAR ---
+  ' ASIGNAR Index DISPARA Click AUNQUE NO CAMBIE (GV-53): SE COMPARA ANTES
+  iUltimo = 0
+  Try iUltimo = CInt(LeerPreferencia(CLAVE_MODELO, "0"))
+  iIndice = $aIdsModelos.Find(iUltimo)
+  If iIndice < 0 Then iIndice = Max(iPrimeroUsable, 0)
+  If $aIdsModelos.Count > 0 And If cmb.Index <> iIndice Then cmb.Index = iIndice
 
 End
 
 ' ============================================
-' Función   : NombreProveedor
-' Propósito : Nombre visible de un proveedor (Proveedor/Nombre del .conf),
-'             para que el botón diga con qué modelo va a trabajar
-' Parámetros: sId As String — identificador del proveedor
-' Retorna   : String — el nombre; el identificador si no tiene nombre o no
-'             se pudo leer
+' Función   : HayModelosActivos
+' Propósito : Si la editorial declaró algún modelo activo en FSysAdmin, se
+'             pueda usar o no: decide si «Dar forma con IA» aparece. Si el
+'             elegido no se puede usar, el botón lo explica
+' Parámetros: ninguno
+' Retorna   : Boolean — True si hay al menos un modelo activo
 ' ============================================
-Public Function NombreProveedor(sId As String) As String
+Public Function HayModelosActivos() As Boolean
 
-  Dim hProveedor As Settings
+  Dim rModelos As Result
+
+  rModelos = m_IAControl.ListarModelos()
+  If Not rModelos Then Return False
+  For Each rModelos
+    If rModelos!activo Then Return True
+  Next
+
+  Return False
+
+End
+
+' ============================================
+' Función   : IdModeloEnCombo
+' Propósito : Traduce el índice del combo de la pestaña «Asistente» al id
+'             del modelo
+' Parámetros: iIndice As Integer — índice elegido
+' Retorna   : Integer — id en llm_modelos; 0 si el índice no es válido
+' ============================================
+Public Function IdModeloEnCombo(iIndice As Integer) As Integer
+
+  If iIndice < 0 Or If iIndice >= $aIdsModelos.Count Then Return 0
+
+  Return $aIdsModelos[iIndice]
+
+End
+
+' ============================================
+' Función   : RecordarModelo
+' Propósito : Guarda el modelo elegido en el combo para la próxima vez
+' Parámetros: iId As Integer — id en llm_modelos
+' Retorna   : nada
+' ============================================
+Public Sub RecordarModelo(iId As Integer)
+
+  If iId <= 0 Then Return
+  GuardarPreferencia(CLAVE_MODELO, CStr(iId))
+
+End
+
+' ============================================
+' Función   : ModeloParaFormatear
+' Propósito : El modelo con el que trabaja «Dar forma con IA»: el elegido en
+'             la pestaña «Asistente». Si la persona nunca eligió, o el
+'             elegido ya no está activo, el primero que se puede usar en el
+'             orden de FSysAdmin. Si el elegido no se puede usar (sin saldo,
+'             sin clave), NO salta a otro: devuelve Null con el motivo, para
+'             no gastar en un proveedor que nadie eligió (SC-129)
+' Parámetros: ninguno
+' Retorna   : Result — el modelo; Null si no hay con qué (ver UltimoError)
+' ============================================
+Public Function ModeloParaFormatear() As Result
+
   Dim rModelo As Result
+  Dim rModelos As Result
+  Dim iElegido As Integer
+  Dim sMotivos As String
 
-  ' EL NOMBRE DEL MODELO DECLARADO EN FSysAdmin, QUE ES EL QUE SE USA
-  rModelo = m_IAControl.ModeloActivoDeProveedor(sId)
-  If rModelo Then Return rModelo!nombre
+  ' --- 1. EL ELEGIDO, SI SIGUE ACTIVO ---
+  iElegido = 0
+  Try iElegido = CInt(LeerPreferencia(CLAVE_MODELO, "0"))
+  If iElegido > 0 Then
+    rModelo = m_IAControl.LeerModelo(iElegido)
+    If rModelo Then
+      If rModelo!activo Then
+        If MotivoModelo(rModelo) = "" Then Return rModelo
+        ' ELEGIDO Y NO SE PUEDE USAR: SE DICE POR QUÉ, SIN CAMBIAR DE MODELO
+        $sUltimoError &= gb.NewLine & gb.NewLine & "Puede elegir otro modelo en la pestaña «Asistente»."
+        Return Null
+      Endif
+    Endif
+  Endif
 
-  hProveedor = ObtenerProveedor(sId)
-  If Not hProveedor Then Return sId
+  ' --- 2. SIN ELECCIÓN VÁLIDA: EL PRIMERO QUE SE PUEDE USAR ---
+  rModelos = m_IAControl.ListarModelos()
+  If Not rModelos Then
+    $sUltimoError = m_IAControl.UltimoError()
+    Return Null
+  Endif
+  For Each rModelos
+    If Not rModelos!activo Then Continue
+    If MotivoModelo(rModelos) = "" Then Return m_IAControl.LeerModelo(rModelos!id)
+    sMotivos &= gb.NewLine & "- " & $sUltimoError
+  Next
 
-  Return hProveedor["Proveedor/Nombre", sId]
-
-End
-
-' ============================================
-' Función   : IdSeleccionado
-' Propósito : Traduce el índice del combo al identificador del proveedor
-' Parámetros: iIndice As Integer — índice elegido en el combo
-' Retorna   : String — identificador, vacío si el índice no es válido
-' ============================================
-Public Function IdSeleccionado(iIndice As Integer) As String
-
-  If iIndice < 0 Or If iIndice >= $aIdsEnCombo.Count Then Return ""
-
-  Return $aIdsEnCombo[iIndice]
-
-End
-
-' ============================================
-' Función   : RecordarEleccion
-' Propósito : Guarda el proveedor elegido en un modo para la próxima vez
-' Parámetros: sId As String — identificador del proveedor
-'             sModo As String — MODO_FORMATEAR o MODO_CONSULTAR
-' Retorna   : (Sub, sin retorno)
-' ============================================
-Public Sub RecordarEleccion(sId As String, sModo As String)
-
-  If sId = "" Then Return
-  GuardarPreferencia(CLAVE_ULTIMO & sModo, sId)
+  ' --- 3. NINGUNO: SE DEJA DICHO POR QUÉ ---
+  $sUltimoError = "No hay ningún modelo de IA que se pueda usar." & sMotivos
+  If sMotivos = "" Then $sUltimoError &= gb.NewLine & "Los modelos se declaran en el panel de administración, pestaña «IA»."
+  Return Null
 
 End
 
