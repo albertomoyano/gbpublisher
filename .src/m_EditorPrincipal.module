@@ -10,6 +10,9 @@
 '     GV-44 (GV-45). LAS POSICIONES SE CALCULAN SOBRE .Text
 '   - LAS POSICIONES SON EN CARACTERES: String.*, NUNCA Len NI InStr PARA
 '     CALCULARLAS (RC-GM-21, RC-GM-12)
+'   - PERO QT CUENTA EN UTF-16: UN EMOJI VALE DOS, Y DESPUÉS DE UNO SE MARCABA Y
+'     SE ESCRIBÍA UN LUGAR ANTES (GV-266). LA CONVERSIÓN SE HACE ACÁ, EN CADA
+'     Select Y EN CADA LECTURA DEL CURSOR; QUIEN LLAMA SOLO USA CARACTERES
 '   - EL COLOR SE APLICA REASIGNANDO EL HTML (SC-15), SOLO EN LOS PUNTOS FIJOS
 '     DE SC-18: ABRIR, CAMBIAR DE ARCHIVO, GUARDAR. REASIGNAR VACÍA EL DESHACER (GV-46)
 '   - ESCRITURAS: MIXTO. EL REEMPLAZO GLOBAL REASIGNA EL HTML COMPLETO; EL CAMBIO
@@ -95,6 +98,61 @@ Public Function Texto() As String
 End
 
 ' ============================================
+' Función   : CaracteresAQt
+' Propósito : Pasa una posición en caracteres a la cuenta de Qt (UTF-16), donde
+'             un emoji vale dos (GV-266). La usa también m_EditorHTML
+' Parámetros: sTexto As String — el texto del control
+'             iPos As Integer — posición en caracteres, base 0
+' Retorna   : Integer — la posición para Select
+' ============================================
+Public Function CaracteresAQt(sTexto As String, iPos As Integer) As Integer
+
+  Dim sAntes As String
+
+  sAntes = String.Left(sTexto, iPos)
+  If sAntes = "" Then Return 0
+
+  ' DOS BYTES POR UNIDAD DE UTF-16
+  Return Len(Conv$(sAntes, "UTF-8", "UTF-16LE")) \ 2
+
+End
+
+' ============================================
+' Función   : QtACaracteres
+' Propósito : La vuelta: pasa una posición leída del control a caracteres
+' Parámetros: sTexto As String — el texto del control
+'             iPosQt As Integer — lo que dio Pos, Index o Selection.Start
+' Retorna   : Integer — posición en caracteres, base 0
+' ============================================
+Public Function QtACaracteres(sTexto As String, iPosQt As Integer) As Integer
+
+  Dim sAntes As String
+
+  If sTexto = "" Or iPosQt <= 0 Then Return 0
+  sAntes = Left(Conv$(sTexto, "UTF-8", "UTF-16LE"), iPosQt * 2)
+
+  Return String.Len(Conv$(sAntes, "UTF-16LE", "UTF-8"))
+
+End
+
+' ============================================
+' Función   : SeleccionarEn
+' Propósito : El único Select con posiciones en caracteres: las convierte
+' Parámetros: sTexto As String — el texto del editor, ya leído
+'             iPos As Integer — comienzo, en caracteres, base 0
+'             iLargo As Integer — largo, en caracteres
+' Retorna   : nada
+' ============================================
+Private Sub SeleccionarEn(sTexto As String, iPos As Integer, iLargo As Integer)
+
+  Dim iInicioQt As Integer
+
+  iInicioQt = CaracteresAQt(sTexto, iPos)
+  $hEditor.Select(iInicioQt, CaracteresAQt(sTexto, iPos + iLargo) - iInicioQt)
+
+End
+
+' ============================================
 ' Función   : LargoTexto
 ' Propósito : Dar el largo del contenido en caracteres
 ' Parámetros: ninguno
@@ -133,18 +191,20 @@ End
 ' ============================================
 Public Function ReemplazarTramo(iPos As Integer, iLargo As Integer, sNuevo As String) As Boolean
 
+  Dim sTexto As String
   Dim iLargoTexto As Integer
 
   ' --- 1. VALIDACIÓN: EL TRAMO DEBE CAER DENTRO DEL TEXTO ---
   ' If SEPARADOS: Or NO CORTOCIRCUITA (RC-GM-17)
-  iLargoTexto = LargoTexto()
+  sTexto = $hEditor.Text
+  iLargoTexto = String.Len(sTexto)
   If iPos < 0 Then Return False
   If iLargo < 0 Then Return False
   If iPos + iLargo > iLargoTexto Then Return False
 
   ' --- 2. REEMPLAZO: Insert ESCRIBE SOBRE LA SELECCIÓN Y ENTRA EN LA PILA DE DESHACER ---
   ' EL TEXTO NUEVO HEREDA EL FORMATO DEL CARÁCTER VECINO; SE RECOLOREA AL GUARDAR (SC-18)
-  $hEditor.Select(iPos, iLargo)
+  SeleccionarEn(sTexto, iPos, iLargo)
   Try $hEditor.Insert(sNuevo)
   If Error Then
     m_Sonido.sonar("Error")
@@ -154,7 +214,8 @@ Public Function ReemplazarTramo(iPos As Integer, iLargo As Integer, sNuevo As St
 
   ' --- 3. CURSOR AL FINAL DEL TEXTO NUEVO, CALCULADO Y NO LEÍDO ---
   ' LA POSICIÓN SE CALCULA: NO SE DEPENDE DE CÓMO AJUSTA QT EL CURSOR TRAS LA INSERCIÓN
-  $hEditor.Select(iPos + String.Len(sNuevo), 0)
+  ' LO QUE ESTÁ ANTES DEL TRAMO NO CAMBIÓ: SU MEDIDA SALE DEL TEXTO VIEJO (GV-266)
+  $hEditor.Select(CaracteresAQt(sTexto, iPos) + CaracteresAQt(sNuevo, String.Len(sNuevo)), 0)
 
   Return True
 
@@ -169,7 +230,7 @@ End
 Public Function Insertar(sTexto As String) As Boolean
 
   ' MISMO CAMINO QUE UN CAMBIO PUNTUAL: CONSERVA EL DESHACER
-  Return ReemplazarTramo($hEditor.Selection.Start, $hEditor.Selection.Length, sTexto)
+  Return ReemplazarTramo(InicioSeleccion(), LargoSeleccion(), sTexto)
 
 End
 
@@ -209,7 +270,7 @@ End
 Public Function Posicion() As Integer
 
   ' LEER Pos ES CONFIABLE; LO QUE FALLA ES ESCRIBIRLO (GV-44)
-  Return $hEditor.Pos
+  Return QtACaracteres($hEditor.Text, $hEditor.Pos)
 
 End
 
@@ -236,7 +297,7 @@ End
 Public Function ColumnaActual() As Integer
 
   ' Index LEE posición del cursor MENOS posición del bloque, SIN CACHÉ (CTextEdit.cpp)
-  Return $hEditor.Index
+  Return QtACaracteres(TextoParrafo($hEditor.Paragraph), $hEditor.Index)
 
 End
 
@@ -274,7 +335,7 @@ End
 Public Function InicioSeleccion() As Integer
 
   ' Selection.Start ES selectionStart() DE QT: SIEMPRE EL EXTREMO MENOR
-  Return $hEditor.Selection.Start
+  Return QtACaracteres($hEditor.Text, $hEditor.Selection.Start)
 
 End
 
@@ -286,7 +347,8 @@ End
 ' ============================================
 Public Function LargoSeleccion() As Integer
 
-  Return $hEditor.Selection.Length
+  ' DEL TEXTO Y NO DE Selection.Length, QUE CUENTA EN UTF-16 (GV-266)
+  Return String.Len($hEditor.Selection.Text)
 
 End
 
@@ -300,7 +362,7 @@ End
 Public Sub Seleccionar(iPos As Integer, iLargo As Integer)
 
   ' Select Y NUNCA Pos (GV-44). QT DESPLAZA LO MÍNIMO PARA QUE EL CURSOR SE VEA
-  $hEditor.Select(iPos, iLargo)
+  SeleccionarEn($hEditor.Text, iPos, iLargo)
 
 End
 
@@ -331,14 +393,14 @@ Public Sub IrA(iPos As Integer, Optional iLargo As Integer = 0)
 
   ' --- 3. PÁRRAFO ARRIBA: SE PASA ANTES POR EL FINAL DEL DOCUMENTO (GV-52) ---
   ' DESDE ABAJO, ensureCursorVisible DEJA EL DESTINO EN LA PRIMERA LÍNEA DE LA VISTA
-  $hEditor.Select(iLargoTexto, 0)
+  SeleccionarEn(sTexto, iLargoTexto, 0)
   $hEditor.EnsureVisible()
-  $hEditor.Select(iInicioParrafo, 0)
+  SeleccionarEn(sTexto, iInicioParrafo, 0)
   $hEditor.EnsureVisible()
 
   ' --- 4. DESTINO: YA ESTÁ A LA VISTA, ASÍ QUE Select NO VUELVE A DESPLAZAR ---
   ' EXCEPCIÓN ACEPTADA: UN PÁRRAFO MÁS ALTO QUE LA VISTA, DONDE EL DESTINO PUEDE QUEDAR ABAJO
-  $hEditor.Select(iPos, iLargo)
+  SeleccionarEn(sTexto, iPos, iLargo)
 
 End
 
@@ -350,7 +412,7 @@ End
 ' ============================================
 Public Sub IrAlFinal()
 
-  $hEditor.Select(LargoTexto(), 0)
+  Seleccionar(LargoTexto(), 0)
   $hEditor.EnsureVisible()
 
 End
@@ -471,8 +533,8 @@ Public Function CambiarCaja(bMayusculas As Boolean) As Boolean
   Dim i As Integer
 
   ' --- 1. VALIDACIÓN: HACE FALTA UNA SELECCIÓN ---
-  iInicio = $hEditor.Selection.Start
-  iLargo = $hEditor.Selection.Length
+  iInicio = InicioSeleccion()
+  iLargo = LargoSeleccion()
   If iLargo = 0 Then Return False
   sSeleccion = $hEditor.Selection.Text
 
@@ -491,7 +553,7 @@ Public Function CambiarCaja(bMayusculas As Boolean) As Boolean
   If Not ReemplazarTramo(iInicio, iLargo, aPartes.Join("")) Then Return False
 
   ' --- 4. SE CONSERVA LA SELECCIÓN PARA ENCADENAR ACCIONES ---
-  $hEditor.Select(iInicio, iLargo)
+  Seleccionar(iInicio, iLargo)
 
   Return True
 
@@ -535,7 +597,7 @@ Private Function ReemplazarConservandoVista(sContenido As String) As Boolean
   Dim iScrollY As Integer
 
   ' --- 1. VISTA ACTUAL: REASIGNAR DEJA EL CURSOR AL FINAL Y MostrarTexto LO LLEVA AL PRINCIPIO ---
-  iPos = $hEditor.Pos
+  iPos = Posicion()
   iScrollY = $hEditor.ScrollY
 
   ' --- 2. REASIGNACIÓN ---
@@ -543,7 +605,7 @@ Private Function ReemplazarConservandoVista(sContenido As String) As Boolean
 
   ' --- 3. RESTITUCIÓN, CON EL CURSOR ACOTADO AL TEXTO NUEVO ---
   If iPos > String.Len(sContenido) Then iPos = String.Len(sContenido)
-  $hEditor.Select(iPos, 0)
+  Seleccionar(iPos, 0)
   $hEditor.ScrollY = iScrollY
 
   Return True

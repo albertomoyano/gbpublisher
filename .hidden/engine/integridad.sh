@@ -16,7 +16,8 @@
 #   En /opt, con versión y huella fijas, lo que define el contenido de una
 #   salida o el veredicto de una validación, cuando una versión nueva no
 #   garantiza el mismo resultado y congelarlo es barato (un JAR, un binario):
-#   Saxon-HE, pandoc, epubcheck, veraPDF, packtools, vnu, jing y xindy. Lo demás lo da el
+#   Saxon-HE, pandoc, epubcheck, veraPDF, packtools, vnu, jing, xindy y
+#   LanguageTool. Lo demás lo da el
 #   sistema por las dependencias del .deb (Java, TeX Live, xmllint, Python
 #   con venv...) y no se controla acá. MySQL tampoco: si la aplicación está
 #   abierta con un proyecto, ya se conectó a la base.
@@ -178,7 +179,16 @@ declare -A XINDY_ARCHIVOS_SHA=(
 # HUELLAS (VER huella_arbol). UN MÓDULO CAMBIADO ORDENA DISTINTO SIN AVISAR
 XINDY_MODULOS_SHA="cf738f340f4eb65c02e3830c38e5265aee0c1e7e70992b2506b8325b0a169109"
 
-COMPONENTES=(saxon pandoc epubcheck verapdf packtools vnu jing xindy)
+# LANGUAGETOOL 6.8, EL SEGUNDO CORRECTOR DE LA TAREA «Ortografía» (SC-129).
+# SON 28 JAR DE MAVEN CENTRAL, CADA UNO CON SU HUELLA EN languagetool-jars.txt
+# (AHÍ ESTÁ POR QUÉ ESOS Y NO UN ZIP). SE CONGELA PORQUE SUS REGLAS CAMBIAN
+# CON CADA VERSIÓN: LOS AVISOS QUE UN LIBRO YA DESCARTÓ VOLVERÍAN DISTINTOS
+LT_DIR="/opt/languagetool"
+LT_VERSION="6.8"
+LT_LISTA="$DIR_ENGINE/languagetool-jars.txt"
+LT_URL_BASE="https://repo1.maven.org/maven2"
+
+COMPONENTES=(saxon pandoc epubcheck verapdf packtools vnu jing xindy languagetool)
 
 # EL CORRECTOR DE prism:byteCount (SC-115): hyperxmp-add-bytecount 1.1
 # (2020-11-20), EL MISMO ARCHIVO QUE INSTALA texlive-latex-extra
@@ -205,6 +215,7 @@ declare -A NOMBRE=(
     [vnu]="vnu 26.7.3 (validador de HTML)"
     [jing]="jing 20220510 (validador de DocBook)"
     [xindy]="xindy 2.5.1 (índices del PDF)"
+    [languagetool]="LanguageTool 6.8 (ortografía)"
 )
 declare -A SIN_ESTO=(
     [saxon]="sin esto no se genera ninguna salida: XML, HTML, PDF ni EPUB"
@@ -215,6 +226,7 @@ declare -A SIN_ESTO=(
     [vnu]="sin esto no se genera el HTML: no se lo podría validar"
     [jing]="sin esto los canónicos de libros se generan pero no se validan contra el esquema DocBook"
     [xindy]="sin esto no se genera el PDF de los libros: no se pueden componer los índices"
+    [languagetool]="sin esto no funciona la tarea «Ortografía» de «Asistente»; las salidas se generan igual"
 )
 
 # ============================================================================
@@ -455,6 +467,48 @@ controlar_xindy() {
 }
 
 # ============================================================================
+# Función   : huellas_languagetool
+# Propósito : La lista de huellas en el formato de sha256sum -c, con el nombre
+#             del JAR sin su ruta de Maven: en /opt están todos juntos
+# ============================================================================
+huellas_languagetool() {
+    sed -n -E 's|^([0-9a-f]{64})  .*/([^/]+)$|\1  \2|p' "$LT_LISTA"
+}
+
+controlar_languagetool() {
+    local salida esperados presentes
+    if [[ ! -r "$LT_LISTA" ]]; then
+        MOTIVO="falta $LT_LISTA: reinstale el paquete .deb"
+        return 1
+    fi
+    if [[ ! -d "$LT_DIR" ]]; then
+        MOTIVO="no está $LT_DIR"
+        return 1
+    fi
+    if ! ( cd "$LT_DIR" && huellas_languagetool | sha256sum -c --status --strict ) 2>/dev/null; then
+        MOTIVO="faltan o cambiaron archivos de $LT_DIR"
+        return 1
+    fi
+    # java CARGA TODOS LOS JAR DE LA CARPETA: UNO DE OTRA VERSIÓN AL LADO
+    # CAMBIARÍA LAS REGLAS SIN QUE FALLE NINGUNA HUELLA
+    esperados="$(huellas_languagetool | wc -l)"
+    presentes="$(find "$LT_DIR" -maxdepth 1 -name '*.jar' | wc -l)"
+    if [[ "$presentes" != "$esperados" ]]; then
+        MOTIVO="en $LT_DIR hay $presentes archivos .jar y tienen que ser $esperados"
+        return 1
+    fi
+    # Y TIENE QUE CORREGIR: LA ORTOGRAFÍA (prestamo) Y UNA REGLA (mi papa)
+    printf 'Mi papa pidió un prestamo ayer.\n' > "$PRUEBAS/t-lt.txt"
+    salida="$(timeout 120 java -cp "$LT_DIR/*" org.languagetool.commandline.Main \
+        -l es-AR --json -c UTF-8 "$PRUEBAS/t-lt.txt" 2>/dev/null)"
+    if [[ "$salida" != *MORFOLOGIK_RULE_ES* || "$salida" != *'"PAPA"'* ]]; then
+        MOTIVO="LanguageTool no encontró los errores del texto de prueba"
+        return 1
+    fi
+    return 0
+}
+
+# ============================================================================
 # Función   : controlar_todo
 # Propósito : Controla cada componente e informa una línea por cada uno.
 #             Deja en FALTAN los que fallaron.
@@ -510,6 +564,23 @@ bajar_si_falta() {
     else
         descargar "$@"
     fi
+}
+
+# ============================================================================
+# Función   : bajar_languagetool
+# Propósito : Baja los JAR de la lista a una carpeta. El que ya está con su
+#             huella no se repite: una bajada cortada se retoma
+# Parámetros: $1 carpeta de destino
+# ============================================================================
+bajar_languagetool() {
+    local destino="$1" huella_jar ruta jar
+    mkdir -p "$destino" || morir "No se pudo crear la carpeta $destino"
+    while read -r huella_jar ruta; do
+        [[ "$huella_jar" =~ ^[0-9a-f]{64}$ ]] || continue
+        jar="${ruta##*/}"
+        [[ "$(huella "$destino/$jar")" == "$huella_jar" ]] && continue
+        descargar "$LT_URL_BASE/$ruta" "$destino/$jar" "$huella_jar" "LanguageTool: $jar"
+    done < "$LT_LISTA"
 }
 
 # ============================================================================
@@ -627,6 +698,18 @@ instalar_xindy() {
     ok "xindy 2.5.1 en $XINDY_DIR"
 }
 
+instalar_languagetool() {
+    local jar
+    rm -rf -- "${LT_DIR:?}"
+    mkdir -p "$LT_DIR"
+    # SOLO LOS DE LA LISTA: SI EN LA CARPETA DE DESCARGAS QUEDÓ OTRO, NO ENTRA
+    while read -r _ jar; do
+        cp -- "$DESCARGAS/languagetool/$jar" "$LT_DIR/$jar" || morir "No se pudo copiar $jar"
+    done < <(huellas_languagetool)
+    dejar_de_root "$LT_DIR"
+    ok "LanguageTool $LT_VERSION en $LT_DIR"
+}
+
 instalar_packtools() {
     GBP_ANIDADO=1 bash "$DIR_ENGINE/instalar_packtools.sh" ||
         morir "No se pudo instalar packtools"
@@ -655,6 +738,7 @@ modo_root() {
             jing)      [[ "$(huella "$DESCARGAS/jing.zip")" == "$JING_ZIP_SHA" ]] ;;
             xindy)     [[ "$(huella "$DESCARGAS/xindy-programa.tar.xz")" == "$XINDY_BIN_SHA" &&
                           "$(huella "$DESCARGAS/xindy-modulos.tar.xz")" == "$XINDY_MOD_SHA" ]] ;;
+            languagetool) ( cd "$DESCARGAS/languagetool" && huellas_languagetool | sha256sum -c --status --strict ) ;;
             packtools) true ;;
             *)         morir "Componente desconocido: $c" ;;
         esac || morir "La descarga de ${NOMBRE[$c]} cambió antes de instalarse. No se instaló nada."
@@ -713,6 +797,7 @@ if [[ "${1:-}" == "--preparar" ]]; then
             jing)      bajar_si_falta "$JING_URL" "$TRABAJO/jing.zip" "$JING_ZIP_SHA" "jing 20220510" ;;
             xindy)     bajar_si_falta "$XINDY_BIN_URL" "$TRABAJO/xindy-programa.tar.xz" "$XINDY_BIN_SHA" "xindy 2.5.1 (programa)"
                        bajar_si_falta "$XINDY_MOD_URL" "$TRABAJO/xindy-modulos.tar.xz" "$XINDY_MOD_SHA" "xindy 2.5.1 (módulos)" ;;
+            languagetool) bajar_languagetool "$TRABAJO/languagetool" ;;
             packtools) tenue "packtools se baja durante la instalación (GitHub y PyPI)" ;;
         esac
         echo "$c" >> "$TRABAJO/componentes"
@@ -772,6 +857,7 @@ for c in "${FALTAN[@]}"; do
         jing)      descargar "$JING_URL" "$TRABAJO/jing.zip" "$JING_ZIP_SHA" "jing 20220510" ;;
         xindy)     descargar "$XINDY_BIN_URL" "$TRABAJO/xindy-programa.tar.xz" "$XINDY_BIN_SHA" "xindy 2.5.1 (programa)"
                    descargar "$XINDY_MOD_URL" "$TRABAJO/xindy-modulos.tar.xz" "$XINDY_MOD_SHA" "xindy 2.5.1 (módulos)" ;;
+        languagetool) bajar_languagetool "$TRABAJO/languagetool" ;;
         packtools) tenue "packtools se baja durante la instalación (GitHub y PyPI)" ;;
     esac
 done

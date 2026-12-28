@@ -5652,6 +5652,7 @@ Se congela, con versión y huella fijas, lo que cumple las tres condiciones a la
     vnu 26.7.3        /opt/vnu/vnu.jar
     jing 20220510     /opt/jing/bin/jing.jar
     xindy 2.5.1       /opt/xindy/bin/x86_64-linux/xindy
+    LanguageTool 6.8  /opt/languagetool, 28 JAR de Maven Central (SC-129)
 
 La URL, la huella de la descarga y la huella de lo instalado de cada uno viven en `integridad.sh`. Para cambiar de versión se cambian las tres juntas, más la versión esperada.
 
@@ -5665,7 +5666,7 @@ Lo que garantiza el `.deb` y no se vuelve a controlar: Java, TeX Live (`texlive-
 
 CONTROL POR FUNCIONAMIENTO, NO POR PRESENCIA
 
-Cada componente se controla por la huella de lo instalado y haciéndolo trabajar, como usuario común, que es como lo usa la cadena: Saxon transforma un XML mínimo y el enlace tiene que llevar al JAR de la 12.9; pandoc convierte una línea a DocBook y responde como intérprete Lua (`pandoc lua`, que usa `colorear_codigo.sh`); epubcheck y veraPDF dan su versión; packtools carga su validador desde su entorno; vnu da su versión y valida una página HTML5 mínima. Una instalación que funciona no se toca, aunque se haya hecho a mano: solo se repara lo que falla, y se reemplaza la carpeta entera.
+Cada componente se controla por la huella de lo instalado y haciéndolo trabajar, como usuario común, que es como lo usa la cadena: Saxon transforma un XML mínimo y el enlace tiene que llevar al JAR de la 12.9; pandoc convierte una línea a DocBook y responde como intérprete Lua (`pandoc lua`, que usa `colorear_codigo.sh`); epubcheck y veraPDF dan su versión; packtools carga su validador desde su entorno; vnu da su versión y valida una página HTML5 mínima. LanguageTool son 28 archivos: la lista con la huella de cada uno está en `engine/languagetool-jars.txt`, la carpeta tiene que tener esos y ninguno más, y el control le da a revisar una frase. Una descarga cortada sigue donde quedó. Una instalación que funciona no se toca, aunque se haya hecho a mano: solo se repara lo que falla, y se reemplaza la carpeta entera.
 
 CÓMO SE INSTALA
 
@@ -5717,7 +5718,7 @@ XINDY SE CONGELA (01/12/2026). xindy compone los índices del PDF de los libros,
 
 PROBADO en el contenedor (Ubuntu 24.04): instalación desde cero con `--preparar` y `--instalar`; el control como usuario común; un módulo alterado, un módulo de más, `xindy.mem` borrado y `xindy.run` alterado, detectados, y el último también reparado. En Mint (02/12/2026): con el xindy de apt desinstalado, `integridad.sh` lo detectó y lo instaló, y el índice de Duek salió bien.
 
-**Relaciones:** apoya:GV-206,apoya:GV-207,apoya:GV-208,vinculo:GV-209,vinculo:SC-52,vinculo:SC-53,vinculo:SC-11,vinculo:GV-42,vinculo:SC-107,vinculo:GV-XML-02,apoya:GV-238
+**Relaciones:** apoya:GV-206,apoya:GV-207,apoya:GV-208,vinculo:GV-209,vinculo:SC-52,vinculo:SC-53,vinculo:SC-11,vinculo:GV-42,vinculo:SC-107,vinculo:GV-XML-02,apoya:GV-238,vinculo:SC-129
 
 **PENDIENTE:** Adaptar engine/integridad.sh para que el instalador lo llame sin un proyecto abierto (SC-107). La política de polkit (GV-206).
 
@@ -7890,7 +7891,22 @@ LAS REFERENCIAS Y EL PROYECTO (decisiones de Alberto del 27/12/2026)
 
 3. LA PALABRA DEL LOCATOR EN VERONA (tarjeta del 27/12: «El filtro usa la palabra del estilo»). En un libro con Verona, `[@clave, 22]` da «pág. 22» y un rango da «págs. 22-25», las abreviaturas de `spanish.lbx` de biblatex; los demás estilos siguen con «p.» y «pp.». La causa era que `cite-to-biblioref-db.lua` escribía «p.» en el canónico, y biblatex, con una postnota que no es un número, no le antepone la palabra del estilo. Ahora `generar_canonicos_capitulos.sh` lee el estilo del info de la pieza (`bibliomisc role="estilo-cita"`, SC-57) y lo pasa al filtro con `-M gb-estilo-cita`; un estilo que empieza con «verona» cambia la palabra. Sin estilo (`vista_cuadro.sh`), «p.». Una «pág. 40» escrita a mano no pasa por ahí. Un libro ya hecho lo muestra después de regenerar los canónicos. `cite-to-xref.lua` (JATS) no lee el estilo y sigue con «p.». Medido con pandoc 3.1.3: sin estilo y con APA el canónico es idéntico al de antes; con verona-modern, «pág.» y «págs.», también dentro de las notas. Ver SC-68, «EL LOCATOR IMPLÍCITO».
 
-**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57
+ORTOGRAFÍA (tarea de «Asistente», decisiones de Alberto del 28/12/2026: «van los 6»)
+
+Tarea mecánica, como «Espacio fijo»: `engine/revisar_ortografia.pl` y `m_Ortografia`; nunca pasa por el modelo. Revisa el archivo abierto, tal como está en el editor. Solo español.
+
+1. DOS CORRECTORES. Una palabra se avisa solo si la marcan Hunspell y LanguageTool. Medido con LanguageTool 6.8 (es-AR) sobre los nueve .md de un libro terminado de unas 45.000 palabras: Hunspell solo marca 343 palabras distintas, LanguageTool 121, y coinciden en 116; entre las que marca solo Hunspell no apareció ningún error real. Con los filtros quedan 190 avisos en los nueve archivos.
+2. LAS REGLAS. De LanguageTool, además, solo tildes, concordancia y palabras repetidas. Las comas quedan apagadas: más de 50 avisos, ruido o criterio del autor. De 450 tildes quitadas a propósito, Hunspell ve 325 y LanguageTool 410; 39 no las ve ninguno (como, papa, llego).
+3. LO QUE NO SE AVISA. Los apellidos de la bibliografía del proyecto y de los autores, las siglas del libro (SC-78), el diccionario personal, lo que está en otro idioma (`{lang=…}`, GV-105), código, matemática, claves y URL. El informe dice cuántos avisos quedaron afuera y por qué.
+4. LA MEMORIA DEL LIBRO. «Descartar» (el botón «Rechazar» cambia de nombre en esta tarea) anota la palabra en `ortografia.txt`, en la raíz del proyecto, y no se avisa más en todo el libro. Viaja con git; una línea por palabra, en orden. En una regla se anota la regla con su contexto. Apretarlo sobre una fila descartada lo deshace.
+5. DE A UNA. Cada corrección se acepta por separado. «Corregir» ofrece las sugerencias y «Escribir otra…». Lo que está en citas y testimonios sale como dudoso, con (?), igual que la concordancia; una palabra con marcado adentro se señala y se corrige a mano.
+6. SIN MODELO en esta versión. `FOrtografia` sigue igual hasta que la tarea esté probada en producción.
+
+LanguageTool queda congelado en `/opt/languagetool` (SC-95). El script le corrige al pasar dos excepciones del español que cortaban la revisión del capítulo entero (GV-267); el JAR no se toca. Se usa por la línea de comandos y no por su servidor local: el servidor exige todos los idiomas, y la línea de comandos funciona con 28 JAR (27 MB en lugar de 252), con resultados idénticos en el libro entero.
+
+LÍMITE. Ningún corrector ve una palabra que existe y no va ahí («límites habitaciones»): el informe lo dice, y la lectura sigue haciendo falta.
+
+**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
 
@@ -7900,7 +7916,7 @@ LAS REFERENCIAS Y EL PROYECTO (decisiones de Alberto del 27/12/2026)
 
 3. SUPERFICIE DEL DIFF. TextEdit con RichText (GV-107) o WebView (GV-109). Mini-test con un capítulo real: tiempo de pintado y desplazamiento.
 
-4. TRES CAPAS. Hunspell (ortografía) y LanguageTool (reglas gramaticales y ortotipográficas) primero, deterministas; el modelo encima, solo para lo que pide criterio. Propuesta: gbpublisher llama siempre a LanguageTool en orden fijo y pasa sus avisos al modelo junto con el fragmento; los avisos que no piden criterio entran directo a la lista. Descartado: que el modelo llame a LanguageTool por su cuenta. A verificar: los n-gramas para español y portugués, y el idioma de cada fragmento (citas en latín o griego).
+4. LA CAPA DEL MODELO SOBRE LOS CORRECTORES. La detección con Hunspell y LanguageTool ya está (ver «ORTOGRAFÍA»). Falta decidir si el modelo tría los avisos que piden criterio. Descartado: que el modelo llame a LanguageTool por su cuenta. A verificar: portugués, que hoy no tiene tarea de ortografía.
 
 5. TIPOS DE TAREA. Decididos los tres tipos de resultado (cambios, informe, consulta; ver el cuerpo). Falta traducir (texto nuevo para insertar, sin diff): si es una cuarta solapa o una tarea de la de cambios.
 
@@ -7940,7 +7956,7 @@ LAS REFERENCIAS Y EL PROYECTO (decisiones de Alberto del 27/12/2026)
 
 23. PRECIOS Y CONSUMO: el esquema de la tabla de consumo (sesión, proyecto, usuario, mes, modelo, tokens) y de los modelos declarados en FSysAdmin; qué campo de la respuesta trae los tokens en cada uno de los dos protocolos.
 
-24. CASOS DEL 20/12/2026 SIN DECIDIR (propuestas de Claude): NORMALIZAR SIGLAS (inventario mecánico del libro; el modelo solo para variantes y siglas fuera del catálogo, que van a FSiglas; informe de coherencia); MULETILLAS (n-gramas y ecos mecánicos, el modelo agrupa por sentido sin reescribir, informe para el autor); TRIAJE DE HUNSPELL Y LANGUAGETOOL (detectar, triar, decidir, recordar: el falso positivo confirmado va al diccionario o a las reglas de la obra) y LECTURA OBLICUA (informe sobre el mapa del libro); PERSONAS (fuente: una VISTA sobre la tabla bibtex, propuesta de Alberto, sin catálogo nuevo; separar el campo author es un mini-test); BIBLIOGRAFÍA FALTANTE (claves inexistentes y llamadas en texto plano, triaje mecánico, el modelo solo para lo difuso); la CONSULTA AL AUTOR como pieza común (marca visible en el PDF de revisión, lista de pendientes, freno de las salidas finales; el autor revisa el PDF, no un Word con control de cambios); VINCULAR MENCIONES A UN CATÁLOGO CERRADO (citas, siglas y personas como un solo tipo de tarea).
+24. CASOS DEL 20/12/2026 SIN DECIDIR (propuestas de Claude): NORMALIZAR SIGLAS (inventario mecánico del libro; el modelo solo para variantes y siglas fuera del catálogo, que van a FSiglas; informe de coherencia); MULETILLAS (n-gramas y ecos mecánicos, el modelo agrupa por sentido sin reescribir, informe para el autor); LECTURA OBLICUA (informe sobre el mapa del libro); PERSONAS (fuente: una VISTA sobre la tabla bibtex, propuesta de Alberto, sin catálogo nuevo; separar el campo author es un mini-test); BIBLIOGRAFÍA FALTANTE (claves inexistentes y llamadas en texto plano, triaje mecánico, el modelo solo para lo difuso); la CONSULTA AL AUTOR como pieza común (marca visible en el PDF de revisión, lista de pendientes, freno de las salidas finales; el autor revisa el PDF, no un Word con control de cambios); VINCULAR MENCIONES A UN CATÁLOGO CERRADO (citas, siglas y personas como un solo tipo de tarea).
 
 Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
 
@@ -14235,6 +14251,36 @@ Medido con pandoc 3.1.3, la lista `filters/abreviaturas-espacio-fijo.txt` (SC-68
 - Por eso la forma de la casa es `n\sptext{o}¬1` y no `n\sptext{o} 1` (SC-62 con SC-68).
 
 **Relaciones:** apoya:SC-68,vinculo:SC-62,vinculo:GV-133,vinculo:SC-129
+
+### GV-266 — gb.qt5: TextEdit cuenta posiciones en UTF-16 y String.* en caracteres; después de un emoji, seleccionar o reemplazar cae un lugar antes
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gb.qt5 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Medido en el banco (28/12/2026) con un texto que tenía un 😀 antes de la palabra: seleccionar y reemplazar con la posición de `String.InStr` o de un script de perl cayó un carácter antes, y el reemplazo se comió el espacio anterior y dejó la última letra («celdapréstamoo»).
+
+- `String.*` y perl con `-CSA` cuentan caracteres. El `TextEdit` cuenta como Qt, en unidades de UTF-16: un carácter fuera del plano básico (los emoji, algunas letras matemáticas) vale dos. Tildes, eñes, comillas y `¬` valen uno: por eso no se nota en un libro común.
+- La conversión, sin recorrer el texto:
+
+    iPosQt = Len(Conv$(String.Left(sTexto, iPos), "UTF-8", "UTF-16LE")) \ 2
+
+- La conversión vive en el borde, en `m_EditorPrincipal` (`CaracteresAQt` y `QtACaracteres`): cada `Select` y cada lectura del cursor la hacen, y quien llama sigue usando solo caracteres. `m_EditorHTML` usa las mismas funciones. Antes fallaban `FOrtografia` (al aplicar estropeaba la palabra), los signos en par, el cambio de caja, las inserciones, la búsqueda en la lista de referencias y las tareas de «Asistente». Un `Select` escrito fuera de esos dos módulos tiene que convertir.
+
+**Relaciones:** vinculo:SC-129,vinculo:RC-GM-12,vinculo:RC-GM-21,vinculo:GV-45
+
+### GV-267 — LanguageTool 6.8: con es-AR, ciertas oraciones cortan la revisión del archivo entero («types» is null)
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** LanguageTool 6.8 / Java 21 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Encontrado por Alberto (28/12/2026, l-INIGO9): en algunos capítulos la grilla y el informe quedaban vacíos y el pie mostraba el análisis gramatical de una oración. Reproducido con LanguageTool 6.8 completo y con el recortado, siempre con la misma oración, y solo con `-l es-AR`; con `-l es` no falla.
+
+    java.lang.NullPointerException: ... "types" is null  (Unifier.isSatisfied)
+    Error analyzing sentence: '...' with rule VerbAdjective_antipattern:5
+
+- CAUSA. `disambiguation.xml` del español tiene dos `<antipattern>` con `<unify>` (concordancia de género y número). La concordancia se define para la variante base, y con `es-AR` la excepción la busca donde no está cargada. Basta una oración con dos adjetivos seguidos en cierto contexto para que java termine y no se revise nada del archivo. En la rama principal de LanguageTool la excepción sigue igual (28/12/2026).
+- ARREGLO. `revisar_ortografia.pl` (`corregir_reglas`) lee el archivo del JAR, escribe en el temporal una copia con esas dos excepciones dichas género por género y número por número, y la pone adelante en el classpath. Los nueve .md de l-DUEK dan el mismo resultado antes y después.
+- Al cambiar de versión de LanguageTool, revisar si hace falta. Si aparece otra oración que lo corta, el pie y el informe dicen cuál es.
+
+**Relaciones:** apoya:SC-129,vinculo:SC-95
 
 ---
 

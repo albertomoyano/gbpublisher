@@ -1,0 +1,462 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_Ortografia
+' ------------------------------------------------------------------------------
+' LA TAREA «Ortografía» DE LA PESTAÑA «Asistente» (SC-129). PEDIDO DE ALBERTO
+' (28/12/2026): LEYENDO UN LIBRO VIO UN ERROR DE ORTOGRAFÍA QUE NADIE MARCABA.
+'
+' ES UNA TAREA MECÁNICA: LA LÓGICA ESTÁ EN engine/revisar_ortografia.pl
+' (SC-13), QUE CRUZA LanguageTool CON Hunspell Y NO ESCRIBE NADA. NUNCA PASA
+' POR UN MODELO. DECIDIDO POR ALBERTO (28/12/2026):
+'   1. UNA PALABRA SE AVISA SOLO SI LOS DOS CORRECTORES COINCIDEN
+'   2. ADEMÁS, TILDES, CONCORDANCIA Y PALABRAS REPETIDAS; LAS COMAS, NO
+'   3. LO DESCARTADO SE RECUERDA EN ortografia.txt, EN LA RAÍZ DEL PROYECTO:
+'      VIAJA CON git A LOS DEMÁS EQUIPOS
+'   4. CADA CORRECCIÓN, DE A UNA; DESCARTAR UNA PALABRA VALE PARA EL LIBRO
+'   5. LO QUE ESTÁ EN UNA CITA O UN TESTIMONIO SALE COMO DUDOSO
+'   6. SIN MODELO
+' ==============================================================================
+
+Private Const SCRIPT As String = "revisar_ortografia.pl"
+' LA MEMORIA DEL LIBRO, EN LA RAÍZ DEL PROYECTO (DECISIÓN 3)
+Public Const ARCHIVO_MEMORIA As String = "ortografia.txt"
+
+' --- LA ÚLTIMA BÚSQUEDA ---
+Private $aCambios As New CCambioTexto[]
+' LOS AVISOS QUE NO SE MUESTRAN, POR MOTIVO (memoria, nombres…): CANTIDAD
+Private $cFiltrados As New Collection
+Private $sUltimoError As String
+
+' ============================================
+' Función   : UltimoError
+' Propósito : El motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — el motivo; vacío si no hubo error
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Cambios
+' Propósito : Los avisos de la última búsqueda, uno por fila de la grilla
+' Parámetros: ninguno
+' Retorna   : CCambioTexto[] — en el orden del texto
+' ============================================
+Public Function Cambios() As CCambioTexto[]
+
+  Return $aCambios
+
+End
+
+' ============================================
+' Función   : Filtrados
+' Propósito : Los avisos que no se muestran, por motivo
+' Parámetros: ninguno
+' Retorna   : Collection — motivo -> cantidad
+' ============================================
+Public Function Filtrados() As Collection
+
+  Return $cFiltrados
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida la última búsqueda (otro archivo, otro proyecto). La
+'             memoria del libro no se toca: es un archivo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  $aCambios.Clear()
+  $cFiltrados.Clear()
+
+End
+
+' ============================================
+' Función   : RutaMemoria
+' Propósito : El archivo con lo descartado en el proyecto abierto
+' Parámetros: ninguno
+' Retorna   : String — la ruta; el archivo puede no existir todavía
+' ============================================
+Private Function RutaMemoria() As String
+
+  Return m_InicioCierre.RutaProyectoEnCurso &/ ARCHIVO_MEMORIA
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Corre el script sobre el texto del editor y deja los avisos
+' Parámetros: sTexto As String — el texto del editor, tal como está
+'             sIdioma As String — el idioma de la pieza abierta
+' Retorna   : Boolean — True si el script corrió; si no, el motivo en
+'             UltimoError
+' ============================================
+Public Function Buscar(sTexto As String, sIdioma As String) As Boolean
+
+  Dim sArchivo As String
+  Dim sNombres As String
+  Dim sSiglas As String
+  Dim sErrores As String
+  Dim sDiccionario As String
+  Dim aArgumentos As String[]
+  Dim sSalida As String
+  Dim sDetalle As String
+  Dim iCodigo As Integer
+  Dim oCambio As CCambioTexto
+
+  ' --- 1. INICIALIZACIÓN Y VALIDACIÓN ---
+  $sUltimoError = ""
+  Limpiar()
+  ' EN MODO PARCIAL NO HAY CARPETA DEL PROYECTO (SC-06), Y SIN ELLA NO HAY
+  ' DÓNDE GUARDAR LO DESCARTADO
+  If m_InicioCierre.IdProyectoEnCurso <= 0 Or If m_InicioCierre.RutaProyectoEnCurso = "" Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El editor está vacío."
+    Return False
+  Endif
+  If Not IsDir(m_Constantes.DIR_LANGUAGETOOL) Then
+    $sUltimoError = "Falta LanguageTool. Usá «Acerca de... → Controlar integridad del sistema»: lo instala."
+    Return False
+  Endif
+  ' es_ES, EL MISMO QUE ABRE FOrtografia: SU DICCIONARIO PERSONAL TAMBIÉN VALE
+  sDiccionario = m_Hunspell.ObtenerRutaDiccionario("es_ES")
+  If sDiccionario = "" Then sDiccionario = m_Hunspell.ObtenerRutaDiccionario("es_AR")
+  If sDiccionario = "" Then
+    $sUltimoError = "Falta el diccionario español de Hunspell (paquete hunspell-es)."
+    Return False
+  Endif
+
+  ' --- 2. LOS INSUMOS DEL SCRIPT: EL TEXTO DEL EDITOR, CON LO NO GUARDADO, Y
+  ' LO QUE LA BASE SABE DEL LIBRO ---
+  sArchivo = Temp$("ortografia-texto") & ".md"
+  sNombres = Temp$("ortografia-nombres") & ".txt"
+  sSiglas = Temp$("ortografia-siglas") & ".txt"
+  sErrores = Temp$("ortografia-errores") & ".txt"
+  Try File.Save(sArchivo, sTexto)
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+  If Not EscribirNombres(sNombres) Then Return False
+  If Not EscribirSiglas(sSiglas) Then Return False
+
+  ' --- 3. EL SCRIPT ---
+  ' EL MOTIVO DE UN FALLO SALE POR stderr, Y Exec … To NO LO CAPTURA (GV-20):
+  ' SE DESVÍA A UN ARCHIVO CON EL PATRÓN DE PARÁMETROS POSICIONALES (GV-06),
+  ' SIN ARMAR NUNCA LA LÍNEA CON LAS RUTAS (SC-05). -CSA: TODO EN UTF-8
+  If sIdioma = "" Then sIdioma = "es"
+  aArgumentos = ["sh", "-c", "e=\"$1\"; shift; exec \"$@\" 2>\"$e\"", "sh", sErrores,
+    "perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT, sIdioma, sArchivo,
+    "--languagetool", m_Constantes.DIR_LANGUAGETOOL, "--diccionario", sDiccionario,
+    "--personal", m_Hunspell.ObtenerRutaDiccionarioPersonal("es_ES"),
+    "--memoria", RutaMemoria(), "--nombres", sNombres, "--siglas", sSiglas]
+  Try Exec aArgumentos To sSalida
+  If Error Then
+    $sUltimoError = "No se pudo lanzar " & SCRIPT & ": " & Error.Text
+    Return False
+  Endif
+  iCodigo = Process.LastValue
+  Try sDetalle = Trim(File.Load(sErrores))
+  Try Kill sArchivo
+  Try Kill sNombres
+  Try Kill sSiglas
+  Try Kill sErrores
+  If iCodigo <> 0 Then
+    ' EL SCRIPT ESCRIBE EL MOTIVO EN LENGUAJE DE OFICIO; SIN ÉL, EL CÓDIGO
+    $sUltimoError = If(sDetalle <> "", sDetalle, SCRIPT & " terminó con el código " & iCodigo & ".")
+    Return False
+  Endif
+
+  ' --- 4. LECTURA DE LA SALIDA; EL ANCLA ES EL TEXTO REAL DEL EDITOR ---
+  ' EL SCRIPT CUENTA EN CARACTERES, COMO String.Mid (RC-GM-21)
+  LeerSalida(sSalida)
+  For Each oCambio In $aCambios
+    oCambio.Texto = String.Mid(sTexto, oCambio.Inicio + 1, oCambio.Largo)
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EscribirNombres
+' Propósito : Los nombres propios que la base ya conoce: los autores de la
+'             bibliografía del proyecto y los del libro o la revista. Un
+'             apellido que está ahí no se avisa
+' Parámetros: sRuta As String — el archivo a escribir
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function EscribirNombres(sRuta As String) As Boolean
+
+  Dim rDatos As Result
+  Dim aLineas As New String[]
+
+  ' --- 1. LAS PERSONAS DE LA BIBLIOGRAFÍA (SC-102) Y LAS DEL LIBRO ---
+  Try rDatos = m_ConexionBD.mConn.Exec("SELECT c.valor AS nombre FROM bibtex b JOIN bibtex_campo c ON c.id_bibtex = b.id " &
+    "WHERE b.id_proyecto = &1 AND c.campo IN ('author', 'editor', 'translator', 'bookauthor') " &
+    "UNION SELECT a.nombre_completo FROM capitulos p JOIN capitulo_autor ca ON ca.id_capitulo = p.id_capitulo " &
+    "JOIN autores a ON a.id_autor = ca.id_autor WHERE p.id_proyecto = &1 " &
+    "UNION SELECT a.nombre_completo FROM libros_md l JOIN libro_autor la ON la.id_libro = l.id_libro " &
+    "JOIN autores a ON a.id_autor = la.id_autor WHERE l.id_proyecto = &1", m_InicioCierre.IdProyectoEnCurso)
+  If Error Then
+    $sUltimoError = "No se pudieron leer los autores del proyecto: " & Error.Text
+    Return False
+  Endif
+  For Each rDatos
+    If IsNull(rDatos!nombre) Then Continue
+    aLineas.Add(Replace(rDatos!nombre, "\n", " "))
+  Next
+
+  ' --- 2. ARCHIVO ---
+  Try File.Save(sRuta, aLineas.Join("\n") & "\n")
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EscribirSiglas
+' Propósito : Las siglas adoptadas por el libro (SC-78): no se avisan
+' Parámetros: sRuta As String — el archivo a escribir
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function EscribirSiglas(sRuta As String) As Boolean
+
+  Dim rDatos As Result
+  Dim aLineas As New String[]
+
+  Try rDatos = m_ConexionBD.mConn.Exec("SELECT DISTINCT sigla FROM libro_sigla WHERE id_proyecto = &1", m_InicioCierre.IdProyectoEnCurso)
+  If Error Then
+    $sUltimoError = "No se pudieron leer las siglas del libro: " & Error.Text
+    Return False
+  Endif
+  For Each rDatos
+    aLineas.Add(rDatos!sigla)
+  Next
+  Try File.Save(sRuta, aLineas.Join("\n") & "\n")
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerSalida
+' Propósito : Lee los registros C y Z del script
+' Parámetros: sSalida As String — lo que escribió el script
+' Retorna   : nada
+' ============================================
+Private Sub LeerSalida(sSalida As String)
+
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim oCambio As CCambioTexto
+
+  For Each sLinea In Split(sSalida, "\n", "", True)
+    aCampos = Split(sLinea, "\t", "", False, True)
+    Select Case aCampos[0]
+      ' UN AVISO: C inicio largo parrafo_inicio parrafo_largo clase tipo
+      ' propuesta motivo sugerencias memoria
+      Case "C"
+        If aCampos.Count < 11 Then Continue
+        oCambio = New CCambioTexto
+        oCambio.Inicio = CInt(aCampos[1])
+        oCambio.Largo = CInt(aCampos[2])
+        oCambio.ParrafoInicio = CInt(aCampos[3])
+        oCambio.ParrafoLargo = CInt(aCampos[4])
+        oCambio.Norma = aCampos[5]
+        oCambio.Tipo = aCampos[6]
+        oCambio.Propuesta = aCampos[7]
+        oCambio.Motivo = aCampos[8]
+        oCambio.Sugerencias = Split(aCampos[9], "|", "", True)
+        oCambio.Recordar = aCampos[10]
+        $aCambios.Add(oCambio)
+      ' LO QUE NO SE MUESTRA: Z motivo cantidad
+      Case "Z"
+        If aCampos.Count < 3 Then Continue
+        $cFiltrados[aCampos[1]] = CInt(aCampos[2])
+    End Select
+  Next
+
+End
+
+' ============================================
+' Función   : UbicarAncla
+' Propósito : Dónde está ahora la palabra del aviso. Usa la búsqueda de
+'             m_EspacioFijo y además pide que sea una palabra entera:
+'             «prestamo» no puede caer dentro de «prestamos»
+' Parámetros: oCambio As CCambioTexto — el aviso
+'             sTexto As String — el texto del editor ahora
+' Retorna   : Integer — la posición desde 0; -1 si no está o es ambigua
+' ============================================
+Public Function UbicarAncla(oCambio As CCambioTexto, sTexto As String) As Integer
+
+  Dim iPos As Integer
+
+  iPos = m_EspacioFijo.UbicarAncla(oCambio, sTexto)
+  If iPos < 0 Then Return -1
+  If EsLetraEn(sTexto, iPos) Then Return -1
+  If EsLetraEn(sTexto, iPos + oCambio.Largo + 1) Then Return -1
+
+  Return iPos
+
+End
+
+' ============================================
+' Función   : EsLetraEn
+' Propósito : Si en una posición del texto hay una letra
+' Parámetros: sTexto As String — el texto
+'             iPos As Integer — la posición, desde 1; 0 o más allá del final
+'             no es una letra
+' Retorna   : Boolean — True si es una letra
+' ============================================
+Private Function EsLetraEn(sTexto As String, iPos As Integer) As Boolean
+
+  Dim sCaracter As String
+
+  If iPos < 1 Then Return False
+  sCaracter = String.Mid(sTexto, iPos, 1)
+  If sCaracter = "" Then Return False
+
+  Return m_FuncionesGenericas.EsLetra(String.Code(sCaracter))
+
+End
+
+' ============================================
+' Función   : Descartar
+' Propósito : La persona dice que está bien escrito: se anota en la memoria
+'             del libro y se descartan todos los avisos iguales a la vista
+' Parámetros: oCambio As CCambioTexto — el aviso
+' Retorna   : Boolean — True si quedó anotado
+' ============================================
+Public Function Descartar(oCambio As CCambioTexto) As Boolean
+
+  If Not EscribirMemoria(oCambio.Recordar, True) Then Return False
+  CambiarEstado(oCambio.Recordar, "pendiente", "descartada")
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Recuperar
+' Propósito : Deshace un descarte: sale de la memoria del libro y los avisos
+'             vuelven a quedar pendientes
+' Parámetros: oCambio As CCambioTexto — un aviso descartado
+' Retorna   : Boolean — True si se quitó
+' ============================================
+Public Function Recuperar(oCambio As CCambioTexto) As Boolean
+
+  If Not EscribirMemoria(oCambio.Recordar, False) Then Return False
+  CambiarEstado(oCambio.Recordar, "descartada", "pendiente")
+
+  Return True
+
+End
+
+' ============================================
+' Función   : CambiarEstado
+' Propósito : Pasa de un estado a otro todos los avisos con el mismo recuerdo
+' Parámetros: sRecordar As String — la palabra, o la regla con su contexto
+'             sDe As String — el estado que tienen que tener
+'             sA As String — el estado que toman
+' Retorna   : nada
+' ============================================
+Private Sub CambiarEstado(sRecordar As String, sDe As String, sA As String)
+
+  Dim oCambio As CCambioTexto
+
+  For Each oCambio In $aCambios
+    If oCambio.Recordar = sRecordar And If oCambio.Estado = sDe Then oCambio.Estado = sA
+  Next
+
+End
+
+' ============================================
+' Función   : EscribirMemoria
+' Propósito : Agrega o quita una línea de ortografia.txt. Se lee de nuevo cada
+'             vez: pudo llegar otra versión con git. Las líneas van ordenadas,
+'             para que dos equipos que agregan palabras choquen lo menos
+'             posible
+' Parámetros: sLinea As String — la palabra, o «@REGLA contexto»
+'             bAgregar As Boolean — True agrega, False quita
+' Retorna   : Boolean — True si se escribió; si no, el motivo en UltimoError
+' ============================================
+Private Function EscribirMemoria(sLinea As String, bAgregar As Boolean) As Boolean
+
+  Dim aLineas As New String[]
+  Dim sContenido As String
+  Dim sLeida As String
+
+  ' --- 1. LO QUE HAY AHORA, SIN EL ENCABEZADO ---
+  $sUltimoError = ""
+  If Exist(RutaMemoria()) Then
+    Try sContenido = File.Load(RutaMemoria())
+    If Error Then
+      $sUltimoError = "No se pudo leer " & ARCHIVO_MEMORIA & ": " & Error.Text
+      Return False
+    Endif
+  Endif
+  For Each sLeida In Split(sContenido, "\n", "", True)
+    sLeida = Trim(sLeida)
+    If sLeida = "" Or If Left(sLeida, 1) = "#" Or If sLeida = sLinea Then Continue
+    aLineas.Add(sLeida)
+  Next
+
+  ' --- 2. EL CAMBIO, EN ORDEN ---
+  If bAgregar Then aLineas.Add(sLinea)
+  aLineas.Sort()
+
+  ' --- 3. ARCHIVO, CON SU EXPLICACIÓN PARA QUIEN LO ABRA ---
+  Try File.Save(RutaMemoria(), "# Ortografía: lo que en este libro está bien escrito.\n" &
+    "# Lo escribe gbpublisher con «Descartar» («Asistente», tarea «Ortografía»).\n" &
+    "# Una palabra por línea; para que se vuelva a avisar, borrá su línea.\n" & If(aLineas.Count = 0, "", aLineas.Join("\n") & "\n"))
+  If Error Then
+    $sUltimoError = "No se pudo escribir " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : NombreFiltro
+' Propósito : Un motivo de filtrado dicho para la persona
+' Parámetros: sMotivo As String — el nombre del script
+' Retorna   : String — el nombre en el informe
+' ============================================
+Public Function NombreFiltro(sMotivo As String) As String
+
+  Select Case sMotivo
+    Case "memoria"
+      Return "Ya descartados en este libro (" & ARCHIVO_MEMORIA & ")"
+    Case "nombres"
+      Return "Nombres que están en la bibliografía o entre los autores"
+    Case "siglas"
+      Return "Siglas del libro"
+    Case "personal"
+      Return "Palabras de tu diccionario personal"
+    Case "hunspell"
+      Return "Palabras que marcó un solo corrector"
+  End Select
+  Return sMotivo
+
+End

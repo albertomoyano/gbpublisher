@@ -267,6 +267,25 @@ Public Function TextoPlano() As String
 End
 
 ' ============================================
+' Función   : SeleccionarEn
+' Propósito : Select con posiciones en caracteres: las pasa a la cuenta de Qt,
+'             donde un emoji vale dos (GV-266)
+' Parámetros: sTexto As String — el texto del editor, ya leído
+'             iPos As Integer — comienzo, en caracteres, base 0
+'             iLargo As Integer — largo, en caracteres
+' Retorna   : nada
+' ============================================
+
+Private Sub SeleccionarEn(sTexto As String, iPos As Integer, iLargo As Integer)
+
+  Dim iInicioQt As Integer
+
+  iInicioQt = m_EditorPrincipal.CaracteresAQt(sTexto, iPos)
+  $hEditor.Select(iInicioQt, m_EditorPrincipal.CaracteresAQt(sTexto, iPos + iLargo) - iInicioQt)
+
+End
+
+' ============================================
 ' Función   : MostrarTramo
 ' Propósito : Lleva la vista a un párrafo de la lista y lo deja seleccionado,
 '             con el cursor adentro: así los botones de las marcas (amarillo,
@@ -279,11 +298,13 @@ End
 
 Public Sub MostrarTramo(iInicio As Integer, iLargo As Integer)
 
+  Dim sTexto As String
   Dim iTotal As Integer
 
   ' --- 1. LÍMITES DEL TEXTO ---
-  Try iTotal = String.Len($hEditor.Text)
+  Try sTexto = $hEditor.Text
   If Error Then Return
+  iTotal = String.Len(sTexto)
   If iInicio < 0 Then iInicio = 0
   If iInicio > iTotal Then iInicio = iTotal
   If iInicio + iLargo > iTotal Then iLargo = iTotal - iInicio
@@ -291,11 +312,11 @@ Public Sub MostrarTramo(iInicio As Integer, iLargo As Integer)
   ' --- 2. EL PÁRRAFO ARRIBA: SE PASA ANTES POR EL FINAL (GV-52) ---
   ' EL MISMO CAMINO QUE m_EditorPrincipal.IrA: DESDE ABAJO, EnsureVisible DEJA
   ' EL DESTINO EN LA PRIMERA LÍNEA DE LA VISTA
-  $hEditor.Select(iTotal, 0)
+  SeleccionarEn(sTexto, iTotal, 0)
   $hEditor.EnsureVisible()
-  $hEditor.Select(iInicio, 0)
+  SeleccionarEn(sTexto, iInicio, 0)
   $hEditor.EnsureVisible()
-  $hEditor.Select(iInicio, iLargo)
+  SeleccionarEn(sTexto, iInicio, iLargo)
   $hEditor.SetFocus()
 
 End
@@ -809,8 +830,8 @@ Private Function SeleccionarParrafoDelCursor() As Boolean
   Dim iLargo As Integer
 
   ' --- 1. TEXTO Y POSICIÓN ACTUAL ---
-  ' VERIFICADO 2026-09: Pos Y Select DEL TextEdit CUENTAN CARACTERES DEL TEXTO
-  ' PLANO Y SE CORRESPONDEN UNO A UNO CON String.Mid. LOS LÍMITES SE CALCULAN
+  ' Pos Y Select CUENTAN SOBRE EL TEXTO PLANO, COMO String.Mid, SALVO QUE UN
+  ' EMOJI VALE DOS (GV-266): POR ESO SE CONVIERTE AL LEER Y AL SELECCIONAR. LOS LÍMITES SE CALCULAN
   ' ACÁ Y NO CON ToPos, QUE EN LA PRUEBA DEVOLVIÓ SEIS CARACTERES DE MÁS PARA
   ' EL INICIO DEL PÁRRAFO Y QUEDA SIN USAR HASTA RELEVARLO.
   Try sTexto = $hEditor.Text
@@ -819,7 +840,7 @@ Private Function SeleccionarParrafoDelCursor() As Boolean
   iLargo = String.Len(sTexto)
   If iLargo = 0 Then Return False
 
-  Try iPos = $hEditor.Pos
+  Try iPos = m_EditorPrincipal.QtACaracteres(sTexto, $hEditor.Pos)
   If Error Then Return False
 
   ' --- 2. INICIO DEL PÁRRAFO: SALTO DE LÍNEA ANTERIOR ---
@@ -845,7 +866,7 @@ Private Function SeleccionarParrafoDelCursor() As Boolean
   ' --- 4. SELECCIÓN ---
   ' Select TOMA POSICIÓN Y LARGO, NO CUATRO COORDENADAS: LA FIRMA DE CUATRO
   ' ARGUMENTOS DE RC-GM-06 ES DEL TextEditor, QUE ES OTRO CONTROL.
-  Try $hEditor.Select(iInicio, iFin - iInicio)
+  Try SeleccionarEn(sTexto, iInicio, iFin - iInicio)
   If Error Then Return False
 
   Return True
@@ -1119,7 +1140,7 @@ Private Sub MostrarResultado()
 
   iPosicion = $aResultados[$iResultado]
 
-  Try $hEditor.Select(iPosicion, String.Len($sUltimaBusqueda))
+  Try SeleccionarEn($hEditor.Text, iPosicion, String.Len($sUltimaBusqueda))
 
 End
 
