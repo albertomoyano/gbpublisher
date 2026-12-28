@@ -49,6 +49,17 @@ Private $hHttp As HttpClient
 Private $sRespuesta As String
 Private $iElegidas As Integer
 Private $sAvisoSaldo As String
+' HAY UNA CONSULTA EN VUELO: SU RESPUESTA LLEGA AUNQUE LA PERSONA CAMBIE DE
+' PROYECTO. HUÉRFANA = SE CAMBIÓ DE PROYECTO MIENTRAS VOLABA: SE COBRA Y SE
+' REGISTRA, PERO NO SE APLICA (RC-GM-16)
+Private $bEnVuelo As Boolean
+Private $bHuerfana As Boolean
+
+' --- EL ARCHIVO SOBRE EL QUE CORRIÓ «Buscar» ---
+' LAS LLAMADAS GUARDAN POSICIONES DE ESE TEXTO: CON OTRO ARCHIVO EN EL EDITOR
+' NO SE ESCRIBE NI SE ENVÍA NADA (BUG DEL 28/12/2026: AL CAMBIAR DE PROYECTO
+' QUEDABAN LAS PROPUESTAS DEL ANTERIOR)
+Private $sArchivoBuscado As String
 
 ' --- «Corregir»: EL MENÚ Y LA LLAMADA A LA QUE SE APLICA ---
 Private $hMenuCorregir As Menu
@@ -81,6 +92,47 @@ Public Sub InicializarTab()
 End
 
 ' ============================================
+' Función   : CambioDeProyecto
+' Propósito : Olvida los resultados del proyecto que se deja. La llaman los
+'             tres caminos que cambian de proyecto (m_InicioCierre.
+'             OlvidarResultadosDelProyecto), como m_Notas.CambioDeProyecto
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub CambioDeProyecto()
+
+  ' --- 1. UNA CONSULTA EN VUELO QUEDA HUÉRFANA: SU RESPUESTA NO SE APLICA ---
+  If $bEnVuelo Then $bHuerfana = True
+
+  ' --- 2. GRILLA, INFORME Y BOTONES VACÍOS; LA PRIMERA SOLAPA A LA VISTA ---
+  Reiniciar()
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
+
+End
+
+' ============================================
+' Función   : MismoArchivo
+' Propósito : Confirma que el editor tiene abierto el archivo sobre el que
+'             corrió «Buscar». Si no, lo dice y no deja seguir
+' Parámetros: ninguno
+' Retorna   : Boolean — True si es el mismo archivo
+' ============================================
+Private Function MismoArchivo() As Boolean
+
+  ' LAS POSICIONES DE LAS LLAMADAS SON DE ESE TEXTO: EN OTRO, «Aceptar»
+  ' ESCRIBIRÍA DONDE NO VA Y «Enviar» MANDARÍA OTROS PÁRRAFOS
+  If $sArchivoBuscado <> "" And If $sArchivoBuscado = FMain.sRutaArchivoAbierto Then Return True
+  m_Sonido.sonar("Warning")
+  If $sArchivoBuscado = "" Then
+    FMain.lblEstadoIA.Text = "No hay una búsqueda vigente: usá «Buscar»."
+  Else
+    FMain.lblEstadoIA.Text = "Las propuestas son de " & File.Name($sArchivoBuscado) & ". Volvé a ese archivo o buscá de nuevo en este."
+  Endif
+  Return False
+
+End
+
+' ============================================
 ' Función   : Reiniciar
 ' Propósito : Vacía los resultados y deja el botón en «Buscar»
 ' Parámetros: ninguno
@@ -99,7 +151,10 @@ Private Sub Reiniciar()
   FMain.btnAceptarNormaIA.Enabled = False
   FMain.btnVerNormaIA.Enabled = False
   $aEnvio.Clear()
+  $sArchivoBuscado = ""
   PonerFase(FASE_BUSCAR)
+  ' CON UNA CONSULTA HUÉRFANA EN VUELO NO SE ENVÍA OTRA: COMPARTIRÍAN $hHttp
+  If $bEnVuelo Then FMain.btnEjecutarIA.Enabled = False
 
 End
 
@@ -270,6 +325,8 @@ Private Sub Buscar()
     FMain.lblEstadoIA.Text = m_VincularCitas.UltimoError()
     Return
   Endif
+  ' LAS POSICIONES SON DE ESTE ARCHIVO (VER MismoArchivo)
+  $sArchivoBuscado = FMain.sRutaArchivoAbierto
 
   ' --- 2. GRILLA, INFORME Y QUÉ SALDRÍA AL MODELO ---
   LlenarGrid()
@@ -281,6 +338,9 @@ Private Sub Buscar()
     FMain.gvPropuestasIA.Row = 0
     MostrarPropuesta(0)
   Endif
+
+  ' --- 3. EL PIE DICE QUE TERMINÓ (ANTES QUEDABA EN «Buscando llamadas…») ---
+  FMain.lblEstadoIA.Text = File.Name($sArchivoBuscado) & ": " & FMain.gvPropuestasIA.Rows.Count & " llamada(s) para revisar."
 
 End
 
@@ -356,6 +416,7 @@ Public Sub VerSalida()
   Dim sPrompt As String
 
   If $aEnvio.Count = 0 Then Return
+  If Not MismoArchivo() Then Return
   sPrompt = m_LLM.ArmarPrompt(m_VincularCitas.TAREA)
   FMain.txaRespuestaIA.Text = "INSTRUCCIONES (iguales en cada consulta)" & gb.NewLine & gb.NewLine & sPrompt & gb.NewLine & gb.NewLine &
     "LLAMADAS (" & $aEnvio.Count & ", en lotes de " & m_VincularCitas.LLAMADAS_POR_CONSULTA & ")" & gb.NewLine & gb.NewLine &
@@ -375,6 +436,9 @@ Private Sub EnviarAlModelo()
 
   Dim iId As Integer
   Dim iEstado As Integer
+
+  ' --- 0. LOS PÁRRAFOS QUE SALEN SON DEL ARCHIVO BUSCADO ---
+  If Not MismoArchivo() Then Return
 
   ' --- 1. EL MODELO Y SU PROVEEDOR ---
   iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
@@ -447,6 +511,7 @@ Private Sub EnviarLote()
   $hHttp.Async = True
   $hHttp.Timeout = fPlazo
   FMain.lblEstadoIA.Text = "Consultando a " & $rModelo!nombre & ": " & $aLote.Count & " llamada(s)…"
+  $bEnVuelo = True
   $hHttp.Post("application/json", sCuerpo, m_LLM.Encabezados($hProveedor))
 
 End
@@ -472,6 +537,15 @@ End
 ' ============================================
 Public Sub hHttpIA_Error()
 
+  ' --- 1. LA CONSULTA TERMINÓ; SI ERA DE OTRO PROYECTO, NO SE MUESTRA NADA ---
+  $bEnVuelo = False
+  If $bHuerfana Then
+    $bHuerfana = False
+    PonerFase(FASE_BUSCAR)
+    Return
+  Endif
+
+  ' --- 2. LO YA ELEGIDO QUEDA ---
   m_Sonido.sonar("Error")
   $aEnvio.Clear()
   TerminarEnvio()
@@ -489,6 +563,16 @@ Public Sub hHttpIA_Finished()
 
   Dim sContenido As String
   Dim iElegidas As Integer
+
+  ' --- 0. LA CONSULTA TERMINÓ. SI QUEDÓ HUÉRFANA SE REGISTRA LO COBRADO Y
+  ' NO SE APLICA: SUS LLAMADAS SON DEL PROYECTO ANTERIOR (RC-GM-16) ---
+  $bEnVuelo = False
+  If $bHuerfana Then
+    $bHuerfana = False
+    If $hHttp.Code >= 200 And If $hHttp.Code < 300 Then m_LLM.RegistrarConsumo($rModelo!proveedor, $rModelo, m_VincularCitas.TAREA, $sRespuesta)
+    PonerFase(FASE_BUSCAR)
+    Return
+  Endif
 
   ' --- 1. ERROR HTTP: SE CORTA, LO YA ELEGIDO QUEDA ---
   If $hHttp.Code < 200 Or If $hHttp.Code >= 300 Then
@@ -692,6 +776,9 @@ Private Function Escribir(oLlamada As CLlamadaCita, sNuevo As String, sEstado As
 
   Dim iPos As Integer
   Dim iLargoViejo As Integer
+
+  ' --- 0. SOLO EN EL ARCHIVO SOBRE EL QUE SE BUSCÓ ---
+  If Not MismoArchivo() Then Return False
 
   ' --- 1. EL ANCLA, EN EL TEXTO DE AHORA ---
   iPos = m_VincularCitas.UbicarAncla(oLlamada, m_EditorPrincipal.Texto())
