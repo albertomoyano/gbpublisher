@@ -22,7 +22,19 @@
 '                       salida» MUESTRA EL TEXTO EXACTO (SALIDAS APROBADAS)
 ' LA CONSULTA HTTP VIVE ACÁ: LOS EVENTOS DEL HttpClient LLEGAN AL MÓDULO
 ' (MEDIDO CON gbx3 3.19, 27/12/2026).
+'
+' SEGUNDA TAREA (28/12/2026): «Espacio fijo: n.º y siglo», CON SU LÓGICA EN
+' m_EspacioFijo. ES MECÁNICA: SOLO «Buscar», NUNCA SALE NADA AL MODELO, Y
+' CADA CAMBIO SE ACEPTA O SE RECHAZA DE A UNO (SIN «Corregir» NI «Consultar»).
+' LA GRILLA, EL VISOR Y LAS DECISIONES SON LOS MISMOS: CADA FUNCIÓN MIRA DE
+' QUÉ TAREA SON LOS RESULTADOS ($iTarea).
 ' ==============================================================================
+
+' LAS TAREAS, EN EL ORDEN DE cmbTareaIA
+Private Const TAREA_VINCULAR As Integer = 0
+Private Const TAREA_ESPACIO As Integer = 1
+' LA TAREA DE LOS RESULTADOS QUE ESTÁN A LA VISTA
+Private $iTarea As Integer
 
 ' COLUMNAS DE LA GRILLA DE PROPUESTAS (GV-58: CONTEO FIJO)
 Private Const COLUMNAS As Integer = 4
@@ -79,14 +91,16 @@ Public Sub InicializarTab()
   CargarModelos()
 
   ' --- 2. LAS TAREAS QUE EXISTEN; POR AHORA, EL ARCHIVO ABIERTO ---
-  ' LAS DEMÁS TAREAS DE LA MAQUETA SE SUMAN CUANDO TENGAN SU LÓGICA (SC-129)
-  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía"]
-  FMain.cmbTareaIA.Index = 0
+  ' LAS DEMÁS TAREAS DE LA MAQUETA SE SUMAN CUANDO TENGAN SU LÓGICA (SC-129).
+  ' LA GRILLA SE ARMA ANTES: ELEGIR LA TAREA PUEDE DISPARAR cmbTareaIA_Click,
+  ' Y Reiniciar LES PONE TÍTULO A LAS COLUMNAS
+  DisenarGrid()
+  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo"]
+  FMain.cmbTareaIA.Index = TAREA_VINCULAR
   FMain.cmbAlcanceIA.List = ["Archivo abierto"]
   FMain.cmbAlcanceIA.Index = 0
 
-  ' --- 3. GRILLA, TEXTOS Y BOTONES EN SU ESTADO INICIAL ---
-  DisenarGrid()
+  ' --- 3. TEXTOS Y BOTONES EN SU ESTADO INICIAL ---
   Reiniciar()
 
 End
@@ -133,21 +147,54 @@ Private Function MismoArchivo() As Boolean
 End
 
 ' ============================================
+' Función   : CambioDeTarea
+' Propósito : La persona eligió otra tarea en cmbTareaIA: los resultados de
+'             la anterior se van y la grilla se arma para la nueva
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub CambioDeTarea()
+
+  Reiniciar()
+
+End
+
+' ============================================
 ' Función   : Reiniciar
-' Propósito : Vacía los resultados y deja el botón en «Buscar»
+' Propósito : Vacía los resultados y deja el botón en «Buscar», con los
+'             textos de la tarea elegida
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
 Private Sub Reiniciar()
 
+  ' --- 1. LA TAREA ELEGIDA ES LA DE LOS RESULTADOS QUE VENGAN ---
+  $iTarea = FMain.cmbTareaIA.Index
+  If $iTarea < 0 Then $iTarea = TAREA_VINCULAR
+
+  ' --- 2. SIN RESULTADOS DE NINGUNA TAREA ---
   m_VincularCitas.Limpiar()
+  m_EspacioFijo.Limpiar()
   FMain.gvPropuestasIA.Rows.Count = 0
   FMain.txaDiffIA.Text = ""
   FMain.lblMotivoIA.Text = ""
   FMain.txaInformeIA.Text = ""
   FMain.txaRespuestaIA.Text = ""
-  FMain.txaSalidaIA.Text = " Sale: nada. «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
-  FMain.lblEstadoIA.Text = "Busca las llamadas escritas a mano («Thompson (1963)») y propone vincularlas con la bibliografía del proyecto"
+
+  ' --- 3. LOS TEXTOS Y LOS TÍTULOS DE LA GRILLA, SEGÚN LA TAREA ---
+  If $iTarea = TAREA_ESPACIO Then
+    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+    FMain.lblEstadoIA.Text = "Busca «nº 1», «n°1», «siglo XX»… y propone n\\sptext{o}¬1 y siglo¬XX (SC-62, SC-68)"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
+  Else
+    FMain.txaSalidaIA.Text = " Sale: nada. «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+    FMain.lblEstadoIA.Text = "Busca las llamadas escritas a mano («Thompson (1963)») y propone vincularlas con la bibliografía del proyecto"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Origen"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Llamada"
+  Endif
+
+  ' --- 4. BOTONES EN SU ESTADO INICIAL ---
   FMain.btnAceptarNormaIA.Enabled = False
   FMain.btnVerNormaIA.Enabled = False
   $aEnvio.Clear()
@@ -317,13 +364,23 @@ End
 ' ============================================
 Private Sub Buscar()
 
-  ' --- 1. EL SCRIPT, SOBRE EL TEXTO DEL EDITOR (CON LO NO GUARDADO) ---
+  ' --- 1. EL SCRIPT DE LA TAREA, SOBRE EL TEXTO DEL EDITOR (CON LO NO GUARDADO) ---
   Reiniciar()
-  FMain.lblEstadoIA.Text = "Buscando llamadas…"
-  If Not m_VincularCitas.Buscar(m_EditorPrincipal.Texto()) Then
-    m_Sonido.sonar("Warning")
-    FMain.lblEstadoIA.Text = m_VincularCitas.UltimoError()
-    Return
+  If $iTarea = TAREA_ESPACIO Then
+    FMain.lblEstadoIA.Text = "Buscando «n.º» y «siglo»…"
+    ' EL IDIOMA DE LA PIEZA: \sptext ES SOLO DEL ESPAÑOL (SC-62, GV-105)
+    If Not m_EspacioFijo.Buscar(m_EditorPrincipal.Texto(), m_Cuadros.IdiomaPiezaEnCurso()) Then
+      m_Sonido.sonar("Warning")
+      FMain.lblEstadoIA.Text = m_EspacioFijo.UltimoError()
+      Return
+    Endif
+  Else
+    FMain.lblEstadoIA.Text = "Buscando llamadas…"
+    If Not m_VincularCitas.Buscar(m_EditorPrincipal.Texto()) Then
+      m_Sonido.sonar("Warning")
+      FMain.lblEstadoIA.Text = m_VincularCitas.UltimoError()
+      Return
+    Endif
   Endif
   ' LAS POSICIONES SON DE ESTE ARCHIVO (VER MismoArchivo)
   $sArchivoBuscado = FMain.sRutaArchivoAbierto
@@ -340,7 +397,7 @@ Private Sub Buscar()
   Endif
 
   ' --- 3. EL PIE DICE QUE TERMINÓ (ANTES QUEDABA EN «Buscando llamadas…») ---
-  FMain.lblEstadoIA.Text = File.Name($sArchivoBuscado) & ": " & FMain.gvPropuestasIA.Rows.Count & " llamada(s) para revisar."
+  FMain.lblEstadoIA.Text = File.Name($sArchivoBuscado) & ": " & FMain.gvPropuestasIA.Rows.Count & IIf($iTarea = TAREA_ESPACIO, " cambio(s)", " llamada(s)") & " para revisar."
 
 End
 
@@ -360,8 +417,15 @@ Private Sub PrepararSalida()
   Dim rModelo As Result
   Dim iCaracteres As Integer
 
-  ' --- 1. LO QUE EL MODELO PODRÍA RESOLVER ---
+  ' --- 0. UNA TAREA MECÁNICA NO SALE NUNCA AL MODELO (SC-129) ---
   $aEnvio.Clear()
+  If $iTarea = TAREA_ESPACIO Then
+    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: cada cambio se acepta o se rechaza de a uno"
+    PonerFase(FASE_BUSCAR)
+    Return
+  Endif
+
+  ' --- 1. LO QUE EL MODELO PODRÍA RESOLVER ---
   For Each oLlamada In m_VincularCitas.Llamadas()
     If m_VincularCitas.NecesitaModelo(oLlamada) Then
       $aEnvio.Add(oLlamada)
@@ -665,12 +729,10 @@ End
 ' ============================================
 Private Sub LlenarGrid()
 
-  Dim aLlamadas As CLlamadaCita[]
   Dim i As Integer
 
-  aLlamadas = m_VincularCitas.Llamadas()
-  FMain.gvPropuestasIA.Rows.Count = aLlamadas.Count
-  For i = 0 To aLlamadas.Max
+  FMain.gvPropuestasIA.Rows.Count = CantidadFilas()
+  For i = 0 To FMain.gvPropuestasIA.Rows.Count - 1
     PintarFila(i)
   Next
 
@@ -688,6 +750,13 @@ Private Sub PintarFila(iFila As Integer)
   Dim sPropuesta As String
   Dim sEstado As String
 
+  ' --- 1. LA TAREA MECÁNICA TIENE SU FILA ---
+  If $iTarea = TAREA_ESPACIO Then
+    PintarCambio(iFila)
+    Return
+  Endif
+
+  ' --- 2. UNA LLAMADA DE «Vincular citas» ---
   oLlamada = m_VincularCitas.Llamadas()[iFila]
   sPropuesta = m_VincularCitas.Propuesta(oLlamada)
   sEstado = oLlamada.Estado
@@ -716,7 +785,11 @@ Public Sub MostrarPropuesta(iFila As Integer)
   Dim sPropuesta As String
   Dim iPos As Integer
 
-  ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA ---
+  ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA; LA TAREA MECÁNICA TIENE SU VISOR ---
+  If $iTarea = TAREA_ESPACIO Then
+    MostrarCambio(iFila)
+    Return
+  Endif
   If iFila < 0 Or iFila >= m_VincularCitas.Llamadas().Count Then Return
   oLlamada = m_VincularCitas.Llamadas()[iFila]
 
@@ -815,6 +888,11 @@ Public Sub Aceptar()
   Dim oLlamada As CLlamadaCita
   Dim sPropuesta As String
 
+  ' LA TAREA MECÁNICA: EL CAMBIO DE LA FILA, DE A UNO (ALBERTO, 28/12/2026)
+  If $iTarea = TAREA_ESPACIO Then
+    DecidirCambio(True)
+    Return
+  Endif
   oLlamada = LlamadaElegida()
   If Not oLlamada Then Return
   If oLlamada.Estado <> "pendiente" Then Return
@@ -838,6 +916,10 @@ Public Sub Rechazar()
 
   Dim oLlamada As CLlamadaCita
 
+  If $iTarea = TAREA_ESPACIO Then
+    DecidirCambio(False)
+    Return
+  Endif
   oLlamada = LlamadaElegida()
   If Not oLlamada Then Return
   If oLlamada.Estado <> "pendiente" Then Return
@@ -857,6 +939,7 @@ Public Sub ConsultarAutor()
 
   Dim oLlamada As CLlamadaCita
 
+  If SinEsaDecision("Consultar") Then Return
   oLlamada = LlamadaElegida()
   If Not oLlamada Then Return
   If oLlamada.Estado <> "pendiente" Then Return
@@ -875,20 +958,21 @@ Private Sub Avanzar()
 
   Dim iFila As Integer
   Dim i As Integer
-  Dim aLlamadas As CLlamadaCita[]
 
-  aLlamadas = m_VincularCitas.Llamadas()
   iFila = FMain.gvPropuestasIA.Row
   PintarFila(iFila)
   ArmarInforme()
-  For i = iFila + 1 To aLlamadas.Max
-    If aLlamadas[i].Estado = "pendiente" Then
+  For i = iFila + 1 To CantidadFilas() - 1
+    If EstadoFila(i) = "pendiente" Then
       FMain.gvPropuestasIA.Row = i
       MostrarPropuesta(i)
+      ' LA PRÓXIMA PENDIENTE QUEDA A LA VISTA EN EL EDITOR, COMO CON UN CLIC
+      SeleccionarEnEditor(i)
       Return
     Endif
   Next
   MostrarPropuesta(iFila)
+  SeleccionarEnEditor(iFila)
 
 End
 
@@ -907,7 +991,8 @@ Public Sub Corregir()
   Dim hOtras As Menu
   Dim sClave As String
 
-  ' --- 1. LA LLAMADA ---
+  ' --- 1. LA LLAMADA (LA TAREA MECÁNICA NO TIENE «Corregir») ---
+  If SinEsaDecision("Corregir") Then Return
   oLlamada = LlamadaElegida()
   If Not oLlamada Then Return
   If oLlamada.Estado <> "pendiente" Then Return
@@ -999,6 +1084,12 @@ Private Sub ArmarInforme()
   Dim sLinea As String
   Dim sHtml As String
 
+  ' --- 0. LA TAREA MECÁNICA TIENE SU INFORME ---
+  If $iTarea = TAREA_ESPACIO Then
+    ArmarInformeEspacio()
+    Return
+  Endif
+
   ' --- 1. LAS CUENTAS ---
   For Each sOrigen In ["script", "modelo", "persona", "a decidir", "aceptada", "rechazada", "consulta"]
     cCuenta[sOrigen] = 0
@@ -1030,6 +1121,263 @@ Private Sub ArmarInforme()
     sHtml &= "<br><b>Entradas que no se citan en ningún .md del libro</b> (los demás archivos, como están en el disco)<br>"
     For Each sLinea In m_VincularCitas.NoCitadas()
       sHtml &= Html$(sLinea) & "<br>"
+    Next
+  Endif
+  FMain.txaInformeIA.RichText = sHtml
+
+End
+
+' ============================================
+' Función   : CantidadFilas
+' Propósito : Cuántas filas tiene la grilla con los resultados a la vista
+' Parámetros: ninguno
+' Retorna   : Integer — las llamadas o los cambios de la última búsqueda
+' ============================================
+Private Function CantidadFilas() As Integer
+
+  If $iTarea = TAREA_ESPACIO Then Return m_EspacioFijo.Cambios().Count
+  Return m_VincularCitas.Llamadas().Count
+
+End
+
+' ============================================
+' Función   : EstadoFila
+' Propósito : El estado de la llamada o del cambio de una fila
+' Parámetros: iFila As Integer — la fila
+' Retorna   : String — pendiente, aceptada, rechazada…
+' ============================================
+Private Function EstadoFila(iFila As Integer) As String
+
+  If $iTarea = TAREA_ESPACIO Then Return m_EspacioFijo.Cambios()[iFila].Estado
+  Return m_VincularCitas.Llamadas()[iFila].Estado
+
+End
+
+' ============================================
+' Función   : SinEsaDecision
+' Propósito : «Corregir» y «Consultar» son de «Vincular citas»: en la tarea
+'             mecánica solo se acepta o se rechaza
+' Parámetros: sBoton As String — el botón que se apretó
+' Retorna   : Boolean — True si la tarea a la vista no la tiene (ya avisado)
+' ============================================
+Private Function SinEsaDecision(sBoton As String) As Boolean
+
+  If $iTarea <> TAREA_ESPACIO Then Return False
+  FMain.lblEstadoIA.Text = "«" & sBoton & "» no se usa en esta tarea: cada cambio se acepta o se rechaza."
+  Return True
+
+End
+
+' ============================================
+' Función   : PintarCambio
+' Propósito : Escribe la fila de un cambio de la tarea mecánica
+' Parámetros: iFila As Integer — fila (= índice del cambio)
+' Retorna   : nada
+' ============================================
+Private Sub PintarCambio(iFila As Integer)
+
+  Dim oCambio As CCambioTexto
+  Dim sEstado As String
+
+  oCambio = m_EspacioFijo.Cambios()[iFila]
+  sEstado = oCambio.Estado
+  If sEstado = "caida" Then sEstado = "caída"
+  FMain.gvPropuestasIA[iFila, COL_ESTADO].Text = sEstado
+  FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = oCambio.Tipo
+  FMain.gvPropuestasIA[iFila, COL_TEXTO].Text = Replace(oCambio.Texto, "\n", " ")
+  FMain.gvPropuestasIA[iFila, COL_PROPUESTA].Text = oCambio.Propuesta
+
+End
+
+' ============================================
+' Función   : MostrarCambio
+' Propósito : En el visor, el párrafo con el texto tachado en rojo y la
+'             propuesta en verde; abajo, el motivo
+' Parámetros: iFila As Integer — fila de gvPropuestasIA
+' Retorna   : nada
+' ============================================
+Private Sub MostrarCambio(iFila As Integer)
+
+  Dim oCambio As CCambioTexto
+  Dim sTexto As String
+  Dim iPos As Integer
+  Dim sAntes As String
+  Dim sDespues As String
+
+  ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA ---
+  If iFila < 0 Or iFila >= m_EspacioFijo.Cambios().Count Then Return
+  oCambio = m_EspacioFijo.Cambios()[iFila]
+  FMain.lblMotivoIA.Text = " " & IIf(oCambio.Tipo = "dudosa", "Dudosa: ", "") & oCambio.Motivo
+
+  ' --- 2. EL PÁRRAFO TAL COMO ESTÁ AHORA EN EL EDITOR ---
+  sTexto = m_EditorPrincipal.Texto()
+  iPos = m_EspacioFijo.UbicarAncla(oCambio, sTexto)
+  If iPos < 0 Then
+    FMain.txaDiffIA.RichText = "<i>El texto ya no está donde estaba: cambió.</i>"
+    Return
+  Endif
+  sAntes = String.Mid(sTexto, oCambio.ParrafoInicio + 1, Max(0, iPos - oCambio.ParrafoInicio))
+  sDespues = String.Mid(sTexto, iPos + oCambio.Largo + 1, Max(0, oCambio.ParrafoInicio + oCambio.ParrafoLargo - iPos - oCambio.Largo))
+
+  ' --- 3. ROJO TACHADO LO QUE SALE, VERDE LO QUE ENTRA (SC-15: POR HTML) ---
+  ' YA ACEPTADO, EL TEXTO ES LA PROPUESTA: SOLO EN VERDE
+  If oCambio.Estado = "aceptada" Then
+    FMain.txaDiffIA.RichText = Html$(sAntes) & "<span style='background-color:#d7f5d7'>" & Html$(oCambio.Texto) & "</span>" & Html$(sDespues)
+  Else
+    FMain.txaDiffIA.RichText = Html$(sAntes) &
+      "<span style='background-color:#ffd7d7; text-decoration:line-through'>" & Html$(oCambio.Texto) & "</span>" &
+      " <span style='background-color:#d7f5d7'>" & Html$(oCambio.Propuesta) & "</span>" &
+      Html$(sDespues)
+  Endif
+
+End
+
+' ============================================
+' Función   : SeleccionarEnEditor
+' Propósito : Deja seleccionado en el editor el tramo de la fila elegida,
+'             con su párrafo arriba de la vista, para leer el entorno de
+'             una mirada (pedido de Alberto, 28/12/2026: con el cursor solo
+'             no se veía dónde estaba). «Resaltar» es seleccionar, como en
+'             m_BuscarRegex.MostrarCoincidencia: colorear con Format
+'             entraría en el deshacer (GV-46). El foco queda en la grilla
+' Parámetros: iFila As Integer — fila de gvPropuestasIA
+' Retorna   : nada
+' ============================================
+Public Sub SeleccionarEnEditor(iFila As Integer)
+
+  Dim oLlamada As CLlamadaCita
+  Dim oCambio As CCambioTexto
+  Dim iPos As Integer
+  Dim iLargo As Integer
+
+  ' --- 1. VALIDACIÓN: SOLO EN EL ARCHIVO DONDE SE BUSCÓ, SIN AVISO ---
+  ' EN OTRO ARCHIVO LAS POSICIONES NO VALEN; EL VISOR YA MUESTRA EL PÁRRAFO
+  If $sArchivoBuscado = "" Or If $sArchivoBuscado <> FMain.sRutaArchivoAbierto Then Return
+  If iFila < 0 Or iFila >= CantidadFilas() Then Return
+
+  ' --- 2. DÓNDE ESTÁ AHORA EL TRAMO, SEGÚN LA TAREA ---
+  ' EL ANCLA SE BUSCA DE NUEVO: EL TEXTO PUDO CAMBIAR DESDE «Buscar» (SC-37)
+  If $iTarea = TAREA_ESPACIO Then
+    oCambio = m_EspacioFijo.Cambios()[iFila]
+    iPos = m_EspacioFijo.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
+    iLargo = oCambio.Largo
+  Else
+    oLlamada = m_VincularCitas.Llamadas()[iFila]
+    iPos = m_VincularCitas.UbicarAncla(oLlamada, m_EditorPrincipal.Texto())
+    iLargo = oLlamada.Largo
+  Endif
+  ' SI NO APARECE, EL EDITOR NO SE MUEVE: EL VISOR YA DICE QUE CAMBIÓ
+  If iPos < 0 Then Return
+
+  ' --- 3. SELECCIÓN CON EL PÁRRAFO ARRIBA (EL MISMO CAMINO QUE LOS DEMÁS SALTOS) ---
+  m_EditorPrincipal.IrA(iPos, iLargo)
+
+End
+
+' ============================================
+' Función   : DecidirCambio
+' Propósito : Acepta (escribe en el editor) o rechaza el cambio de la fila
+'             elegida, y pasa al próximo pendiente. Siempre de a uno
+' Parámetros: bAceptar As Boolean — True acepta, False rechaza
+' Retorna   : nada
+' ============================================
+Private Sub DecidirCambio(bAceptar As Boolean)
+
+  Dim iFila As Integer
+  Dim oCambio As CCambioTexto
+  Dim iPos As Integer
+  Dim iLargoViejo As Integer
+
+  ' --- 1. EL CAMBIO DE LA FILA, SI SIGUE PENDIENTE ---
+  iFila = FMain.gvPropuestasIA.Row
+  If iFila < 0 Or iFila >= m_EspacioFijo.Cambios().Count Then
+    FMain.lblEstadoIA.Text = "Elegí un cambio de la lista."
+    Return
+  Endif
+  oCambio = m_EspacioFijo.Cambios()[iFila]
+  If oCambio.Estado <> "pendiente" Then Return
+
+  ' --- 2. RECHAZAR: EL TEXTO NO CAMBIA ---
+  If Not bAceptar Then
+    oCambio.Estado = "rechazada"
+    Avanzar()
+    Return
+  Endif
+
+  ' --- 3. ACEPTAR: SOLO EN EL ARCHIVO BUSCADO Y CON EL ANCLA EN SU LUGAR ---
+  If Not MismoArchivo() Then Return
+  iPos = m_EspacioFijo.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
+  If iPos < 0 Then
+    oCambio.Estado = "caida"
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = "El texto ya no está como estaba: no se escribió nada. Buscá de nuevo."
+    Avanzar()
+    Return
+  Endif
+
+  ' --- 4. REEMPLAZO CON DESHACER (m_EditorPrincipal, SC-18); LOS QUE SIGUEN SE CORREN ---
+  iLargoViejo = oCambio.Largo
+  If Not m_EditorPrincipal.ReemplazarTramo(iPos, iLargoViejo, oCambio.Propuesta) Then Return
+  oCambio.Inicio = iPos
+  m_EspacioFijo.CorrerPosiciones(iPos, String.Len(oCambio.Propuesta) - iLargoViejo)
+  oCambio.Largo = String.Len(oCambio.Propuesta)
+  oCambio.Texto = oCambio.Propuesta
+  oCambio.Estado = "aceptada"
+  Avanzar()
+
+End
+
+' ============================================
+' Función   : ArmarInformeEspacio
+' Propósito : La solapa «Informe» de la tarea mecánica: cuántos cambios hay
+'             por norma y por tipo, lo que no se tocó por estar en una zona
+'             prohibida y la cuenta de los demás .md del libro
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ArmarInformeEspacio()
+
+  Dim oCambio As CCambioTexto
+  Dim cCuenta As New Collection
+  Dim sClave As String
+  Dim sHtml As String
+  Dim sZona As String
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim iPendientes As Integer
+
+  ' --- 1. LAS CUENTAS: NORMA Y TIPO; Y LO DECIDIDO ---
+  For Each sClave In ["numero segura", "numero dudosa", "siglo segura", "siglo dudosa", "aceptada", "rechazada", "caida"]
+    cCuenta[sClave] = 0
+  Next
+  For Each oCambio In m_EspacioFijo.Cambios()
+    sClave = oCambio.Norma & " " & oCambio.Tipo
+    If cCuenta.Exist(sClave) Then cCuenta[sClave] = cCuenta[sClave] + 1
+    If cCuenta.Exist(oCambio.Estado) Then cCuenta[oCambio.Estado] = cCuenta[oCambio.Estado] + 1
+    If oCambio.Estado = "pendiente" Then Inc iPendientes
+  Next
+
+  ' --- 2. EL ARCHIVO ABIERTO ---
+  sHtml = "<b>Espacio fijo: n.º y siglo</b> — " & Html$(File.Name($sArchivoBuscado)) & "<br><br>" &
+    "Número (n\\sptext{o}¬1): " & cCuenta["numero segura"] & " seguras, " & cCuenta["numero dudosa"] & " dudosas<br>" &
+    "Siglo (siglo¬XX): " & cCuenta["siglo segura"] & " seguras, " & cCuenta["siglo dudosa"] & " dudosas<br>" &
+    "Aceptadas: " & cCuenta["aceptada"] & " · Rechazadas: " & cCuenta["rechazada"] & " · Caídas: " & cCuenta["caida"] & " · Sin decidir: " & iPendientes & "<br>"
+
+  ' --- 3. LO QUE NO SE PROPUSO, Y POR QUÉ ---
+  If m_EspacioFijo.Zonas().Count > 0 Then
+    sHtml &= "<br><b>No se tocan</b> (la forma de la casa no va en esos lugares)<br>"
+    For Each sZona In m_EspacioFijo.Zonas()
+      sHtml &= sZona & " " & Html$(m_EspacioFijo.NombreZona(m_EspacioFijo.Zonas().Key)) & "<br>"
+    Next
+  Endif
+
+  ' --- 4. LOS DEMÁS .md DEL LIBRO, COMO ESTÁN EN EL DISCO ---
+  If m_EspacioFijo.Archivos().Count > 0 Then
+    sHtml &= "<br><b>En los demás archivos del libro</b> (abrilos y usá «Buscar»)<br>"
+    For Each sLinea In m_EspacioFijo.Archivos()
+      aCampos = Split(sLinea, "\t")
+      If aCampos[1] = "0" And If aCampos[2] = "0" Then Continue
+      sHtml &= Html$(File.Name(aCampos[0])) & ": " & aCampos[1] & " seguras, " & aCampos[2] & " dudosas<br>"
     Next
   Endif
   FMain.txaInformeIA.RichText = sHtml

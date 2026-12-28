@@ -1,0 +1,274 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_EspacioFijo
+' ------------------------------------------------------------------------------
+' LA TAREA «Espacio fijo: n.º y siglo» DE LA PESTAÑA «Asistente» (SC-129).
+' PEDIDO DE ALBERTO (28/12/2026): LOS WORD DE LOS AUTORES TRAEN «nº 1»,
+' «n°1», «n.^o^ 1», «siglo XX»… Y LA CASA ESCRIBE n\sptext{o}¬1 (SC-62, LA
+' VOLADA; SC-68, EL ESPACIO FIJO) Y siglo¬XX.
+'
+' ES UNA TAREA MECÁNICA: LA LÓGICA ESTÁ EN engine/espacio_fijo.pl (SC-13),
+' QUE DEVUELVE PROPUESTAS Y NO ESCRIBE NADA. NUNCA PASA POR EL MODELO. CADA
+' CAMBIO SE ACEPTA DE A UNO: SIN ACEPTACIÓN EN BLOQUE (DECISIÓN DE ALBERTO,
+' 28/12/2026). DECIDIDO TAMBIÉN: «siglos¬XIX y¬XX»; «núm.» Y «Nro.» SE
+' PROPONEN COMO n\sptext{o}¬, ENTRE LAS DUDOSAS.
+' ==============================================================================
+
+Public Const TAREA As String = "espacio_fijo"
+Private Const SCRIPT As String = "espacio_fijo.pl"
+
+' --- LA ÚLTIMA BÚSQUEDA ---
+Private $aCambios As New CCambioTexto[]
+' LOS CASOS QUE NO SE PROPONEN, POR ZONA (codigo, url, latex…): CANTIDAD
+Private $cZonas As New Collection
+' LA CUENTA DE LOS DEMÁS .md DEL LIBRO: «archivo<TAB>seguras<TAB>dudosas»
+Private $aArchivos As New String[]
+Private $sUltimoError As String
+
+' ============================================
+' Función   : UltimoError
+' Propósito : El motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — el motivo; vacío si no hubo error
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Cambios
+' Propósito : Los cambios de la última búsqueda, uno por fila de la grilla
+' Parámetros: ninguno
+' Retorna   : CCambioTexto[] — en el orden del texto
+' ============================================
+Public Function Cambios() As CCambioTexto[]
+
+  Return $aCambios
+
+End
+
+' ============================================
+' Función   : Zonas
+' Propósito : Los casos que no se propusieron, por la zona donde están
+' Parámetros: ninguno
+' Retorna   : Collection — zona -> cantidad
+' ============================================
+Public Function Zonas() As Collection
+
+  Return $cZonas
+
+End
+
+' ============================================
+' Función   : Archivos
+' Propósito : La cuenta de los demás .md del libro, como están en el disco
+' Parámetros: ninguno
+' Retorna   : String[] — «ruta<TAB>seguras<TAB>dudosas»
+' ============================================
+Public Function Archivos() As String[]
+
+  Return $aArchivos
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida la última búsqueda (otro archivo, otro proyecto)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  $aCambios.Clear()
+  $cZonas.Clear()
+  $aArchivos.Clear()
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Corre el script sobre el texto del editor y deja los cambios
+'             propuestos
+' Parámetros: sTexto As String — el texto del editor, tal como está
+'             sIdioma As String — el idioma de la pieza abierta
+' Retorna   : Boolean — True si el script corrió; si no, el motivo en
+'             UltimoError
+' ============================================
+Public Function Buscar(sTexto As String, sIdioma As String) As Boolean
+
+  Dim sArchivo As String
+  Dim aArgumentos As String[]
+  Dim sSalida As String
+  Dim oCambio As CCambioTexto
+
+  ' --- 1. INICIALIZACIÓN Y VALIDACIÓN ---
+  $sUltimoError = ""
+  Limpiar()
+  If m_InicioCierre.IdProyectoEnCurso <= 0 Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El editor está vacío."
+    Return False
+  Endif
+
+  ' --- 2. EL TEXTO DEL EDITOR, CON LO NO GUARDADO (LAS POSICIONES SON LAS
+  ' DEL EDITOR) ---
+  sArchivo = Temp$("espacio-fijo") & ".md"
+  Try File.Save(sArchivo, sTexto)
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  ' --- 3. EL SCRIPT; LOS DEMÁS .md DEL LIBRO, SOLO PARA CONTARLOS ---
+  ' Exec CON ARRAY, NUNCA Shell (SC-05). -CSA: ARGUMENTOS Y SALIDA EN UTF-8
+  If sIdioma = "" Then sIdioma = "es"
+  aArgumentos = ["perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT, sIdioma, sArchivo, "--abierto", FMain.sRutaArchivoAbierto]
+  aArgumentos.Insert(m_VincularCitas.OtrosArchivos())
+  Try Exec aArgumentos To sSalida
+  If Error Then
+    $sUltimoError = "No se pudo lanzar " & SCRIPT & ": " & Error.Text
+    Return False
+  Endif
+  If Process.LastValue <> 0 Then
+    $sUltimoError = SCRIPT & " terminó con el código " & Process.LastValue & "."
+    Return False
+  Endif
+  Try Kill sArchivo
+
+  ' --- 4. LECTURA DE LA SALIDA; EL ANCLA ES EL TEXTO REAL DEL EDITOR ---
+  ' EL SCRIPT CUENTA EN CARACTERES, COMO String.Mid (RC-GM-21)
+  LeerSalida(sSalida)
+  For Each oCambio In $aCambios
+    oCambio.Texto = String.Mid(sTexto, oCambio.Inicio + 1, oCambio.Largo)
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerSalida
+' Propósito : Lee los registros C, Z y F del script
+' Parámetros: sSalida As String — lo que escribió el script
+' Retorna   : nada
+' ============================================
+Private Sub LeerSalida(sSalida As String)
+
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim oCambio As CCambioTexto
+
+  For Each sLinea In Split(sSalida, "\n", "", True)
+    aCampos = Split(sLinea, "\t", "", False, True)
+    Select Case aCampos[0]
+      ' UN CAMBIO: C inicio largo parrafo_inicio parrafo_largo norma tipo propuesta motivo
+      Case "C"
+        If aCampos.Count < 9 Then Continue
+        oCambio = New CCambioTexto
+        oCambio.Inicio = CInt(aCampos[1])
+        oCambio.Largo = CInt(aCampos[2])
+        oCambio.ParrafoInicio = CInt(aCampos[3])
+        oCambio.ParrafoLargo = CInt(aCampos[4])
+        oCambio.Norma = aCampos[5]
+        oCambio.Tipo = aCampos[6]
+        oCambio.Propuesta = aCampos[7]
+        oCambio.Motivo = aCampos[8]
+        $aCambios.Add(oCambio)
+      ' LO QUE NO SE PROPUSO, POR ZONA: Z zona cantidad
+      Case "Z"
+        If aCampos.Count < 3 Then Continue
+        $cZonas[aCampos[1]] = CInt(aCampos[2])
+      ' LA CUENTA DE OTRO .md: F archivo seguras dudosas
+      Case "F"
+        If aCampos.Count < 4 Then Continue
+        $aArchivos.Add(aCampos[1] & "\t" & aCampos[2] & "\t" & aCampos[3])
+    End Select
+  Next
+
+End
+
+' ============================================
+' Función   : UbicarAncla
+' Propósito : Dónde está ahora el texto del cambio: en su lugar, o una sola
+'             vez cerca de su párrafo (el texto pudo moverse por otros
+'             cambios). Si no, el cambio se cae y no se pisa nada
+' Parámetros: oCambio As CCambioTexto — el cambio
+'             sTexto As String — el texto del editor ahora
+' Retorna   : Integer — la posición desde 0; -1 si no está o es ambigua
+' ============================================
+Public Function UbicarAncla(oCambio As CCambioTexto, sTexto As String) As Integer
+
+  Dim iDesde As Integer
+  Dim iPrimera As Integer
+  Dim iSegunda As Integer
+  Dim iLimite As Integer
+
+  ' --- 1. DONDE ESTABA ---
+  If String.Mid(sTexto, oCambio.Inicio + 1, oCambio.Largo) = oCambio.Texto Then Return oCambio.Inicio
+
+  ' --- 2. UNA SOLA VEZ CERCA: EL PÁRRAFO, CON MARGEN POR LO QUE SE ESCRIBIÓ ---
+  iDesde = Max(1, oCambio.ParrafoInicio + 1 - 500)
+  iLimite = oCambio.ParrafoInicio + oCambio.ParrafoLargo + 1000
+  iPrimera = String.InStr(sTexto, oCambio.Texto, iDesde)
+  If iPrimera = 0 Or iPrimera > iLimite Then Return -1
+  iSegunda = String.InStr(sTexto, oCambio.Texto, iPrimera + 1)
+  If iSegunda > 0 And If iSegunda <= iLimite Then Return -1
+
+  Return iPrimera - 1
+
+End
+
+' ============================================
+' Función   : CorrerPosiciones
+' Propósito : Después de escribir en el editor, los cambios que siguen se
+'             corren lo que creció o se achicó el texto
+' Parámetros: iDesde As Integer — dónde estaba lo reemplazado
+'             iDiferencia As Integer — largo nuevo menos largo viejo
+' Retorna   : nada
+' ============================================
+Public Sub CorrerPosiciones(iDesde As Integer, iDiferencia As Integer)
+
+  Dim oCambio As CCambioTexto
+
+  For Each oCambio In $aCambios
+    If oCambio.Inicio > iDesde Then oCambio.Inicio += iDiferencia
+    If oCambio.ParrafoInicio > iDesde Then
+      oCambio.ParrafoInicio += iDiferencia
+    Else If oCambio.ParrafoInicio + oCambio.ParrafoLargo >= iDesde Then
+      oCambio.ParrafoLargo += iDiferencia
+    Endif
+  Next
+
+End
+
+' ============================================
+' Función   : NombreZona
+' Propósito : Una zona del script dicha para la persona
+' Parámetros: sZona As String — el nombre del script
+' Retorna   : String — el nombre en el informe
+' ============================================
+Public Function NombreZona(sZona As String) As String
+
+  Select Case sZona
+    Case "codigo"
+      Return "en código, comentarios o el encabezado YAML"
+    Case "url"
+      Return "en direcciones web"
+    Case "matematica"
+      Return "en matemática"
+    Case "latex"
+      Return "dentro de órdenes de LaTeX (\\index…)"
+    Case "clave"
+      Return "en claves de cita"
+    Case "otro_idioma"
+      Return "en texto en otro idioma (\\sptext es solo del español, GV-105)"
+  End Select
+  Return sZona
+
+End

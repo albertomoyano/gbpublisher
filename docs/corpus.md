@@ -4364,7 +4364,7 @@ LAS SALIDAS
 
 EL LOCATOR IMPLÍCITO
 
-`[@clave, 22]` da «p. 22» (`cite-to-biblioref-db.lua` y `cite-to-xref.lua`). El prefijo iba separado por un Space y la línea podía partirse entre «p.» y el número; ahora va en el mismo Str, con U+00A0. Un sufijo con letras («pág. 40») no pasa por ahí: lo une la lista.
+`[@clave, 22]` da «p. 22» (`cite-to-biblioref-db.lua` y `cite-to-xref.lua`). En un libro con Verona, `cite-to-biblioref-db.lua` escribe «pág. 22» y «págs. 22-25»: lee el estilo del info, que le pasa `generar_canonicos_capitulos.sh` con `-M gb-estilo-cita` (decisión de Alberto, 27/12/2026; ver SC-129, «LAS REFERENCIAS Y EL PROYECTO»). El prefijo iba separado por un Space y la línea podía partirse entre «p.» y el número; ahora va en el mismo Str, con U+00A0. Un sufijo con letras («pág. 40») no pasa por ahí: lo une la lista.
 
 CONTROLES Y ANÁLISIS
 
@@ -4377,7 +4377,7 @@ El .md y las primeras, que pasan por Pandoc. El `.bib` sigue con el `~` de bibla
 
 MEDIDO en el contenedor (pandoc 3.1.3, SaxonJ-HE 12.5, gbc3 3.19 con gb.db en lugar de gb.db2, que 3.19 no trae): las cadenas de libro y de revista sobre un capítulo con `¬`, abreviaturas, el locator implícito, una nota y un cuadro: el canónico lleva U+00A0 donde corresponde y `H~2~O` sigue siendo subíndice. `f:latex` da `siglo~XX`, `pág.~22` y `p.~22`. Los escritores HTML y ODT dejan el carácter. Las primeras en LaTeX dan `siglo~XX` y `vol.~2`. El control y el análisis, sobre un .md de prueba. El proyecto compila.
 
-**Relaciones:** vinculo:SC-40,vinculo:SC-30,vinculo:SC-31,vinculo:SC-54,vinculo:SC-46,vinculo:SC-66,vinculo:GV-47,vinculo:GV-88,apoya:GV-130,apoya:GV-131,apoya:GV-132,apoya:GV-133
+**Relaciones:** vinculo:SC-40,vinculo:SC-30,vinculo:SC-31,vinculo:SC-54,vinculo:SC-46,vinculo:SC-66,vinculo:GV-47,vinculo:GV-88,apoya:GV-130,apoya:GV-131,apoya:GV-132,apoya:GV-133,vinculo:SC-57,vinculo:SC-129
 
 **PENDIENTE:** Probar en Mint con un libro y una revista reales: el PDF (una cita con «p.~22» en la postnota), el HTML, el EPUB y las primeras; el aviso espacio_fijo_suelto al generar los canónicos.
 
@@ -7743,7 +7743,7 @@ EL CATÁLOGO CERRADO DE PROVEEDORES (Alberto, 27/12/2026). Un cupo limitado, par
 - PROTOCOLOS: OpenAI y Google entran por el protocolo compatible con OpenAI que ya habla `m_LLM`. Claude necesita el nativo de Anthropic: su capa compatible con OpenAI no está pensada para producción (platform.claude.com, «OpenAI SDK compatibility») y tiene límites en la salida estructurada. Dos protocolos en total.
 - LO FIJO Y LO EDITABLE. El proveedor (dirección, protocolo y condiciones verificadas, con su fecha) viaja en el paquete y cambia muy de vez en cuando. El modelo y sus precios los declara el administrador en FSysAdmin: cuando un proveedor retira un modelo, se carga el nuevo nombre sin esperar una versión de gbpublisher.
 
-LA ELECCIÓN DEL MODELO (Alberto, 27/12/2026). En FSysAdmin el administrador declara los modelos habilitados: proveedor, nombre exacto del modelo, precio de entrada y de salida por millón de tokens, un nombre corto y cuál es el predeterminado. En la pestaña IA hay UN SOLO COMBO, como el selector de modelos de una interfaz de chat («Claude Sonnet · pago», «Qwen 35B · local»): reemplaza a los radios Local/Externa y a los dos combos de la maqueta. Se filtra solo: un local aparece si el equipo alcanza el mínimo y el modelo está instalado; en un proyecto que no admite modelo externo, solo los locales; con el saldo de su proveedor agotado o vencido, los modelos de ese proveedor aparecen deshabilitados, con el motivo (ver EL SALDO POR PROVEEDOR). Arranca en el predeterminado y recuerda el último de cada usuario. Si la lista queda vacía, la pestaña dice por qué.
+LA ELECCIÓN DEL MODELO (Alberto, 27/12/2026). En FSysAdmin el administrador declara los modelos habilitados: proveedor, nombre exacto del modelo, precio de entrada y de salida por millón de tokens, un nombre corto y cuál es el predeterminado. En la pestaña IA hay UN SOLO COMBO, como el selector de modelos de una interfaz de chat («Claude Sonnet · pago», «Qwen 35B · local»): reemplaza a los radios Local/Externa y a los dos combos de la maqueta. Se filtra solo: un local aparece si el equipo alcanza el mínimo y el modelo está instalado; en un proyecto que no admite modelo externo, solo los locales; con el saldo de su proveedor agotado o vencido, los modelos de ese proveedor aparecen deshabilitados, con el motivo (ver EL SALDO POR PROVEEDOR). Arranca en el predeterminado y recuerda el último de cada usuario. Si la lista queda vacía, la pestaña dice por qué. Lo implementado, en el PASO 4 de LO IMPLEMENTADO.
 
 EL GASTO (Alberto, 27/12/2026). Dos capas:
 - EN gbpublisher: cada respuesta informa los tokens leídos y escritos; la aplicación los guarda en MySQL por sesión, proyecto, usuario y mes y los multiplica por los precios declarados. La pestaña muestra el gasto («este mes: USD 3,40 de 20 · este proyecto: USD 0,85») y el saldo de cada proveedor, cargado en FSysAdmin, avisa y corta los envíos (ver EL SALDO POR PROVEEDOR). Es una estimación, no la factura: no sabe de impuestos, cambio ni precios no cargados, ni de lo que se gaste con la misma clave fuera de gbpublisher.
@@ -7802,14 +7802,14 @@ EL ANÁLISIS DE REFERENCIAS CON LLM (en producción desde 09/2026; copiado acá 
 
 Es el primer trabajo con IA de gbpublisher y ya sigue el principio: el modelo da forma, el usuario revisa y guarda.
 
-DECIDIDO EL 27/12/2026 (Alberto), SIN IMPLEMENTAR TODAVÍA: lo que sigue describe el código actual hasta que se reescriba.
+DECIDIDO EL 27/12/2026 (Alberto) E IMPLEMENTADO EN LOS PASOS 1 Y 4 (ver LO IMPLEMENTADO):
 - Se retiran de la pestaña de referencias `btnAnalizar`, `rdbFormatear`, `rdbConsultar`, `cmbLLM` y `btnPrompt`. En el form los radios decían «LLM remoto» y «LLM local», pero en el código eran modos; lo local o remoto lo decidía el proveedor del combo.
 - LA BÚSQUEDA EN LA BASE PASA A DOS MOMENTOS, sin botón: al pegar la referencia en `txtTMPbiblio`, corre sola en todos los proyectos (tras una pausa corta) y, si encuentra, avisa en la misma pestaña («ya está catalogada en 2 proyectos · ver»), sin ventana que interrumpa; al guardar, el control de duplicados (hoy solo en el proyecto, `DuplicadosEnProyecto`) se amplía a todos los proyectos. El valor de la búsqueda previa es no catalogar dos veces, no solo detectar el duplicado.
 - EL MODO CONSULTAR SE ABANDONA: el modelo no es fuente de datos; los faltantes salen de la base, Crossref u ORCID.
 - «DAR FORMA CON IA» aparece solo cuando la búsqueda no encontró nada y la IA está habilitada, con el modelo elegido en la pestaña IA.
 - El prompt deja de editarlo el usuario: su edición pasa a FSysAdmin.
 
-LO IMPLEMENTADO HASTA EL 27/12/2026 (pasos 1 y 2 del plan de cuatro: referencias, esquema y FSysAdmin, `m_LLM`, pestaña IA). El paso 1 y la consulta con OpenAI, probados por Alberto en Mint; lo demás, probado en el contenedor contra MySQL 8.0.46.
+LO IMPLEMENTADO HASTA EL 27/12/2026: los cuatro pasos del plan (referencias, esquema y FSysAdmin, `m_LLM`, pestaña IA). Los cuatro, probados por Alberto en Mint con OpenAI y su servidor. Claude, solo contra un servidor simulado con las respuestas documentadas.
 - PASO 1, LA PESTAÑA DE REFERENCIAS: sin `btnAnalizar`. La búsqueda corre sola al pegar en `txtTMPbiblio`, después de 1,5 s (`TimerBuscarBib`), y avisa en `hbxAvisoBib`. `FCompararBib` trae los datos campo por campo y fija `id_origen`. Si la obra ya está en otro proyecto, Guardar avisa sin bloquear y deja comparar a mano (Alberto: a veces una de las dos entradas tiene datos que la otra no tiene).
 - LA CLAVE MAESTRA de `m_ApiCredenciales` sale de `@@server_uuid` del servidor MySQL, no de `hConn.Host` (decisión de Alberto, 27/12/2026). Con el nombre del equipo, desde la VPN el descifrado daba basura, y el salto de línea que quedaba dentro del encabezado `Authorization` producía «A libcurl function was given a bad argument» (GV-261). Al abrir, migra sola las claves cifradas con la forma vieja y controla que se puedan leer; si no, pide cargarlas de nuevo.
 - LO GRATUITO, CONFIRMADO (Alberto, 27/12/2026): el panel de OpenAI deja poner un tope de gasto y prohibir la recarga automática, así que cualquiera prueba con una carga de unos pocos dólares. No hay motivo para una capa gratuita. Medido con `gpt-6.1-terra`: entre USD 0,0015 y 0,0022 por referencia, cerca del 90 % en la salida. El «tracking ID» de OpenAI no se carga en ningún campo; región es solo para Azure.
@@ -7818,11 +7818,28 @@ LO IMPLEMENTADO HASTA EL 27/12/2026 (pasos 1 y 2 del plan de cuatro: referencias
 - EL ID DEL MODELO se valida al guardar (letras sin tilde, números y `._-:/`, sin espacios) y el botón «Verificar» le pregunta al proveedor si existe (`GET …/models/ID`), sin gastar tokens. El nombre visible va aparte.
 - UN PROMPT POR TAREA, en tres capas: la parte fija, que viaja en el paquete (`prompt-*.txt`); lo que se completa desde la base; y el material de la consulta. El administrador edita la parte fija desde la lista de tareas de FSysAdmin; guardar un texto igual al original borra la fila y vuelve al del paquete.
 
-EL SALDO POR PROVEEDOR (Alberto, 27/12/2026; esquema 2.17.0, tabla `llm_saldo`; entregado el 27/12, falta que Alberto lo pruebe en Mint). Reemplaza al presupuesto mensual único: el gasto no estaba atado al proveedor y los contratos no siempre son mensuales (Alberto cargó USD 10 que duran 12 meses).
+EL SALDO POR PROVEEDOR (Alberto, 27/12/2026; esquema 2.17.0, tabla `llm_saldo`; probado por Alberto contra el servidor el 27/12). Reemplaza al presupuesto mensual único: el gasto no estaba atado al proveedor y los contratos no siempre son mensuales (Alberto cargó USD 10 que duran 12 meses).
 - Cada proveedor remoto tiene su saldo, de uno de dos tipos. PREPAGO: monto, fecha de carga y, optativo, vencimiento; cuenta lo gastado desde la carga. MENSUAL: un tope que se renueva el primer día de cada mes, por el reloj del servidor; no vence.
 - Avisa al llegar a su porcentaje (80 % por omisión) y frena al agotarse o al vencer. Un proveedor remoto sin saldo cargado no consulta. Los modelos locales no pasan por el saldo.
 - «AJUSTAR SALDO» (solo prepago): el administrador copia el saldo real que muestra el panel del proveedor, y queda como una carga nueva desde ese momento, con el mismo vencimiento. Así la estimación propia no se aleja de la factura.
 - `llm_presupuesto` queda sin uso y se borra en una actualización posterior, cuando la versión nueva esté en todos los puestos (SC-22, punto 5).
+
+PASO 3, DOS PROTOCOLOS EN `m_LLM` (27/12/2026). La clave `Protocolo` del `.conf` elige: `anthropic` para la API Messages nativa de Claude; sin la clave, chat completions compatible con OpenAI (OpenAI, Gemini, Ollama), como antes.
+- CLAUDE: `/v1/messages`, la clave en `x-api-key` y `anthropic-version: 2026-10-21`; el prompt en `system`, marcado con `cache_control` (sin la marca, Claude no lo guarda; en OpenAI es automático); `max_tokens` obligatorio (`MaxTokens` del `.conf`, 4096 por omisión); `output_config.effort` desde `Esfuerzo` (low para dar forma); nunca `temperature`, que con esa versión da error 400.
+- LA RESPUESTA: el texto de los bloques `text`; los de razonamiento se saltean. `stop_reason` igual a `refusal` o a `max_tokens` se informa como falla, no se muestra como buena.
+- EL CONSUMO: en Claude, `input_tokens` NO incluye lo leído ni lo escrito en la caché, que vienen aparte; se suman antes de calcular, para que la entrada signifique lo mismo que en OpenAI. Sin esa suma, el costo saldría mal sin ningún aviso.
+- «Verificar» arma `/models/ID` según el protocolo (`m_LLM.UrlModelo`).
+- `claude.conf` trae Haiku 5.5 de respaldo, con esfuerzo bajo. Salen del paquete los `.conf` de Groq, Kimi y Qwen remoto (catálogo cerrado).
+- SIN PROBAR contra la API real de Anthropic: falta una clave paga de Claude.
+
+PASO 4, UN SOLO COMBO EN LA PESTAÑA «Asistente» (27/12/2026; tsPrincipal, índice 5). `cmbModeloIA` reemplaza a los radios Local/Externa y a los dos combos de la maqueta. Alberto lo probó con varios modelos cargados.
+- Se elige un MODELO (su id en `llm_modelos`), no un proveedor: sirve para tener varios del mismo proveedor; el saldo sigue siendo del proveedor. La elección se guarda en `gbpublisher.conf` (`[LLM] Modelo`), que es de cada usuario del sistema.
+- Un modelo que no se puede usar aparece igual, con el motivo al lado («sin clave», «falta la facturación», «sin saldo cargado», «saldo agotado o vencido»), porque un ComboBox no deshabilita líneas.
+- Sin elección guardada, o si el elegido ya no está activo, se usa el primero que se puede usar en el orden de FSysAdmin. Si el elegido existe y no se puede usar, «Dar forma» no consulta y dice por qué: NO salta a otro proveedor, para no gastar en uno que nadie eligió.
+- El rótulo de la pestaña dice lo que queda del saldo del proveedor del elegido, «local, sin costo» o el motivo. El combo se vuelve a llenar cada vez que se entra en la pestaña: el saldo cambia con cada consulta.
+- TODAVÍA NO: el filtro por el mínimo de hardware (hoy un local declarado y activo aparece siempre). La marca «admite modelo externo» del proyecto ya existe: ver «LAS REFERENCIAS Y EL PROYECTO».
+
+CÓMO ERA ANTES DE LOS PASOS 1 A 4 (queda como historia; lo vigente está arriba):
 - DESDE `txtTMPbiblio`, `btnAnalizar` busca primero en la propia base, en todos los proyectos: 1) DOI exacto; 2) FULLTEXT verificado (los 20 mejores candidatos de `MATCH … AGAINST`; decide un criterio determinista: el apellido del primer autor o editor como palabra entera y el 80 % de las palabras del título, o todas las del título principal); 3) recién entonces el modelo elegido en `cmbLLM`.
 - El modelo devuelve una entrada biblatex y un diagnóstico (`FRespuestaLLM`). «Aplicar» la vuelca en los controles de la bibliografía SIN GUARDAR; la revisión se hace en los controles y se guarda con `btnGuardarBib`. La clave la genera `btnGenerarClaveBib`, no el modelo.
 - Duplicados al guardar: título normalizado igual y, si los dos lados lo tienen, mismo año y apellido; un dato faltante no descarta (una falsa alarma cuesta un clic en «Forzar»). Otra edición se copia como entrada nueva, con aviso; el año no se corrige solo. Se duplica, no se comparte la fila: reproducibilidad por proyecto.
@@ -7850,7 +7867,30 @@ PLAN DE TRABAJO (17/12/2026), remoto primero:
 4. Corrección con diff: lista de cambios, guarda del marcado, aplicar uno por uno, trazabilidad.
 5. Después: banco de calibración del local, capa de LanguageTool, traducción.
 
-**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22
+LAS TAREAS DE «Asistente» (27 Y 28/12/2026). Las dos primeras tareas reales usan el mismo circuito. «Buscar» corre un script de `engine/` (SC-13) sobre el texto del editor, con lo no guardado. La grilla de «Cambios» muestra cada propuesta en su párrafo, y la persona decide de a una. «Aceptar» escribe con deshacer, y solo si el texto sigue donde estaba (el ancla) y el editor tiene abierto el archivo donde se buscó. «Buscar» termina en la solapa «Informe», que pasó adelante (Alberto, 27/12: es lo primero que se mira; los índices están en `m_Constantes.SOLAPA_IA_*`). Al cambiar de proyecto, los resultados se vacían en los tres caminos (abrir completo, abrir parcial, cerrar: `m_InicioCierre.OlvidarResultadosDelProyecto`, RC-GM-16); lo encontró Alberto el 28/12 al pasar de un libro a otro. Una consulta al modelo que vuela durante el cambio se registra en el saldo y no se aplica.
+
+1. VINCULAR CITAS CON LA BIBLIOGRAFÍA (27/12/2026; era el punto 22 del pendiente). `engine/vincular_citas.pl` y `m_VincularCitas`. El script encuentra las llamadas en texto plano y las compara con las entradas del proyecto: resuelve solo lo que coincide con una única entrada y marca lo dudoso con el motivo concreto (otro orden, coautor solo, apellido doble, grafía, otro año). Al modelo sale solo lo dudoso, si hay modelo y el proyecto lo admite, y antes se muestra qué sale; el modelo solo elige entre las candidatas que le pasa gbpublisher. «Corregir» elige otra entrada; «Consultar» deja «**NO LA ENCUENTRO**» detrás de la llamada, como lo hace Alberto a mano. Probado por Alberto en Mint.
+
+2. COTEJO DE LA LISTA DEL AUTOR (27/12/2026; botón «Cotejar» de la pestaña «Ref.»). La lista del autor llega antes que la base. El nombre acordado en `/originales` es `referencias.rtf`, o su `.html` de trabajo. `engine/cotejar_referencias.pl` lee la lista y corre `vincular_citas.pl` con ella en lugar de la base, una vez por .md: dice qué entradas no se citan y qué llamadas faltan en la lista, y lleva a cada una, en la lista o en el .md. Corre en el equipo, sin consulta externa (Alberto: «en este trabajo no hay consulta externa»). La decisión es siempre de la persona: los autores no trabajan con sistemas que normalicen, y las cinco excepciones de Alberto se muestran como «probables», con su motivo, y nunca se resuelven solas: doble apellido; autores invertidos; comp. en un lugar y ed. en otro; otro año (colofón contra página legal); bibliografía desactualizada. La ventana (`FCotejoReferencias`, no modal, TopOnly) dice en el título de qué lista y de qué proyecto es el informe (Alberto, 28/12). El amarillo automático en la lista queda para después. Probado por Alberto en Mint el 27/12.
+
+3. ESPACIO FIJO: n.º Y SIGLO (28/12/2026). Tarea mecánica: `engine/espacio_fijo.pl` y `m_EspacioFijo`; nunca pasa por el modelo. Propone la forma de la casa:
+
+    nº 1, n° 1, n.º 1, n.^o^ 1, n\sptext{o} 1  ->  n\sptext{o}¬1     (SC-62, SC-68)
+    n.^os^ 3 y 4                              ->  n\sptext{os}¬3 y¬4
+    siglo XX                                  ->  siglo¬XX
+    siglos XIX y XX                           ->  siglos¬XIX y¬XX   (Alberto, 28/12)
+
+El ¬ hace falta: la lista de abreviaturas no ve la forma con `\sptext` (GV-265). Son DUDOSAS, con su motivo: «núm.» y «Nro.» (se proponen igual como `n\sptext{o}¬`, decidido por Alberto), «No.», «n.o» con la o común, «siglo xx», «siglo 20», «s. XX», «del siglo XIX al XX», los rangos y las enumeraciones de siglos, y todo lo que esté en una cita textual, entre «» o dentro de `[@…]`. NO SE TOCAN: código, comentarios, YAML, URL, matemática, órdenes de LaTeX (`\index`), claves de cita y texto en otro idioma (`{lang=…}`, o una pieza cuyo idioma en la base no es el español: `\sptext` es de babel-spanish, GV-105). El ° detrás de una cifra es el grado y no entra. Cada cambio se acepta o se rechaza de a uno: SIN aceptación en bloque, tampoco para las seguras (decisión de Alberto, 28/12/2026; era el punto 20 del pendiente). El informe cuenta además los casos de los demás .md del libro. Medido en el contenedor: casos de prueba y l-DUEK; las propuestas, por Pandoc 3.1.3 con `espacio-fijo.lua` y `volada.lua`, dan U+00A0 y la volada en DocBook y JATS. Falta que Alberto la pruebe en Mint.
+
+LAS REFERENCIAS Y EL PROYECTO (decisiones de Alberto del 27/12/2026)
+
+1. LA MARCA DEL PROYECTO, «admite modelo externo» (tarjeta del 27/12). Frena solo el texto del libro; las referencias no, porque son datos públicos. Vive en la tabla `proyecto_ia` (esquema 2.18.0, una fila por proyecto, FK con cascade) y no en una columna de `proyectos`: `ValidarEsquemaBD` cuenta las columnas de las tablas que conoce, y una columna nueva en `proyectos` dejaba afuera al .deb anterior; una tabla nueva, no. Sin fila es «no»: todos los proyectos arrancan sin permiso. Se marca en FSysAdmin (`chkAdmiteIA`, con un upsert dentro de la misma transacción que el proyecto), se lee con `m_IAControl.ProyectoAdmiteExterno` y en «Asistente» la muestra `lblPermisoProyectoIA`. Probado por Alberto en la 0.0.502 (l-THOTH).
+
+2. «Dar forma con IA» NO COMPLETA EL IDIOMA DE LA REFERENCIA (Alberto: «el formateo de la referencia no trae idioma, pero dejalo así»). El idioma de la obra es una decisión de criterio y la toma la persona que guarda la entrada. No es un olvido del prompt: el prompt no se toca para pedirlo.
+
+3. LA PALABRA DEL LOCATOR EN VERONA (tarjeta del 27/12: «El filtro usa la palabra del estilo»). En un libro con Verona, `[@clave, 22]` da «pág. 22» y un rango da «págs. 22-25», las abreviaturas de `spanish.lbx` de biblatex; los demás estilos siguen con «p.» y «pp.». La causa era que `cite-to-biblioref-db.lua` escribía «p.» en el canónico, y biblatex, con una postnota que no es un número, no le antepone la palabra del estilo. Ahora `generar_canonicos_capitulos.sh` lee el estilo del info de la pieza (`bibliomisc role="estilo-cita"`, SC-57) y lo pasa al filtro con `-M gb-estilo-cita`; un estilo que empieza con «verona» cambia la palabra. Sin estilo (`vista_cuadro.sh`), «p.». Una «pág. 40» escrita a mano no pasa por ahí. Un libro ya hecho lo muestra después de regenerar los canónicos. `cite-to-xref.lua` (JATS) no lee el estilo y sigue con «p.». Medido con pandoc 3.1.3: sin estilo y con APA el canónico es idéntico al de antes; con verona-modern, «pág.» y «págs.», también dentro de las notas. Ver SC-68, «EL LOCATOR IMPLÍCITO».
+
+**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
 
@@ -7878,7 +7918,7 @@ PLAN DE TRABAJO (17/12/2026), remoto primero:
 
 12. CANSANCIO DE APROBACIÓN. Propuesta: sin «aceptar todo»; con «rechazar todo lo de la norma X»; intervención mínima; porcentaje de aceptación de la sesión a la vista.
 
-13. APROBACIÓN DE LA SALIDA AL REMOTO: por sesión o por envío. Dónde se guarda la marca «admite modelo externo» del proyecto y cómo la habilita la editorial.
+13. APROBACIÓN DE LA SALIDA AL REMOTO: por sesión o por envío. Hoy «Vincular citas» muestra lo que sale antes de cada envío («Buscar» y después «Enviar al modelo»). La marca del proyecto ya está resuelta (ver «LAS REFERENCIAS Y EL PROYECTO»).
 
 14. TRAZABILIDAD. Propuesta: al cerrar la sesión, un commit de git del proyecto con modelo (y fecha, si es remoto), tarea, normas y aceptadas sobre propuestas. Sin tablas nuevas; el .md sigue autosuficiente (SC-16).
 
@@ -7892,19 +7932,15 @@ PLAN DE TRABAJO (17/12/2026), remoto primero:
 
 19. DÓNDE VIVEN LOS EJECUTORES MECÁNICOS. Propuesta: viajan en el paquete como catálogo cerrado (como los informes de SC-113); la norma de la base elige un ejecutor y le pasa parámetros (palabras disparadoras, la lista de abreviaturas de SC-68, el idioma). No se guarda una expresión regular en la base para ejecutarla: sería código en la base, el problema que retiró SC-113. Un ejecutor nuevo se pide por issue. El modelo puede ayudar a REDACTAR una norma (disparadores, casos borde), nunca ejecutarla.
 
-20. «ACEPTAR TODAS» PARA LAS NORMAS MECÁNICAS. Propuesta: permitir «aceptar las N propuestas de la norma X en este capítulo» solo cuando el ejecutor es mecánico, después de mirar algunas; para las del modelo, no. Revisar 47 veces el mismo ¬ es el cansancio que convierte la aprobación en un sello de goma.
+20. LAS DECISIONES DE LA OBRA (el tercer nivel del corpus: grafías fijadas, glosario, equivalencias de un libro). Inclinación: que vivan con el proyecto y no en la base, porque son del libro (SC-16).
 
-21. LAS DECISIONES DE LA OBRA (el tercer nivel del corpus: grafías fijadas, glosario, equivalencias de un libro). Inclinación: que vivan con el proyecto y no en la base, porque son del libro (SC-16).
+21. MINI-TEST DE LA CAPA DE GOOGLE (27/12/2026): ver si la respuesta de la API (por ejemplo, los encabezados de límites) deja saber si una clave trabaja en la capa gratuita. Si se puede, la aplicación lo controla además de la confirmación del administrador.
 
-22. PRIMERA TAREA CANDIDATA: VINCULAR CITAS (propuesta del 20/12, a partir de la beta de un alumno del seminario 2024). Encontrar en el texto las llamadas «Apellido (año)» y proponer `[@clave]`. Es elegir de una lista cerrada (las entradas del proyecto, desde MySQL), no inventar: la tarea donde mejor rinde un modelo. Una expresión regular encuentra las llamadas regulares; el modelo resuelve lo difuso (sin año, «el sociólogo francés», 1979a y 1979b, original y traducción, *et al.*, *apud*, *ibid.*). Pide una TERCERA ACCIÓN en el diff, «corregir» (elegir otra entrada de un combo ordenado por parecido), y que CADA TAREA DECLARE QUÉ MARCADO PUEDE TOCAR: esta solo agrega `[@…]` donde había una llamada en texto plano. Cierra con un control determinista (entradas sin citar, año o apellido que no coinciden). Banco gratis: l-DUEK ya tiene las citas vinculadas; quitar las claves y medir cuántas recupera.
+22. LA BÚSQUEDA AL PEGAR: cerca de `txtTMPbiblio` hay un Timer con `Delay = 15000`; ver qué hace antes de sumarle la pausa de la búsqueda automática. Diseñar el aviso no modal y el formulario de candidatos sin `btnAnalizar`.
 
-23. MINI-TEST DE LA CAPA DE GOOGLE (27/12/2026): ver si la respuesta de la API (por ejemplo, los encabezados de límites) deja saber si una clave trabaja en la capa gratuita. Si se puede, la aplicación lo controla además de la confirmación del administrador.
+23. PRECIOS Y CONSUMO: el esquema de la tabla de consumo (sesión, proyecto, usuario, mes, modelo, tokens) y de los modelos declarados en FSysAdmin; qué campo de la respuesta trae los tokens en cada uno de los dos protocolos.
 
-24. LA BÚSQUEDA AL PEGAR: cerca de `txtTMPbiblio` hay un Timer con `Delay = 15000`; ver qué hace antes de sumarle la pausa de la búsqueda automática. Diseñar el aviso no modal y el formulario de candidatos sin `btnAnalizar`.
-
-25. PRECIOS Y CONSUMO: el esquema de la tabla de consumo (sesión, proyecto, usuario, mes, modelo, tokens) y de los modelos declarados en FSysAdmin; qué campo de la respuesta trae los tokens en cada uno de los dos protocolos.
-
-26. CASOS DEL 20/12/2026 SIN DECIDIR (propuestas de Claude): NORMALIZAR SIGLAS (inventario mecánico del libro; el modelo solo para variantes y siglas fuera del catálogo, que van a FSiglas; informe de coherencia); MULETILLAS (n-gramas y ecos mecánicos, el modelo agrupa por sentido sin reescribir, informe para el autor); TRIAJE DE HUNSPELL Y LANGUAGETOOL (detectar, triar, decidir, recordar: el falso positivo confirmado va al diccionario o a las reglas de la obra) y LECTURA OBLICUA (informe sobre el mapa del libro); PERSONAS (fuente: una VISTA sobre la tabla bibtex, propuesta de Alberto, sin catálogo nuevo; separar el campo author es un mini-test); BIBLIOGRAFÍA FALTANTE (claves inexistentes y llamadas en texto plano, triaje mecánico, el modelo solo para lo difuso); la CONSULTA AL AUTOR como pieza común (marca visible en el PDF de revisión, lista de pendientes, freno de las salidas finales; el autor revisa el PDF, no un Word con control de cambios); VINCULAR MENCIONES A UN CATÁLOGO CERRADO (citas, siglas y personas como un solo tipo de tarea).
+24. CASOS DEL 20/12/2026 SIN DECIDIR (propuestas de Claude): NORMALIZAR SIGLAS (inventario mecánico del libro; el modelo solo para variantes y siglas fuera del catálogo, que van a FSiglas; informe de coherencia); MULETILLAS (n-gramas y ecos mecánicos, el modelo agrupa por sentido sin reescribir, informe para el autor); TRIAJE DE HUNSPELL Y LANGUAGETOOL (detectar, triar, decidir, recordar: el falso positivo confirmado va al diccionario o a las reglas de la obra) y LECTURA OBLICUA (informe sobre el mapa del libro); PERSONAS (fuente: una VISTA sobre la tabla bibtex, propuesta de Alberto, sin catálogo nuevo; separar el campo author es un mini-test); BIBLIOGRAFÍA FALTANTE (claves inexistentes y llamadas en texto plano, triaje mecánico, el modelo solo para lo difuso); la CONSULTA AL AUTOR como pieza común (marca visible en el PDF de revisión, lista de pendientes, freno de las salidas finales; el autor revisa el PDF, no un Word con control de cambios); VINCULAR MENCIONES A UN CATÁLOGO CERRADO (citas, siglas y personas como un solo tipo de tarea).
 
 Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
 
@@ -14149,6 +14185,56 @@ Medido con un `.conf` de proveedor leído con `Settings`:
 Un valor de `Settings` que se trata como texto se convierte primero: `Trim(CStr(h["LLM/Temperatura"]))`. Así quedó en `m_LLM.ArmarCuerpo`.
 
 **Relaciones:** vinculo:GV-223,vinculo:SC-129
+
+### GV-263 — Gambas: If(condición, a, b) evalúa las dos ramas antes de elegir; If(o, o.Campo, "…") con o en Null da «Null object»
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / gbs3 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Medido con gbs3:
+
+    Print If(True, Uno(), Dos())       ' imprime «rama verdadera evaluada» Y «rama falsa evaluada»
+    Print If(o, o.Nombre, "nulo")      ' o = Null: «Null object»
+
+`If()` en forma de función no corta como `If … Then … Else`: calcula los dos valores y después elige. Lo mismo vale para `IIf()`.
+
+- Una rama que lee un objeto que puede ser Null se escribe con `If … Then … Else`, o con una función auxiliar que primero mira si el objeto existe.
+- Una rama con efectos (escribir, consultar la base) se ejecuta aunque la condición elija la otra.
+
+**Relaciones:** vinculo:RC-GM-02
+
+### GV-264 — gb.qt5: un ScrollView con Arrangement vertical da a cada hijo el ancho visible y respeta su alto; la barra aparece cuando no entran
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19, gb.qt5 / Xvfb / contenedor Ubuntu 24.04; confirmado con gb.qt6 en Linux Mint 22 · **Verificado:** 2026-12
+
+Medido con una ventana de 600×400, un ScrollView con `Expand = True`, `Arrangement = Arrange.Vertical`, `ScrollBar = Scroll.Vertical` y tres GridView de alto 150:
+
+    ScrollView.Width 600, ClientWidth 584 (586 con Border = False)
+    cada GridView: X 0, Width 584, Height 150
+    ScrollHeight 464 > ClientHeight 398  → barra vertical
+    al ensanchar la ventana a 800: cada GridView pasa a 784
+
+- Los hijos NO necesitan `Expand` para tomar el ancho, y su alto fijo se respeta.
+- Un hijo con `Expand = True` adentro del ScrollView no tiene espacio que llenar: el alto se fija en el formulario.
+- Es la base de la pestaña «IA» de FSysAdmin (`scvIA`, 27/12/2026): grillas de alto fijo (modelos, 4 filas; saldo, 2; prompts, 6) que entran en cualquier pantalla. Alberto lo vio funcionar con gb.qt6 en Mint.
+
+**Relaciones:** vinculo:SC-129
+
+### GV-265 — Pandoc: «n\sptext{o} 2» sale con un espacio común; la lista de abreviaturas no ve la forma con \sptext, y el ¬ la une
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** pandoc 3.1.3 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Medido con pandoc 3.1.3, la lista `filters/abreviaturas-espacio-fijo.txt` (SC-68) y `-t native`:
+
+    El n\sptext{o}¬1 y n\sptext{o} 2, n.º 3.
+      ->  Str "n", RawInline (Format "tex") "\\sptext{o}", Str "\172\&1"
+          Str "n", RawInline (Format "tex") "\\sptext{o}", Space, Str "2,"
+          Str "n.\186\160\&3."
+
+- La lista une «n.º» con lo que sigue (GV-133), pero «n\sptext{o}» no es un Str: es una letra y una orden de LaTeX cruda, y lo que sigue es un `Space` común. El número puede quedar solo al principio de la línea siguiente.
+- Con `¬` pegado, el número queda en el mismo Str («¬1»), y `espacio-fijo.lua` lo cambia por U+00A0. Con `espacio-fijo.lua` y `volada.lua`, «N\sptext{o}¬44» da `N.<superscript role="volada">o</superscript>` U+00A0 `44` en DocBook y lo mismo con `<sup specific-use="volada">` en JATS.
+- Por eso la forma de la casa es `n\sptext{o}¬1` y no `n\sptext{o} 1` (SC-62 con SC-68).
+
+**Relaciones:** apoya:SC-68,vinculo:SC-62,vinculo:GV-133,vinculo:SC-129
 
 ---
 
