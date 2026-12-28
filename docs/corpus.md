@@ -4922,7 +4922,11 @@ EL VALIDADOR
 
 `gbpublisher.sch` reconoce `gb-sigla` y `gb-lista-siglas` como instrucciones conocidas (gbp-pi); hay que regenerar `schematron-canonico.xsl`.
 
-**Relaciones:** vinculo:SC-23,vinculo:SC-71,vinculo:SC-13,vinculo:SC-75,vinculo:SC-55,vinculo:SC-77,vinculo:SC-79,vinculo:GV-74,vinculo:GV-116,apoya:GV-161,apoya:GV-162,apoya:GV-163,apoya:GV-164,apoya:GV-165,apoya:GV-166,apoya:GV-XML-05
+LAS QUE YA ESTÁN ESCRITAS A MANO
+
+Las marca la tarea «Siglas» de «Asistente» (SC-129), con la misma función que F2 (`m_Siglas.AdoptarYMarcar`). Dos formas que el filtro NO frena y que la tarea resuelve: el orden invertido, «IFE (ingreso familiar de emergencia)», donde marcar solo la sigla imprime el desarrollo dos veces; y una marca que no es la primera aparición: el desarrollo sale en ella y no en la primera, escrita a mano (medido con pandoc 3.1.3, 28/12/2026).
+
+**Relaciones:** vinculo:SC-23,vinculo:SC-71,vinculo:SC-13,vinculo:SC-75,vinculo:SC-55,vinculo:SC-77,vinculo:SC-79,vinculo:GV-74,vinculo:GV-116,apoya:GV-161,apoya:GV-162,apoya:GV-163,apoya:GV-164,apoya:GV-165,apoya:GV-166,apoya:GV-XML-05,vinculo:SC-129
 
 ### SC-79 — Glosario del libro: lista de definiciones en el .md, orden con letras, «véase» y párrafo francés
 
@@ -7906,6 +7910,21 @@ LanguageTool queda congelado en `/opt/languagetool` (SC-95). El script le corrig
 
 LÍMITE. Ningún corrector ve una palabra que existe y no va ahí («límites habitaciones»): el informe lo dice, y la lectura sigue haciendo falta.
 
+SIGLAS (cuarta tarea de «Asistente», decisiones de Alberto del 28/12/2026: «van las 6»)
+
+Tarea mecánica: `engine/marcar_siglas.pl` y `m_MarcarSiglas`; nunca pasa por el modelo. Encuentra en el archivo abierto las siglas escritas a mano y propone la marca de SC-78, la misma de F2. Solo libros.
+
+1. UNA FILA POR APARICIÓN, agrupadas por sigla, para saltar a cada una en el editor. Aceptar el PRIMER USO acepta también las demás del archivo. Es la única excepción a «de a una», y tiene un límite: van juntas solo las que se imprimen igual que antes. Una aparición que repite el desarrollo se decide aparte. Una que sigue no se acepta antes que el primer uso: el desarrollo saldría en el lugar equivocado. «Corregir» deja una aparición sin marcar.
+2. SIN MODELO. El desarrollo sale del catálogo, de lo que el autor escribió en el libro (se reconoce por las iniciales) o de la persona.
+3. «Descartar» VALE PARA TODO EL LIBRO: `siglas.txt`, en la raíz del proyecto, como `ortografia.txt`. En una fila descartada, lo deshace.
+4. UNA SIGLA QUE NO ESTÁ EN EL CATÁLOGO se da de alta al aceptar: se abre `FSiglaRapida` en la alta, con el desarrollo del autor ya puesto, y la persona lo confirma. La adopción y la marca son de `m_Siglas.AdoptarYMarcar`, la misma función para F2.
+5. DUDOSAS, con (?) y su motivo: sin artículo delante («en CABA» daría «en Ciudad Autónoma de Buenos Aires»), entre paréntesis, entre «», con un plural delante, autora de una cita, orden invertido, desarrollo distinto del catálogo. El visor muestra «Se imprime: …»: es lo que hay que leer. El artículo lo agrega la persona: el catálogo no guarda el género.
+6. LOS DESARROLLOS DISTINTOS de una misma sigla en el libro van solo al informe.
+
+El primer uso se calcula en el orden de `siglas.lua`: una nota cuenta en el lugar de su llamada. NO SE TOCAN títulos, citas en bloque, los Div donde el filtro frena, imágenes, cuadros, citas [@…], código y texto en otro idioma.
+
+Medido en l-DUEK (28/12/2026): en la introducción, aceptar AMBA marca cuatro apariciones, y al pasar el .md por `siglas.lua` lo único que cambia en el texto es el desarrollo del primer uso.
+
 **Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
@@ -7956,7 +7975,7 @@ LÍMITE. Ningún corrector ve una palabra que existe y no va ahí («límites ha
 
 23. PRECIOS Y CONSUMO: el esquema de la tabla de consumo (sesión, proyecto, usuario, mes, modelo, tokens) y de los modelos declarados en FSysAdmin; qué campo de la respuesta trae los tokens en cada uno de los dos protocolos.
 
-24. CASOS DEL 20/12/2026 SIN DECIDIR (propuestas de Claude): NORMALIZAR SIGLAS (inventario mecánico del libro; el modelo solo para variantes y siglas fuera del catálogo, que van a FSiglas; informe de coherencia); MULETILLAS (n-gramas y ecos mecánicos, el modelo agrupa por sentido sin reescribir, informe para el autor); LECTURA OBLICUA (informe sobre el mapa del libro); PERSONAS (fuente: una VISTA sobre la tabla bibtex, propuesta de Alberto, sin catálogo nuevo; separar el campo author es un mini-test); BIBLIOGRAFÍA FALTANTE (claves inexistentes y llamadas en texto plano, triaje mecánico, el modelo solo para lo difuso); la CONSULTA AL AUTOR como pieza común (marca visible en el PDF de revisión, lista de pendientes, freno de las salidas finales; el autor revisa el PDF, no un Word con control de cambios); VINCULAR MENCIONES A UN CATÁLOGO CERRADO (citas, siglas y personas como un solo tipo de tarea).
+24. CASOS DEL 20/12/2026 SIN DECIDIR (propuestas de Claude): MULETILLAS (n-gramas y ecos mecánicos, el modelo agrupa por sentido sin reescribir, informe para el autor); LECTURA OBLICUA (informe sobre el mapa del libro); PERSONAS (fuente: una VISTA sobre la tabla bibtex, propuesta de Alberto, sin catálogo nuevo; separar el campo author es un mini-test); BIBLIOGRAFÍA FALTANTE (claves inexistentes y llamadas en texto plano, triaje mecánico, el modelo solo para lo difuso); la CONSULTA AL AUTOR como pieza común (marca visible en el PDF de revisión, lista de pendientes, freno de las salidas finales; el autor revisa el PDF, no un Word con control de cambios); VINCULAR MENCIONES A UN CATÁLOGO CERRADO (citas, siglas y personas como un solo tipo de tarea).
 
 Decidido cada punto, pasarlo al cuerpo y quitarlo de este pendiente.
 

@@ -35,12 +35,19 @@
 '   «Rechazar» PASA A LLAMARSE «Descartar»: LA PALABRA ESTÁ BIEN Y NO SE AVISA
 '              MÁS EN TODO EL LIBRO; EN UNA FILA DESCARTADA, LO DESHACE
 '   «Corregir» OFRECE LAS SUGERENCIAS DE LOS CORRECTORES O ESCRIBIR OTRA
+'
+' CUARTA TAREA (28/12/2026): «Siglas», CON SU LÓGICA EN m_MarcarSiglas. TAMBIÉN
+' MECÁNICA. CADA APARICIÓN TIENE SU FILA, Y ACEPTAR EL PRIMER USO ACEPTA LAS
+' DEMÁS DEL ARCHIVO, QUE SE IMPRIMEN IGUAL QUE ANTES (DECIDIDO POR ALBERTO: ES
+' LA ÚNICA EXCEPCIÓN A «DE A UNA»). «Descartar» VALE PARA TODO EL LIBRO Y
+' «Corregir» ELIGE LA ENTRADA DEL CATÁLOGO O LA DA DE ALTA
 ' ==============================================================================
 
 ' LAS TAREAS, EN EL ORDEN DE cmbTareaIA
 Private Const TAREA_VINCULAR As Integer = 0
 Private Const TAREA_ESPACIO As Integer = 1
 Private Const TAREA_ORTOGRAFIA As Integer = 2
+Private Const TAREA_SIGLAS As Integer = 3
 ' LA TAREA DE LOS RESULTADOS QUE ESTÁN A LA VISTA
 Private $iTarea As Integer
 
@@ -84,7 +91,7 @@ Private $sArchivoBuscado As String
 ' --- «Corregir»: EL MENÚ Y LA LLAMADA A LA QUE SE APLICA ---
 Private $hMenuCorregir As Menu
 Private $oCorrigiendo As CLlamadaCita
-' EL MISMO MENÚ EN «Ortografía»: EL AVISO AL QUE SE APLICA
+' EL MISMO MENÚ EN «Ortografía» Y EN «Siglas»: LA FILA A LA QUE SE APLICA
 Private $oCorrigiendoAviso As CCambioTexto
 
 ' ============================================
@@ -105,7 +112,7 @@ Public Sub InicializarTab()
   ' LA GRILLA SE ARMA ANTES: ELEGIR LA TAREA PUEDE DISPARAR cmbTareaIA_Click,
   ' Y Reiniciar LES PONE TÍTULO A LAS COLUMNAS
   DisenarGrid()
-  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía"]
+  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas"]
   FMain.cmbTareaIA.Index = TAREA_VINCULAR
   FMain.cmbAlcanceIA.List = ["Archivo abierto"]
   FMain.cmbAlcanceIA.Index = 0
@@ -186,6 +193,7 @@ Private Sub Reiniciar()
   m_VincularCitas.Limpiar()
   m_EspacioFijo.Limpiar()
   m_Ortografia.Limpiar()
+  m_MarcarSiglas.Limpiar()
   $oCorrigiendo = Null
   $oCorrigiendoAviso = Null
   FMain.gvPropuestasIA.Rows.Count = 0
@@ -205,6 +213,11 @@ Private Sub Reiniciar()
     FMain.lblEstadoIA.Text = "Avisa lo que dos correctores dan por mal escrito, y tildes, concordancia y repeticiones"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
+  Else If $iTarea = TAREA_SIGLAS Then
+    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+    FMain.lblEstadoIA.Text = "Busca las siglas escritas a mano y propone la marca que pone F2 (SC-78)"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
   Else
     FMain.txaSalidaIA.Text = " Sale: nada. «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
     FMain.lblEstadoIA.Text = "Busca las llamadas escritas a mano («Thompson (1963)») y propone vincularlas con la bibliografía del proyecto"
@@ -212,10 +225,14 @@ Private Sub Reiniciar()
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Llamada"
   Endif
 
-  ' EN «Ortografía», EL BOTÓN DICE LO QUE HACE: VALE PARA TODO EL LIBRO
+  ' EN «Ortografía» Y EN «Siglas», EL BOTÓN DICE LO QUE HACE: VALE PARA TODO EL LIBRO
   If $iTarea = TAREA_ORTOGRAFIA Then
     FMain.btnRechazarIA.Text = "Descartar"
     FMain.btnRechazarIA.ToolTip = "Está bien escrito: no avisarlo más en este libro. En una fila descartada, lo deshace"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 130
+  Else If $iTarea = TAREA_SIGLAS Then
+    FMain.btnRechazarIA.Text = "Descartar"
+    FMain.btnRechazarIA.ToolTip = "Esta sigla va sin marca en todo el libro: no se propone más. En una fila descartada, lo deshace"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 130
   Else
     FMain.btnRechazarIA.Text = "Rechazar"
@@ -422,6 +439,13 @@ Private Sub Buscar()
       FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
       Return
     Endif
+  Else If $iTarea = TAREA_SIGLAS Then
+    FMain.lblEstadoIA.Text = "Buscando siglas…"
+    If Not m_MarcarSiglas.Buscar(m_EditorPrincipal.Texto(), m_Cuadros.IdiomaPiezaEnCurso()) Then
+      m_Sonido.sonar("Warning")
+      FMain.lblEstadoIA.Text = m_MarcarSiglas.UltimoError()
+      Return
+    Endif
   Else
     FMain.lblEstadoIA.Text = "Buscando llamadas…"
     If Not m_VincularCitas.Buscar(m_EditorPrincipal.Texto()) Then
@@ -450,6 +474,8 @@ Private Sub Buscar()
       sQue = " cambio(s)"
     Case TAREA_ORTOGRAFIA
       sQue = " aviso(s)"
+    Case TAREA_SIGLAS
+      sQue = " aparición(es) de siglas"
     Case Else
       sQue = " llamada(s)"
   End Select
@@ -476,7 +502,7 @@ Private Sub PrepararSalida()
   ' --- 0. UNA TAREA MECÁNICA NO SALE NUNCA AL MODELO (SC-129) ---
   $aEnvio.Clear()
   If EsMecanica() Then
-    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: cada cambio se acepta o se rechaza de a uno"
+    FMain.txaSalidaIA.Text = If($iTarea = TAREA_SIGLAS, " Sale: nada. Tarea mecánica: al aceptar el primer uso se marcan también las demás del archivo", " Sale: nada. Tarea mecánica: cada cambio se acepta o se rechaza de a uno")
     PonerFase(FASE_BUSCAR)
     Return
   Endif
@@ -944,6 +970,10 @@ Public Sub Aceptar()
   Dim oLlamada As CLlamadaCita
   Dim sPropuesta As String
 
+  If $iTarea = TAREA_SIGLAS Then
+    AceptarSigla()
+    Return
+  Endif
   ' LA TAREA MECÁNICA: EL CAMBIO DE LA FILA, DE A UNO (ALBERTO, 28/12/2026)
   If EsMecanica() Then
     DecidirCambio(True)
@@ -978,6 +1008,10 @@ Public Sub Rechazar()
   Endif
   If $iTarea = TAREA_ORTOGRAFIA Then
     DescartarAviso()
+    Return
+  Endif
+  If $iTarea = TAREA_SIGLAS Then
+    DescartarSigla()
     Return
   Endif
   oLlamada = LlamadaElegida()
@@ -1054,6 +1088,10 @@ Public Sub Corregir()
   ' --- 0. EN «Ortografía», LAS SUGERENCIAS DEL AVISO ---
   If $iTarea = TAREA_ORTOGRAFIA Then
     CorregirAviso()
+    Return
+  Endif
+  If $iTarea = TAREA_SIGLAS Then
+    CorregirSigla()
     Return
   Endif
 
@@ -1159,6 +1197,10 @@ Private Sub ArmarInforme()
     ArmarInformeOrtografia()
     Return
   Endif
+  If $iTarea = TAREA_SIGLAS Then
+    ArmarInformeSiglas()
+    Return
+  Endif
 
   ' --- 1. LAS CUENTAS ---
   For Each sOrigen In ["script", "modelo", "persona", "a decidir", "aceptada", "rechazada", "consulta"]
@@ -1228,11 +1270,11 @@ End
 ' Propósito : Si los resultados a la vista son de una tarea mecánica: cambios
 '             (CCambioTexto) que no pasan nunca por el modelo
 ' Parámetros: ninguno
-' Retorna   : Boolean — True en «Espacio fijo» y en «Ortografía»
+' Retorna   : Boolean — True en «Espacio fijo», «Ortografía» y «Siglas»
 ' ============================================
 Private Function EsMecanica() As Boolean
 
-  Return $iTarea = TAREA_ESPACIO Or $iTarea = TAREA_ORTOGRAFIA
+  Return $iTarea = TAREA_ESPACIO Or $iTarea = TAREA_ORTOGRAFIA Or $iTarea = TAREA_SIGLAS
 
 End
 
@@ -1245,6 +1287,7 @@ End
 Private Function CambiosDeTarea() As CCambioTexto[]
 
   If $iTarea = TAREA_ORTOGRAFIA Then Return m_Ortografia.Cambios()
+  If $iTarea = TAREA_SIGLAS Then Return m_MarcarSiglas.Cambios()
   Return m_EspacioFijo.Cambios()
 
 End
@@ -1258,6 +1301,7 @@ End
 Private Function UbicarCambio(oCambio As CCambioTexto) As Integer
 
   If $iTarea = TAREA_ORTOGRAFIA Then Return m_Ortografia.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
+  If $iTarea = TAREA_SIGLAS Then Return m_MarcarSiglas.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
   Return m_EspacioFijo.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
 
 End
@@ -1265,7 +1309,7 @@ End
 ' ============================================
 ' Función   : SinEsaDecision
 ' Propósito : «Consultar» es de «Vincular citas», y «Corregir», de esa tarea
-'             y de «Ortografía»: en las demás no se usan
+'             y de las que tienen su propio menú: en las demás no se usan
 ' Parámetros: sBoton As String — el botón que se apretó
 ' Retorna   : Boolean — True si la tarea a la vista no la tiene (ya avisado)
 ' ============================================
@@ -1287,6 +1331,7 @@ Private Sub PintarCambio(iFila As Integer)
 
   Dim oCambio As CCambioTexto
   Dim sEstado As String
+  Dim sTipo As String
 
   oCambio = CambiosDeTarea()[iFila]
   sEstado = oCambio.Estado
@@ -1295,6 +1340,12 @@ Private Sub PintarCambio(iFila As Integer)
   ' EN «Ortografía», LA CLASE DEL AVISO; «(?)» SI ES DUDOSO
   If $iTarea = TAREA_ORTOGRAFIA Then
     FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = oCambio.Norma & If(oCambio.Tipo = "segura", "", " (?)")
+  Else If $iTarea = TAREA_SIGLAS Then
+    ' EN «Siglas», QUÉ LUGAR OCUPA: SOLO «primer uso» CAMBIA LO IMPRESO
+    sTipo = "sigue"
+    If oCambio.Papel = "primero" Then sTipo = "primer uso"
+    If oCambio.Papel = "cabeza" Then sTipo = "ya marcada"
+    FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = sTipo & If(oCambio.Tipo = "segura", "", " (?)")
   Else
     FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = oCambio.Tipo
   Endif
@@ -1317,6 +1368,7 @@ Private Sub MostrarCambio(iFila As Integer)
   Dim iPos As Integer
   Dim sAntes As String
   Dim sDespues As String
+  Dim sImpreso As String
 
   ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA ---
   If iFila < 0 Or iFila >= CambiosDeTarea().Count Then Return
@@ -1329,6 +1381,11 @@ Private Sub MostrarCambio(iFila As Integer)
   If iPos < 0 Then
     FMain.txaDiffIA.RichText = "<i>El texto ya no está donde estaba: cambió.</i>"
     Return
+  Endif
+  ' EN «Siglas», ADEMÁS, CÓMO VA A SALIR: ES LO QUE HAY QUE LEER
+  If $iTarea = TAREA_SIGLAS And If oCambio.Estado = "pendiente" Then
+    sImpreso = m_MarcarSiglas.Impreso(oCambio, sTexto, iPos)
+    If sImpreso <> "" Then FMain.txaMotivoIA.Text = " Se imprime: " & sImpreso & gb.NewLine & FMain.txaMotivoIA.Text
   Endif
   sAntes = String.Mid(sTexto, oCambio.ParrafoInicio + 1, Max(0, iPos - oCambio.ParrafoInicio))
   sDespues = String.Mid(sTexto, iPos + oCambio.Largo + 1, Max(0, oCambio.ParrafoInicio + oCambio.ParrafoLargo - iPos - oCambio.Largo))
@@ -1402,8 +1459,6 @@ Private Sub DecidirCambio(bAceptar As Boolean)
 
   Dim iFila As Integer
   Dim oCambio As CCambioTexto
-  Dim iPos As Integer
-  Dim iLargoViejo As Integer
 
   ' --- 1. EL CAMBIO DE LA FILA, SI SIGUE PENDIENTE ---
   iFila = FMain.gvPropuestasIA.Row
@@ -1428,25 +1483,49 @@ Private Sub DecidirCambio(bAceptar As Boolean)
     FMain.lblEstadoIA.Text = If(oCambio.Tipo = "marcado", "Tiene marcado adentro: corregila a mano en el editor.", "Sin propuesta: usá «Corregir», o «Descartar» si está bien.")
     Return
   Endif
+
+  ' --- 4. EN EL EDITOR; SI EL TEXTO CAMBIÓ, YA SE AVISÓ ---
+  If EscribirCambio(oCambio, oCambio.Propuesta) Then
+    FMain.lblEstadoIA.Text = "Escrito en el editor; falta guardar."
+  Else If oCambio.Estado = "pendiente" Then
+    Return
+  Endif
+  Avanzar()
+
+End
+
+' ============================================
+' Función   : EscribirCambio
+' Propósito : Escribe un cambio en el editor, después de volver a ubicar el
+'             ancla. Si no está, el cambio se cae y no se pisa nada
+' Parámetros: oCambio As CCambioTexto — el cambio
+'             sNuevo As String — el texto que lo reemplaza
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function EscribirCambio(oCambio As CCambioTexto, sNuevo As String) As Boolean
+
+  Dim iPos As Integer
+  Dim iLargoViejo As Integer
+
+  ' --- 1. EL ANCLA, EN EL TEXTO DE AHORA ---
   iPos = UbicarCambio(oCambio)
   If iPos < 0 Then
     oCambio.Estado = "caida"
     m_Sonido.sonar("Warning")
     FMain.lblEstadoIA.Text = "El texto ya no está como estaba: no se escribió nada. Buscá de nuevo."
-    Avanzar()
-    Return
+    Return False
   Endif
 
-  ' --- 4. REEMPLAZO CON DESHACER (m_EditorPrincipal, SC-18); LOS QUE SIGUEN SE CORREN ---
+  ' --- 2. REEMPLAZO CON DESHACER (m_EditorPrincipal, SC-18); LOS QUE SIGUEN SE CORREN ---
   iLargoViejo = oCambio.Largo
-  If Not m_EditorPrincipal.ReemplazarTramo(iPos, iLargoViejo, oCambio.Propuesta) Then Return
+  If Not m_EditorPrincipal.ReemplazarTramo(iPos, iLargoViejo, sNuevo) Then Return False
   oCambio.Inicio = iPos
-  m_EspacioFijo.CorrerPosiciones(CambiosDeTarea(), iPos, String.Len(oCambio.Propuesta) - iLargoViejo)
-  oCambio.Largo = String.Len(oCambio.Propuesta)
-  oCambio.Texto = oCambio.Propuesta
+  m_EspacioFijo.CorrerPosiciones(CambiosDeTarea(), iPos, String.Len(sNuevo) - iLargoViejo)
+  oCambio.Largo = String.Len(sNuevo)
+  oCambio.Texto = sNuevo
   oCambio.Estado = "aceptada"
-  FMain.lblEstadoIA.Text = "Escrito en el editor; falta guardar."
-  Avanzar()
+
+  Return True
 
 End
 
@@ -1509,7 +1588,8 @@ End
 
 ' ============================================
 ' Función   : AvisoElegido
-' Propósito : El aviso de «Ortografía» de la fila elegida
+' Propósito : El aviso de «Ortografía», o la aparición de «Siglas», de la fila
+'             elegida
 ' Parámetros: ninguno
 ' Retorna   : CCambioTexto — el aviso, o Null (ya avisado)
 ' ============================================
@@ -1518,12 +1598,12 @@ Private Function AvisoElegido() As CCambioTexto
   Dim iFila As Integer
 
   iFila = FMain.gvPropuestasIA.Row
-  If iFila < 0 Or iFila >= m_Ortografia.Cambios().Count Then
-    FMain.lblEstadoIA.Text = "Elegí un aviso de la lista."
+  If iFila < 0 Or iFila >= CambiosDeTarea().Count Then
+    FMain.lblEstadoIA.Text = "Elegí una fila de la lista."
     Return Null
   Endif
 
-  Return m_Ortografia.Cambios()[iFila]
+  Return CambiosDeTarea()[iFila]
 
 End
 
@@ -1705,6 +1785,352 @@ Private Sub ArmarInformeOrtografia()
 
   ' --- 4. EL LÍMITE, DICHO: UN INFORME LIMPIO NO ES UN TEXTO SIN ERRORES ---
   sHtml &= "<br><i>Un corrector no ve una palabra que existe pero no va ahí («límites habitaciones»). La lectura sigue haciendo falta.</i>"
+  FMain.txaInformeIA.RichText = sHtml
+
+End
+
+' ============================================
+' Función   : AceptarSigla
+' Propósito : «Aceptar» en «Siglas»: escribe la marca de la fila. Con el primer
+'             uso se marcan también las que siguen, que se imprimen igual que
+'             antes (decidido por Alberto, 28/12/2026). Una sigla que no está en
+'             el catálogo pasa antes por la alta
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub AceptarSigla()
+
+  Dim oSigla As CCambioTexto
+  Dim oPrimera As CCambioTexto
+  Dim oOtra As CCambioTexto
+  Dim sMarca As String
+  Dim sMarcaSimple As String
+  Dim iMarcadas As Integer
+  Dim iCaidas As Integer
+  Dim iFila As Integer
+
+  ' --- 1. LA APARICIÓN, SI SIGUE PENDIENTE, EN EL ARCHIVO BUSCADO ---
+  oSigla = AvisoElegido()
+  If Not oSigla Then Return
+  If oSigla.Estado <> "pendiente" Then Return
+  If Not MismoArchivo() Then Return
+
+  ' --- 2. PRIMERO EL PRIMER USO ---
+  ' CON UNA MARCA MÁS ABAJO Y EL PRIMER USO SIN MARCAR, EL DESARROLLO SALDRÍA
+  ' EN EL LUGAR EQUIVOCADO (MEDIDO CON siglas.lua, 28/12/2026)
+  If oSigla.Papel = "sigue" Then
+    oPrimera = m_MarcarSiglas.Primera(oSigla.Norma)
+    If oPrimera And If oPrimera.Estado = "pendiente" Then
+      iFila = m_MarcarSiglas.Cambios().Find(oPrimera)
+      FMain.gvPropuestasIA.Row = iFila
+      MostrarPropuesta(iFila)
+      SeleccionarEnEditor(iFila)
+      FMain.lblEstadoIA.Text = "Primero se decide el primer uso de «" & oSigla.Norma & "»: es esta fila."
+      Return
+    Endif
+    If oPrimera And If oPrimera.Estado = "caida" Then
+      FMain.lblEstadoIA.Text = "El primer uso de «" & oSigla.Norma & "» cambió en el texto: buscá de nuevo."
+      Return
+    Endif
+  Endif
+
+  ' --- 3. LA ENTRADA DEL CATÁLOGO: ELEGIDA, O DADA DE ALTA AHORA ---
+  If oSigla.Propuesta = "" Then
+    FMain.lblEstadoIA.Text = "Falta el desarrollo: elegilo o cargalo con «Corregir», o «Descartar» si va sin marca."
+    Return
+  Endif
+  ' EL ANCLA ANTES QUE LA BASE: UNA SIGLA NO ENTRA EN EL LIBRO POR UN CAMBIO CAÍDO
+  If UbicarCambio(oSigla) >= 0 Then
+    If oSigla.IdSigla = 0 Then
+      If Not CargarSigla(oSigla) Then Return
+    Endif
+    sMarca = m_Siglas.AdoptarYMarcar(oSigla.IdSigla, oSigla.Norma, oSigla.Plural, oSigla.Inicial)
+    sMarcaSimple = m_Siglas.AdoptarYMarcar(oSigla.IdSigla, oSigla.Norma, False, False)
+    ' Adoptar YA INFORMÓ EL FALLO
+    If sMarca = "" Or sMarcaSimple = "" Then Return
+  Endif
+
+  ' --- 4. ESTA; Y SI ES LA PRIMERA, LAS QUE SIGUEN ---
+  If EscribirCambio(oSigla, sMarca) Then
+    iMarcadas = 1
+    If oSigla.Papel <> "sigue" Then
+      For Each oOtra In m_MarcarSiglas.LasQueSiguen(oSigla.Norma)
+        If EscribirCambio(oOtra, sMarcaSimple) Then
+          Inc iMarcadas
+        Else
+          Inc iCaidas
+        Endif
+      Next
+    Endif
+  Else If oSigla.Estado = "pendiente" Then
+    Return
+  Endif
+
+  ' --- 5. TODAS LAS FILAS QUE CAMBIARON, Y LA PRÓXIMA PENDIENTE ---
+  LlenarGrid()
+  Avanzar()
+  If iMarcadas > 0 Then
+    FMain.lblEstadoIA.Text = "«" & oSigla.Norma & "»: " & iMarcadas & " marcada(s) en el editor" & If(iCaidas > 0, ", " & iCaidas & " sin marcar porque el texto cambió", "") & "; falta guardar."
+  Endif
+
+End
+
+' ============================================
+' Función   : CargarSigla
+' Propósito : Abre la ventanita de siglas para dar de alta la de la fila, con
+'             el desarrollo que escribió el autor ya puesto, o para elegir otra
+'             entrada. La que se elige vale para todas sus apariciones
+' Parámetros: oSigla As CCambioTexto — la aparición
+' Retorna   : Boolean — True si quedó elegida una entrada de esa sigla
+' ============================================
+Private Function CargarSigla(oSigla As CCambioTexto) As Boolean
+
+  Dim sElegida As String
+
+  ' --- 1. LA VENTANITA DE F2; LO QUE RECIBE SE BORRA AL VOLVER: F2 LA USA LIMPIA ---
+  m_Siglas.TextoInicial = oSigla.Norma
+  m_Siglas.DesarrolloInicial = oSigla.Desarrollo
+  If FSiglaRapida.ShowModal() <> 1 Then
+    m_Siglas.DesarrolloInicial = ""
+    FMain.lblEstadoIA.Text = "Sin cambios: «" & oSigla.Norma & "» sigue pendiente."
+    Return False
+  Endif
+  m_Siglas.DesarrolloInicial = ""
+
+  ' --- 2. TIENE QUE SER LA MISMA SIGLA: LA MARCA NO CAMBIA LO QUE DICE EL TEXTO ---
+  sElegida = m_MarcarSiglas.AgregarAlCatalogo(m_Siglas.IdElegido)
+  If sElegida = "" Then Return False
+  If sElegida <> oSigla.Norma Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = "La entrada es «" & sElegida & "» y el texto dice «" & oSigla.Norma & "»: corregí el texto y buscá de nuevo."
+    Return False
+  Endif
+  m_MarcarSiglas.Elegir(oSigla, m_Siglas.IdElegido, oSigla.Plural, oSigla.Inicial)
+
+  Return True
+
+End
+
+' ============================================
+' Función   : DescartarSigla
+' Propósito : «Descartar» en «Siglas»: va sin marca en todo el libro. En una
+'             fila ya descartada, lo deshace
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub DescartarSigla()
+
+  Dim oSigla As CCambioTexto
+  Dim bRecuperar As Boolean
+  Dim bHecho As Boolean
+
+  ' --- 1. LA APARICIÓN: PENDIENTE O DESCARTADA ---
+  oSigla = AvisoElegido()
+  If Not oSigla Then Return
+  bRecuperar = (oSigla.Estado = "descartada")
+  If Not bRecuperar And If oSigla.Estado <> "pendiente" Then Return
+
+  ' --- 2. LA MEMORIA DEL LIBRO (siglas.txt) ---
+  If bRecuperar Then
+    bHecho = m_MarcarSiglas.Recuperar(oSigla)
+  Else
+    bHecho = m_MarcarSiglas.Descartar(oSigla)
+  Endif
+  If Not bHecho Then
+    m_Sonido.sonar("Error")
+    FMain.lblEstadoIA.Text = m_MarcarSiglas.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. CAMBIARON TODAS LAS FILAS DE LA SIGLA ---
+  LlenarGrid()
+  If bRecuperar Then
+    ArmarInforme()
+    MostrarPropuesta(FMain.gvPropuestasIA.Row)
+    FMain.lblEstadoIA.Text = "«" & oSigla.Norma & "» se vuelve a proponer en este libro."
+  Else
+    Avanzar()
+    FMain.lblEstadoIA.Text = "«" & oSigla.Norma & "» va sin marca en este libro: no se propone más."
+  Endif
+
+End
+
+' ============================================
+' Función   : CorregirSigla
+' Propósito : «Corregir» en «Siglas»: en la primera, elegir la entrada, darla de
+'             alta, el plural o la mayúscula inicial; en las que siguen, dejar
+'             esa aparición sin marcar
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CorregirSigla()
+
+  Dim oSigla As CCambioTexto
+  Dim iId As Integer
+
+  ' --- 1. LA APARICIÓN, SI SIGUE PENDIENTE ---
+  oSigla = AvisoElegido()
+  If Not oSigla Then Return
+  If oSigla.Estado <> "pendiente" Then Return
+  $oCorrigiendoAviso = oSigla
+  If $hMenuCorregir Then $hMenuCorregir.Delete()
+  $hMenuCorregir = New Menu(FMain, True)
+
+  ' --- 2. LAS OPCIONES: EL Tag DICE QUÉ HACER ---
+  If oSigla.Papel = "sigue" Then
+    AgregarOpcionSigla("Dejar esta aparición sin marcar", "dejar", False)
+  Else
+    For Each iId In m_MarcarSiglas.Significados(oSigla.Norma)
+      AgregarOpcionSigla(oSigla.Norma & " — " & String.Left(m_MarcarSiglas.DesarrolloDe(iId, False), 100), "id " & iId, iId = oSigla.IdSigla)
+    Next
+    AgregarOpcionSigla("Cargar otro desarrollo…", "alta", False)
+    ' LOS MODIFICADORES SOLO CUENTAN EN EL PRIMER USO (SC-78)
+    If oSigla.IdSigla > 0 And If oSigla.Papel = "primero" Then
+      If m_MarcarSiglas.DesarrolloDe(oSigla.IdSigla, True) <> "" Then AgregarOpcionSigla("Con el desarrollo en plural", "plural", oSigla.Plural)
+      AgregarOpcionSigla("Con mayúscula inicial", "inicial", oSigla.Inicial)
+    Endif
+  Endif
+
+  ' --- 3. SE ABRE DONDE ESTÁ EL PUNTERO ---
+  $hMenuCorregir.Popup()
+
+End
+
+' ============================================
+' Función   : AgregarOpcionSigla
+' Propósito : Una opción en el menú de «Corregir» de «Siglas»
+' Parámetros: sTexto As String — lo que se lee
+'             sAccion As String — id N | alta | plural | inicial | dejar
+'             bElegida As Boolean — True: es la que está puesta ahora
+' Retorna   : nada
+' ============================================
+Private Sub AgregarOpcionSigla(sTexto As String, sAccion As String, bElegida As Boolean)
+
+  Dim hOpcion As Menu
+
+  hOpcion = New Menu($hMenuCorregir) As "mnuSiglaIA"
+  hOpcion.Text = If(bElegida, "✓ ", "") & sTexto
+  hOpcion.Tag = sAccion
+
+End
+
+' ============================================
+' Función   : mnuSiglaIA_Click
+' Propósito : La persona eligió en el menú de «Corregir» de «Siglas»: queda
+'             como propuesta y falta aceptarla
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub mnuSiglaIA_Click()
+
+  Dim sAccion As String
+  Dim oSigla As CCambioTexto
+  Dim iFila As Integer
+
+  If Not $oCorrigiendoAviso Then Return
+  oSigla = $oCorrigiendoAviso
+  sAccion = Last.Tag
+
+  ' --- 1. LO ELEGIDO ---
+  Select Case Split(sAccion, " ")[0]
+    Case "id"
+      m_MarcarSiglas.Elegir(oSigla, CInt(Split(sAccion, " ")[1]), oSigla.Plural, oSigla.Inicial)
+    Case "alta"
+      If Not CargarSigla(oSigla) Then Return
+    Case "plural"
+      m_MarcarSiglas.Elegir(oSigla, oSigla.IdSigla, Not oSigla.Plural, oSigla.Inicial)
+    Case "inicial"
+      m_MarcarSiglas.Elegir(oSigla, oSigla.IdSigla, oSigla.Plural, Not oSigla.Inicial)
+    Case "dejar"
+      oSigla.Estado = "rechazada"
+      Avanzar()
+      FMain.lblEstadoIA.Text = "Esa aparición de «" & oSigla.Norma & "» queda sin marcar."
+      Return
+  End Select
+
+  ' --- 2. LA ENTRADA VALE PARA TODAS LAS FILAS DE LA SIGLA ---
+  LlenarGrid()
+  iFila = m_MarcarSiglas.Cambios().Find(oSigla)
+  If iFila < 0 Then Return
+  FMain.gvPropuestasIA.Row = iFila
+  MostrarPropuesta(iFila)
+  FMain.lblEstadoIA.Text = "Leé cómo se imprime. «Aceptar» la escribe en el editor."
+
+End
+
+' ============================================
+' Función   : ArmarInformeSiglas
+' Propósito : La solapa «Informe» de «Siglas»: cuántas hay, lo decidido, los
+'             desarrollos distintos entre capítulos, lo que no se propone y los
+'             demás archivos del libro
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ArmarInformeSiglas()
+
+  Dim oSigla As CCambioTexto
+  Dim cCuenta As New Collection
+  Dim sClave As String
+  Dim iSiglas As Integer
+  Dim iDudosas As Integer
+  Dim aFaltan As New String[]
+  Dim sHtml As String
+  Dim sLinea As String
+  Dim sAnterior As String
+  Dim aCampos As String[]
+  Dim iZona As Integer
+  Dim bTitulo As Boolean
+
+  ' --- 1. LAS CUENTAS ---
+  For Each sClave In ["pendiente", "aceptada", "rechazada", "descartada", "caida"]
+    cCuenta[sClave] = 0
+  Next
+  For Each oSigla In m_MarcarSiglas.Cambios()
+    If cCuenta.Exist(oSigla.Estado) Then cCuenta[oSigla.Estado] = cCuenta[oSigla.Estado] + 1
+    ' UNA POR SIGLA: LA PRIMERA ES LA QUE SE DECIDE
+    If oSigla.Papel = "sigue" Then Continue
+    Inc iSiglas
+    If oSigla.Tipo <> "segura" Then Inc iDudosas
+    If oSigla.Propuesta = "" And If oSigla.Estado = "pendiente" Then aFaltan.Add(Html$(oSigla.Norma))
+  Next
+
+  ' --- 2. EL ARCHIVO ABIERTO ---
+  sHtml = "<b>Siglas</b> — " & Html$(File.Name($sArchivoBuscado)) & "<br><br>"
+  If iSiglas = 0 Then
+    sHtml &= "No hay siglas por marcar.<br>"
+  Else
+    sHtml &= iSiglas & " siglas y " & m_MarcarSiglas.Cambios().Count & " apariciones. Se decide el primer uso de cada una; de esos, " & iDudosas & " dudosos, con (?).<br>"
+  Endif
+  sHtml &= "Marcadas: " & cCuenta["aceptada"] & " · Sin marcar: " & cCuenta["rechazada"] & " · Descartadas: " & cCuenta["descartada"] & " · Caídas: " & cCuenta["caida"] & " · Sin decidir: " & cCuenta["pendiente"] & "<br>"
+  If aFaltan.Count > 0 Then sHtml &= "<br><b>Falta saber el desarrollo</b> («Corregir» lo carga; «Descartar», si va sin marca)<br>" & aFaltan.Join(", ") & "<br>"
+
+  ' --- 3. DESARROLLOS DISTINTOS DE UNA MISMA SIGLA: SOLO SE INFORMAN ---
+  If m_MarcarSiglas.Variantes().Count > 0 Then
+    sHtml &= "<br><b>Desarrollos distintos en el libro</b><br>"
+    For Each sLinea In m_MarcarSiglas.Variantes()
+      aCampos = Split(sLinea, "\t")
+      If aCampos[0] <> sAnterior Then sHtml &= "<b>" & Html$(aCampos[0]) & "</b><br>"
+      sAnterior = aCampos[0]
+      sHtml &= "&nbsp;&nbsp;«" & Html$(aCampos[1]) & "»: " & Html$(aCampos[2]) & "<br>"
+    Next
+  Endif
+
+  ' --- 4. LO QUE NO SE PROPONE, Y POR QUÉ ---
+  If m_MarcarSiglas.Zonas().Count > 0 Then
+    sHtml &= "<br><b>No se proponen</b><br>"
+    For Each iZona In m_MarcarSiglas.Zonas()
+      sHtml &= Html$(m_MarcarSiglas.NombreZona(m_MarcarSiglas.Zonas().Key)) & ": " & iZona & "<br>"
+    Next
+  Endif
+
+  ' --- 5. LOS DEMÁS .md DEL LIBRO, COMO ESTÁN EN EL DISCO ---
+  For Each sLinea In m_MarcarSiglas.Archivos()
+    aCampos = Split(sLinea, "\t")
+    If aCampos[2] = "0" Then Continue
+    If Not bTitulo Then sHtml &= "<br><b>En los demás archivos del libro</b> (abrilos y usá «Buscar»)<br>"
+    bTitulo = True
+    sHtml &= Html$(File.Name(aCampos[0])) & ": " & aCampos[1] & " siglas, " & aCampos[2] & " apariciones<br>"
+  Next
   FMain.txaInformeIA.RichText = sHtml
 
 End

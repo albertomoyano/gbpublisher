@@ -87,6 +87,10 @@ Private Const VERSION_JSON As Integer = 1
 ' FORMULARIO, QUE SE PIERDEN AL CERRARLO (RC-GM-13)
 Public TextoInicial As String
 Public MarcaElegida As String
+' LA ENTRADA ELEGIDA, Y EL DESARROLLO CON EL QUE LA VENTANITA ABRE DIRECTO EN LA
+' ALTA (TAREA «Siglas» DE «Asistente», m_MarcarSiglas). F2 LO DEJA VACÍO
+Public IdElegido As Integer
+Public DesarrolloInicial As String
 ' LA ÚLTIMA LLAMADA A Adoptar CREÓ LA COPIA (NO ESTABA EN EL LIBRO)
 Public AdopcionNueva As Boolean
 ' EL PROBLEMA DE LA ÚLTIMA AdoptarSinAviso FALLIDA. VA EN EL MÓDULO Y NO EN UN
@@ -706,6 +710,40 @@ Public Function Marca(sSigla As String, sClave As String, bPlural As Boolean, bI
   If sClave <> "" Then sMarca &= " clave=" & sClave
 
   Return sMarca & "}"
+
+End
+
+' ============================================
+' Función   : AdoptarYMarcar
+' Propósito : Adopta la entrada en el libro y arma su marca. La clave va solo
+'             si el libro tiene otra entrada con la misma sigla. La usan la
+'             ventanita (F2) y la tarea «Siglas» de «Asistente»
+' Parámetros: iIdSigla As Integer — la entrada del catálogo
+'             sSigla As String — su sigla
+'             bPlural As Boolean — pide el plural
+'             bInicial As Boolean — pide la mayúscula inicial
+' Retorna   : String — la marca; vacía si no se pudo adoptar (ya se informó)
+' ============================================
+Public Function AdoptarYMarcar(iIdSigla As Integer, sSigla As String, bPlural As Boolean, bInicial As Boolean) As String
+
+  Dim bOtra As Boolean
+  Dim sClave As String
+
+  ' --- 1. ADOPCIÓN ---
+  bOtra = OtraConLaMismaSigla(m_InicioCierre.IdProyectoEnCurso, sSigla, iIdSigla)
+  sClave = Adoptar(m_InicioCierre.IdProyectoEnCurso, iIdSigla)
+  If sClave = "" Then Return ""
+
+  ' --- 2. UNA SEGUNDA «PO» RECIÉN AGREGADA DEJA AMBIGUAS LAS MARCAS SIN CLAVE
+  ' QUE YA HABÍA ---
+  If bOtra And AdopcionNueva Then
+    m_Sonido.sonar("Warning")
+    Message.Warning("El libro ya tenía otra «" & sSigla & "». Las marcas [" & sSigla & "]{.sigla} que ya están en el texto no dicen cuál es y van a frenar: agregales la clave.")
+  Endif
+
+  ' --- 3. LA MARCA ---
+  If Not bOtra Then sClave = ""
+  Return Marca(sSigla, sClave, bPlural, bInicial)
 
 End
 

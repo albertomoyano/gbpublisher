@@ -1,0 +1,643 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_MarcarSiglas
+' ------------------------------------------------------------------------------
+' LA TAREA «Siglas» DE LA PESTAÑA «Asistente» (SC-129): ENCUENTRA LAS SIGLAS
+' ESCRITAS A MANO Y PROPONE LA MARCA DE SC-78, [OMS]{.sigla}. EL CATÁLOGO, LA
+' ADOPCIÓN Y LA FORMA DE LA MARCA SIGUEN SIENDO DE m_Siglas.
+'
+' ES UNA TAREA MECÁNICA: LA LÓGICA ESTÁ EN engine/marcar_siglas.pl (SC-13),
+' QUE NO ESCRIBE NADA. NUNCA PASA POR UN MODELO. DECIDIDO POR ALBERTO
+' (28/12/2026, «van las 6»):
+'   1. CADA APARICIÓN TIENE SU FILA; ACEPTAR EL PRIMER USO, QUE ES EL ÚNICO QUE
+'      CAMBIA LO IMPRESO, ACEPTA TAMBIÉN LAS DEMÁS DEL ARCHIVO
+'   2. SIN MODELO: EL DESARROLLO SALE DEL CATÁLOGO, DEL LIBRO O DE LA PERSONA
+'   3. «Descartar» VALE PARA TODO EL LIBRO: siglas.txt, EN LA RAÍZ DEL PROYECTO
+'   4. UNA SIGLA QUE NO ESTÁ EN EL CATÁLOGO SE DA DE ALTA CON EL DESARROLLO DEL
+'      AUTOR YA PUESTO, Y LA PERSONA LO CONFIRMA (FSiglaRapida)
+'   5. SIN ARTÍCULO DELANTE, DUDOSA: LO AGREGA LA PERSONA
+'   6. LOS DESARROLLOS DISTINTOS ENTRE CAPÍTULOS, SOLO EN EL INFORME
+' ==============================================================================
+
+Private Const SCRIPT As String = "marcar_siglas.pl"
+' LA MEMORIA DEL LIBRO, EN LA RAÍZ DEL PROYECTO (DECISIÓN 3)
+Public Const ARCHIVO_MEMORIA As String = "siglas.txt"
+' CUÁNTO TEXTO DE CADA LADO SE MUESTRA EN «Se imprime»
+Private Const CONTEXTO As Integer = 45
+
+' --- LA ÚLTIMA BÚSQUEDA ---
+Private $aCambios As New CCambioTexto[]
+' LAS APARICIONES QUE NO SE PROPONEN, POR MOTIVO: CANTIDAD
+Private $cZonas As New Collection
+' LOS DEMÁS .md DEL LIBRO: «ruta<TAB>siglas<TAB>apariciones»
+Private $aArchivos As New String[]
+' LOS DESARROLLOS DISTINTOS: «sigla<TAB>desarrollo<TAB>archivos»
+Private $aVariantes As New String[]
+' EL CATÁLOGO QUE SE LE PASÓ AL SCRIPT: id -> [sigla, desarrollo, plural]
+Private $cCatalogo As New Collection
+Private $sUltimoError As String
+
+' ============================================
+' Función   : UltimoError
+' Propósito : El motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — el motivo; vacío si no hubo error
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Cambios
+' Propósito : Las apariciones de la última búsqueda, una por fila
+' Parámetros: ninguno
+' Retorna   : CCambioTexto[] — agrupadas por sigla; adentro, en el orden en
+'             que se imprimen
+' ============================================
+Public Function Cambios() As CCambioTexto[]
+
+  Return $aCambios
+
+End
+
+' ============================================
+' Función   : Zonas
+' Propósito : Las apariciones que no se proponen, por motivo
+' Parámetros: ninguno
+' Retorna   : Collection — motivo -> cantidad
+' ============================================
+Public Function Zonas() As Collection
+
+  Return $cZonas
+
+End
+
+' ============================================
+' Función   : Archivos
+' Propósito : Lo que hay por marcar en los demás .md del libro
+' Parámetros: ninguno
+' Retorna   : String[] — «ruta<TAB>siglas<TAB>apariciones»
+' ============================================
+Public Function Archivos() As String[]
+
+  Return $aArchivos
+
+End
+
+' ============================================
+' Función   : Variantes
+' Propósito : Las siglas que en el libro tienen más de un desarrollo, o uno
+'             distinto del catálogo
+' Parámetros: ninguno
+' Retorna   : String[] — «sigla<TAB>desarrollo<TAB>archivos»
+' ============================================
+Public Function Variantes() As String[]
+
+  Return $aVariantes
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida la última búsqueda (otro archivo, otro proyecto). La
+'             memoria del libro no se toca: es un archivo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  $aCambios.Clear()
+  $cZonas.Clear()
+  $aArchivos.Clear()
+  $aVariantes.Clear()
+  $cCatalogo.Clear()
+
+End
+
+' ============================================
+' Función   : RutaMemoria
+' Propósito : El archivo con las siglas descartadas en el proyecto abierto
+' Parámetros: ninguno
+' Retorna   : String — la ruta; el archivo puede no existir todavía
+' ============================================
+Private Function RutaMemoria() As String
+
+  Return m_InicioCierre.RutaProyectoEnCurso &/ ARCHIVO_MEMORIA
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Corre el script sobre el texto del editor y deja las
+'             apariciones con su propuesta
+' Parámetros: sTexto As String — el texto del editor, tal como está
+'             sIdioma As String — el idioma de la pieza abierta
+' Retorna   : Boolean — True si el script corrió; si no, el motivo en
+'             UltimoError
+' ============================================
+Public Function Buscar(sTexto As String, sIdioma As String) As Boolean
+
+  Dim sArchivo As String
+  Dim sCatalogo As String
+  Dim sErrores As String
+  Dim aArgumentos As String[]
+  Dim sSalida As String
+  Dim sDetalle As String
+  Dim iCodigo As Integer
+  Dim oCambio As CCambioTexto
+
+  ' --- 1. INICIALIZACIÓN Y VALIDACIÓN ---
+  $sUltimoError = ""
+  Limpiar()
+  ' SIN LA CARPETA DEL PROYECTO (SC-06) NO HAY DÓNDE GUARDAR LO DESCARTADO
+  If m_InicioCierre.IdProyectoEnCurso <= 0 Or If m_InicioCierre.RutaProyectoEnCurso = "" Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If Not m_InicioCierre.EsLibroEnCurso Then
+    $sUltimoError = "Las siglas con marca son solo de los libros (SC-78)."
+    Return False
+  Endif
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El editor está vacío."
+    Return False
+  Endif
+
+  ' --- 2. LOS INSUMOS: EL TEXTO DEL EDITOR, CON LO NO GUARDADO, Y EL CATÁLOGO ---
+  sArchivo = Temp$("siglas-texto") & ".md"
+  sCatalogo = Temp$("siglas-catalogo") & ".tsv"
+  sErrores = Temp$("siglas-errores") & ".txt"
+  Try File.Save(sArchivo, sTexto)
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+  If Not EscribirCatalogo(sCatalogo) Then Return False
+
+  ' --- 3. EL SCRIPT ---
+  ' stderr VA A UN ARCHIVO (GV-20) CON PARÁMETROS POSICIONALES (GV-06), SIN
+  ' ARMAR LA LÍNEA CON LAS RUTAS (SC-05). -CSA: TODO EN UTF-8
+  If sIdioma = "" Then sIdioma = "es"
+  aArgumentos = ["sh", "-c", "e=\"$1\"; shift; exec \"$@\" 2>\"$e\"", "sh", sErrores,
+    "perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT, sIdioma, sArchivo,
+    "--catalogo", sCatalogo, "--memoria", RutaMemoria(), "--abierto", FMain.sRutaArchivoAbierto]
+  aArgumentos.Insert(m_VincularCitas.OtrosArchivos())
+  Try Exec aArgumentos To sSalida
+  If Error Then
+    $sUltimoError = "No se pudo lanzar " & SCRIPT & ": " & Error.Text
+    Return False
+  Endif
+  iCodigo = Process.LastValue
+  Try sDetalle = Trim(File.Load(sErrores))
+  Try Kill sArchivo
+  Try Kill sCatalogo
+  Try Kill sErrores
+  If iCodigo <> 0 Then
+    $sUltimoError = If(sDetalle <> "", sDetalle, SCRIPT & " terminó con el código " & iCodigo & ".")
+    Return False
+  Endif
+
+  ' --- 4. LECTURA DE LA SALIDA; EL ANCLA ES EL TEXTO REAL DEL EDITOR ---
+  ' EL SCRIPT CUENTA EN CARACTERES, COMO String.Mid (RC-GM-21)
+  LeerSalida(sSalida)
+  For Each oCambio In $aCambios
+    oCambio.Texto = String.Mid(sTexto, oCambio.Inicio + 1, oCambio.Largo)
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EscribirCatalogo
+' Propósito : El catálogo de la editorial para el script, con la clave de las
+'             que el libro ya adoptó (SC-78). Queda también en $cCatalogo
+' Parámetros: sRuta As String — el archivo a escribir
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function EscribirCatalogo(sRuta As String) As Boolean
+
+  Dim rDatos As Result
+  Dim aLineas As New String[]
+  Dim sPlural As String
+  Dim sClave As String
+
+  ' --- 1. LA CONSULTA; LO QUE PUEDE SER NULL SE LEE VACÍO (GV-74) ---
+  Try rDatos = m_ConexionBD.mConn.Exec("SELECT c.id_sigla, c.sigla, c.desarrollo, COALESCE(c.desarrollo_plural, '') AS plural, " &
+    "COALESCE(l.clave, '') AS clave FROM sigla_catalogo c " &
+    "LEFT JOIN libro_sigla l ON l.id_sigla = c.id_sigla AND l.id_proyecto = &1 ORDER BY c.id_sigla", m_InicioCierre.IdProyectoEnCurso)
+  If Error Then
+    $sUltimoError = "No se pudo leer el catálogo de siglas: " & m_RedServidor.Explicar(Error.Text)
+    Return False
+  Endif
+
+  ' --- 2. UNA LÍNEA POR ENTRADA: AvisoEntrada YA RECHAZA TABULADORES Y SALTOS ---
+  For Each rDatos
+    sPlural = rDatos!plural
+    sClave = rDatos!clave
+    aLineas.Add(CStr(rDatos!id_sigla) & "\t" & rDatos!sigla & "\t" & rDatos!desarrollo & "\t" & sPlural & "\t" & sClave)
+    $cCatalogo[CStr(rDatos!id_sigla)] = [CStr(rDatos!sigla), CStr(rDatos!desarrollo), sPlural]
+  Next
+
+  ' --- 3. ARCHIVO ---
+  Try File.Save(sRuta, aLineas.Join("\n") & "\n")
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerSalida
+' Propósito : Lee los registros C, Z, F y V del script
+' Parámetros: sSalida As String — lo que escribió el script
+' Retorna   : nada
+' ============================================
+Private Sub LeerSalida(sSalida As String)
+
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim oCambio As CCambioTexto
+
+  For Each sLinea In Split(sSalida, "\n", "", True)
+    aCampos = Split(sLinea, "\t", "", False, True)
+    Select Case aCampos[0]
+      ' UNA APARICIÓN: C inicio largo parrafo_inicio parrafo_largo sigla tipo
+      ' papel simple id plural inicial desarrollo motivo
+      Case "C"
+        If aCampos.Count < 14 Then Continue
+        oCambio = New CCambioTexto
+        oCambio.Inicio = CInt(aCampos[1])
+        oCambio.Largo = CInt(aCampos[2])
+        oCambio.ParrafoInicio = CInt(aCampos[3])
+        oCambio.ParrafoLargo = CInt(aCampos[4])
+        oCambio.Norma = aCampos[5]
+        oCambio.Tipo = aCampos[6]
+        oCambio.Papel = aCampos[7]
+        oCambio.Simple = (aCampos[8] = "1")
+        oCambio.IdSigla = CInt(aCampos[9])
+        oCambio.Plural = (aCampos[10] = "1")
+        oCambio.Inicial = (aCampos[11] = "1")
+        oCambio.Desarrollo = aCampos[12]
+        oCambio.Motivo = aCampos[13]
+        ArmarPropuesta(oCambio)
+        $aCambios.Add(oCambio)
+      ' LO QUE NO SE PROPONE: Z motivo cantidad
+      Case "Z"
+        If aCampos.Count < 3 Then Continue
+        $cZonas[aCampos[1]] = CInt(aCampos[2])
+      ' OTRO .md: F archivo siglas apariciones
+      Case "F"
+        If aCampos.Count < 4 Then Continue
+        $aArchivos.Add(aCampos[1] & "\t" & aCampos[2] & "\t" & aCampos[3])
+      ' UN DESARROLLO DE UNA SIGLA QUE TIENE VARIOS: V sigla desarrollo archivos
+      Case "V"
+        If aCampos.Count < 4 Then Continue
+        $aVariantes.Add(aCampos[1] & "\t" & aCampos[2] & "\t" & aCampos[3])
+    End Select
+  Next
+
+End
+
+' ============================================
+' Función   : ArmarPropuesta
+' Propósito : La marca que se muestra en la fila. La clave, si hace falta, se
+'             agrega al aceptar: recién ahí la sigla entra en el libro
+' Parámetros: oCambio As CCambioTexto — la aparición
+' Retorna   : nada
+' ============================================
+Private Sub ArmarPropuesta(oCambio As CCambioTexto)
+
+  ' SIN ENTRADA NI DESARROLLO DEL AUTOR NO HAY QUÉ PROPONER
+  If oCambio.IdSigla = 0 And If oCambio.Desarrollo = "" Then
+    oCambio.Propuesta = ""
+  Else If oCambio.IdSigla = 0 And If Significados(oCambio.Norma).Count > 1 Then
+    oCambio.Propuesta = ""
+  Else
+    oCambio.Propuesta = m_Siglas.Marca(oCambio.Norma, "", oCambio.Plural, oCambio.Inicial)
+  Endif
+
+End
+
+' ============================================
+' Función   : Significados
+' Propósito : Las entradas del catálogo con esa sigla, tal como se escribe
+' Parámetros: sSigla As String — la sigla
+' Retorna   : Integer[] — sus id
+' ============================================
+Public Function Significados(sSigla As String) As Integer[]
+
+  Dim aIds As New Integer[]
+  Dim aEntrada As String[]
+
+  ' «=» DISTINGUE MAYÚSCULAS, COMO LA COLACIÓN DE LA COLUMNA: LyF NO ES LYF
+  For Each aEntrada In $cCatalogo
+    If aEntrada[0] = sSigla Then aIds.Add(CInt($cCatalogo.Key))
+  Next
+
+  Return aIds
+
+End
+
+' ============================================
+' Función   : DesarrolloDe
+' Propósito : El desarrollo de una entrada del catálogo
+' Parámetros: iIdSigla As Integer — la entrada
+'             bPlural As Boolean — True: el plural
+' Retorna   : String — el desarrollo, con sus asteriscos; vacío si no está
+' ============================================
+Public Function DesarrolloDe(iIdSigla As Integer, bPlural As Boolean) As String
+
+  Dim aEntrada As String[]
+
+  If Not $cCatalogo.Exist(CStr(iIdSigla)) Then Return ""
+  aEntrada = $cCatalogo[CStr(iIdSigla)]
+
+  Return If(bPlural, aEntrada[2], aEntrada[1])
+
+End
+
+' ============================================
+' Función   : Impreso
+' Propósito : Cómo va a salir la aparición, con algo de texto de cada lado:
+'             es lo que hay que leer para ver si falta un artículo
+' Parámetros: oCambio As CCambioTexto — la aparición, pendiente
+'             sTexto As String — el texto del editor ahora
+'             iPos As Integer — dónde está la aparición, desde 0
+' Retorna   : String — «…sectores medios de Ciudad Autónoma… (CABA) y…»;
+'             vacío si todavía no se sabe el desarrollo
+' ============================================
+Public Function Impreso(oCambio As CCambioTexto, sTexto As String, iPos As Integer) As String
+
+  Dim sSale As String
+  Dim sAntes As String
+  Dim sDespues As String
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  ' --- 1. LO QUE PONE siglas.lua: EL DESARROLLO SOLO EN EL PRIMER USO ---
+  If oCambio.Propuesta = "" Then Return ""
+  If oCambio.Papel = "primero" Then
+    sSale = If(oCambio.IdSigla > 0, DesarrolloDe(oCambio.IdSigla, oCambio.Plural), oCambio.Desarrollo)
+    If sSale = "" Then Return ""
+    sSale = Replace(sSale, "*", "")
+    If oCambio.Inicial Then sSale = String.UCase(String.Left(sSale, 1)) & String.Mid(sSale, 2)
+    sSale &= " (" & oCambio.Norma & ")"
+  Else
+    sSale = oCambio.Norma
+  Endif
+
+  ' --- 2. EL TEXTO DE CADA LADO, SIN SALIR DEL PÁRRAFO ---
+  iDesde = Max(oCambio.ParrafoInicio, iPos - CONTEXTO)
+  sAntes = String.Mid(sTexto, iDesde + 1, Max(0, iPos - iDesde))
+  iHasta = Min(oCambio.ParrafoInicio + oCambio.ParrafoLargo, iPos + oCambio.Largo + CONTEXTO)
+  sDespues = String.Mid(sTexto, iPos + oCambio.Largo + 1, Max(0, iHasta - iPos - oCambio.Largo))
+
+  Return Trim(Replace("…" & sAntes & sSale & sDespues & "…", "\n", " "))
+
+End
+
+' ============================================
+' Función   : UbicarAncla
+' Propósito : Dónde está ahora la aparición. Usa la búsqueda de m_Ortografia
+'             (palabra entera) y además descarta lo que ya tiene la marca:
+'             «AMBA» no puede caer dentro de [AMBA]{.sigla}
+' Parámetros: oCambio As CCambioTexto — la aparición
+'             sTexto As String — el texto del editor ahora
+' Retorna   : Integer — la posición desde 0; -1 si no está o es ambigua
+' ============================================
+Public Function UbicarAncla(oCambio As CCambioTexto, sTexto As String) As Integer
+
+  Dim iPos As Integer
+
+  iPos = m_Ortografia.UbicarAncla(oCambio, sTexto)
+  If iPos < 0 Then Return -1
+  If oCambio.Estado <> "aceptada" Then
+    If String.Mid(sTexto, iPos + oCambio.Largo + 1, 8) = "]{.sigla" Then Return -1
+  Endif
+
+  Return iPos
+
+End
+
+' ============================================
+' Función   : Primera
+' Propósito : La fila que decide por las demás de la misma sigla: el primer
+'             uso, o la primera por marcar si ya había una marca antes
+' Parámetros: sSigla As String — la sigla
+' Retorna   : CCambioTexto — la aparición; Null si no hay
+' ============================================
+Public Function Primera(sSigla As String) As CCambioTexto
+
+  Dim oCambio As CCambioTexto
+
+  For Each oCambio In $aCambios
+    If oCambio.Norma = sSigla And If oCambio.Papel <> "sigue" Then Return oCambio
+  Next
+
+  Return Null
+
+End
+
+' ============================================
+' Función   : LasQueSiguen
+' Propósito : Las apariciones que se aceptan junto con la primera: las que,
+'             con la marca, se imprimen igual que ahora. Una que repite el
+'             desarrollo cambia lo impreso y se decide aparte
+' Parámetros: sSigla As String — la sigla
+' Retorna   : CCambioTexto[] — las pendientes
+' ============================================
+Public Function LasQueSiguen(sSigla As String) As CCambioTexto[]
+
+  Dim aSiguen As New CCambioTexto[]
+  Dim oCambio As CCambioTexto
+
+  For Each oCambio In $aCambios
+    If oCambio.Norma <> sSigla Or oCambio.Papel <> "sigue" Then Continue
+    If oCambio.Simple And oCambio.Estado = "pendiente" Then aSiguen.Add(oCambio)
+  Next
+
+  Return aSiguen
+
+End
+
+' ============================================
+' Función   : Elegir
+' Propósito : La persona eligió una entrada del catálogo, el plural o la
+'             mayúscula inicial. La entrada vale para todas las apariciones de
+'             la sigla; el plural y la inicial, para esta
+' Parámetros: oCambio As CCambioTexto — la aparición
+'             iIdSigla As Integer — la entrada
+'             bPlural, bInicial As Boolean — los modificadores
+' Retorna   : nada
+' ============================================
+Public Sub Elegir(oCambio As CCambioTexto, iIdSigla As Integer, bPlural As Boolean, bInicial As Boolean)
+
+  Dim oOtro As CCambioTexto
+
+  ' --- 1. LA ENTRADA, EN TODAS LAS PENDIENTES DE LA SIGLA ---
+  For Each oOtro In $aCambios
+    If oOtro.Norma <> oCambio.Norma Or oOtro.Estado <> "pendiente" Then Continue
+    oOtro.IdSigla = iIdSigla
+    ArmarPropuesta(oOtro)
+  Next
+
+  ' --- 2. LOS MODIFICADORES, EN ESTA; UN PLURAL SIN CARGAR FRENA (SC-78) ---
+  oCambio.Plural = bPlural And DesarrolloDe(iIdSigla, True) <> ""
+  oCambio.Inicial = bInicial
+  oCambio.Motivo = "Elegida a mano."
+  ArmarPropuesta(oCambio)
+
+End
+
+' ============================================
+' Función   : AgregarAlCatalogo
+' Propósito : Una entrada recién dada de alta en la ventanita entra en la
+'             copia del catálogo de esta búsqueda
+' Parámetros: iIdSigla As Integer — la entrada
+' Retorna   : String — su sigla; vacía si no se pudo leer (ya se informó)
+' ============================================
+Public Function AgregarAlCatalogo(iIdSigla As Integer) As String
+
+  Dim rEntrada As Result
+  Dim sPlural As String
+
+  rEntrada = m_Siglas.Entrada(iIdSigla)
+  If Not rEntrada Then Return ""
+  If Not IsNull(rEntrada!desarrollo_plural) Then sPlural = rEntrada!desarrollo_plural
+  $cCatalogo[CStr(iIdSigla)] = [CStr(rEntrada!sigla), CStr(rEntrada!desarrollo), sPlural]
+
+  Return rEntrada!sigla
+
+End
+
+' ============================================
+' Función   : Descartar
+' Propósito : En este libro la sigla no lleva marca: se anota en siglas.txt y
+'             se descartan todas sus apariciones pendientes
+' Parámetros: oCambio As CCambioTexto — una aparición
+' Retorna   : Boolean — True si quedó anotada
+' ============================================
+Public Function Descartar(oCambio As CCambioTexto) As Boolean
+
+  If Not EscribirMemoria(oCambio.Norma, True) Then Return False
+  CambiarEstado(oCambio.Norma, "pendiente", "descartada")
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Recuperar
+' Propósito : Deshace un descarte: la sigla sale de siglas.txt y sus
+'             apariciones vuelven a quedar pendientes
+' Parámetros: oCambio As CCambioTexto — una aparición descartada
+' Retorna   : Boolean — True si se quitó
+' ============================================
+Public Function Recuperar(oCambio As CCambioTexto) As Boolean
+
+  If Not EscribirMemoria(oCambio.Norma, False) Then Return False
+  CambiarEstado(oCambio.Norma, "descartada", "pendiente")
+
+  Return True
+
+End
+
+' ============================================
+' Función   : CambiarEstado
+' Propósito : Pasa de un estado a otro todas las apariciones de una sigla
+' Parámetros: sSigla As String — la sigla
+'             sDe As String — el estado que tienen que tener
+'             sA As String — el estado que toman
+' Retorna   : nada
+' ============================================
+Private Sub CambiarEstado(sSigla As String, sDe As String, sA As String)
+
+  Dim oCambio As CCambioTexto
+
+  For Each oCambio In $aCambios
+    If oCambio.Norma = sSigla And If oCambio.Estado = sDe Then oCambio.Estado = sA
+  Next
+
+End
+
+' ============================================
+' Función   : EscribirMemoria
+' Propósito : Agrega o quita una línea de siglas.txt, como ortografia.txt: se
+'             lee de nuevo cada vez (pudo llegar otra versión con git) y las
+'             líneas van ordenadas
+' Parámetros: sSigla As String — la sigla
+'             bAgregar As Boolean — True agrega, False quita
+' Retorna   : Boolean — True si se escribió; si no, el motivo en UltimoError
+' ============================================
+Private Function EscribirMemoria(sSigla As String, bAgregar As Boolean) As Boolean
+
+  Dim aLineas As New String[]
+  Dim sContenido As String
+  Dim sLeida As String
+
+  ' --- 1. LO QUE HAY AHORA, SIN EL ENCABEZADO ---
+  $sUltimoError = ""
+  If Exist(RutaMemoria()) Then
+    Try sContenido = File.Load(RutaMemoria())
+    If Error Then
+      $sUltimoError = "No se pudo leer " & ARCHIVO_MEMORIA & ": " & Error.Text
+      Return False
+    Endif
+  Endif
+  For Each sLeida In Split(sContenido, "\n", "", True)
+    sLeida = Trim(sLeida)
+    If sLeida = "" Or If Left(sLeida, 1) = "#" Or If sLeida = sSigla Then Continue
+    aLineas.Add(sLeida)
+  Next
+
+  ' --- 2. EL CAMBIO, EN ORDEN ---
+  If bAgregar Then aLineas.Add(sSigla)
+  aLineas.Sort()
+
+  ' --- 3. ARCHIVO, CON SU EXPLICACIÓN PARA QUIEN LO ABRA ---
+  Try File.Save(RutaMemoria(), "# Siglas que en este libro van sin marca: no se desarrollan ni van a la lista.\n" &
+    "# Lo escribe gbpublisher con «Descartar» («Asistente», tarea «Siglas»).\n" &
+    "# Una sigla por línea; para que se vuelva a proponer, borrá su línea.\n" & If(aLineas.Count = 0, "", aLineas.Join("\n") & "\n"))
+  If Error Then
+    $sUltimoError = "No se pudo escribir " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : NombreZona
+' Propósito : Un motivo del script dicho para la persona
+' Parámetros: sZona As String — el nombre del script
+' Retorna   : String — el nombre en el informe
+' ============================================
+Public Function NombreZona(sZona As String) As String
+
+  Select Case sZona
+    Case "memoria"
+      Return "Descartadas en este libro (" & ARCHIVO_MEMORIA & ")"
+    Case "titulo"
+      Return "En títulos"
+    Case "cita"
+      Return "En citas en bloque"
+    Case "bloque"
+      Return "En epígrafes, versos, citas de fuente, figuras y cuadros"
+    Case "clave"
+      Return "En citas bibliográficas"
+    Case "otro_idioma"
+      Return "En texto en otro idioma"
+    Case "palabra"
+      Return "Palabras comunes en mayúsculas («NO», «TODOS»)"
+  End Select
+  Return sZona
+
+End

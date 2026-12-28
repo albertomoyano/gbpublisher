@@ -48,10 +48,17 @@ Public Sub Form_Open()
 
   ' --- 2. ESTADO INICIAL ---
   m_Siglas.MarcaElegida = ""
+  m_Siglas.IdElegido = 0
   vbxAlta.Visible = False
   ' ASIGNAR EL TEXTO DISPARA _Change, QUE BUSCA
   txtBuscarSigla.Text = m_Siglas.TextoInicial
   If txtBuscarSigla.Text = "" Then lblEstadoRapida.Text = "Tipee la sigla o parte del desarrollo."
+
+  ' --- 3. DESDE «Asistente», CON LO QUE ESCRIBIÓ EL AUTOR: DIRECTO EN LA ALTA ---
+  If m_Siglas.DesarrolloInicial <> "" Then
+    AbrirAlta()
+    txtAltaDesarrollo.Text = m_Siglas.DesarrolloInicial
+  Endif
 
 End
 
@@ -64,7 +71,12 @@ End
 Public Sub Form_Show()
 
   m_Ventana.FijarBotones(Me)
-  txtBuscarSigla.SetFocus()
+  ' CON LA ALTA ABIERTA (DESDE «Asistente»), EL FOCO VA AL DESARROLLO
+  If vbxAlta.Visible Then
+    txtAltaDesarrollo.SetFocus()
+  Else
+    txtBuscarSigla.SetFocus()
+  Endif
 
 End
 
@@ -195,8 +207,6 @@ Private Sub Elegir(iIdSigla As Integer, bPlural As Boolean, bInicial As Boolean)
   Dim rEntrada As Result
   Dim sSigla As String
   Dim sPlural As String
-  Dim sClave As String
-  Dim bOtra As Boolean
 
   ' --- 1. LA ENTRADA ---
   rEntrada = m_Siglas.Entrada(iIdSigla)
@@ -211,19 +221,10 @@ Private Sub Elegir(iIdSigla As Integer, bPlural As Boolean, bInicial As Boolean)
     Return
   Endif
 
-  ' --- 3. ADOPCIÓN Y CLAVE ---
-  bOtra = m_Siglas.OtraConLaMismaSigla(m_InicioCierre.IdProyectoEnCurso, sSigla, iIdSigla)
-  sClave = m_Siglas.Adoptar(m_InicioCierre.IdProyectoEnCurso, iIdSigla)
-  If sClave = "" Then Return
-  ' UNA SEGUNDA «PO» RECIÉN AGREGADA DEJA AMBIGUAS LAS MARCAS SIN CLAVE QUE YA HABÍA
-  If bOtra And m_Siglas.AdopcionNueva Then
-    m_Sonido.sonar("Warning")
-    Message.Warning("El libro ya tenía otra «" & sSigla & "». Las marcas [" & sSigla & "]{.sigla} que ya están en el texto no dicen cuál es y van a frenar: agregales la clave.")
-  Endif
-  If Not bOtra Then sClave = ""
-
-  ' --- 4. LA MARCA, POR EL MÓDULO (RC-GM-13) ---
-  m_Siglas.MarcaElegida = m_Siglas.Marca(sSigla, sClave, bPlural, bInicial)
+  ' --- 3. ADOPCIÓN Y MARCA, POR EL MÓDULO (RC-GM-13) ---
+  m_Siglas.MarcaElegida = m_Siglas.AdoptarYMarcar(iIdSigla, sSigla, bPlural, bInicial)
+  If m_Siglas.MarcaElegida = "" Then Return
+  m_Siglas.IdElegido = iIdSigla
   Me.Close(1)
 
 End
