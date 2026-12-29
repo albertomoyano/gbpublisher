@@ -80,6 +80,8 @@ Private $sAvisoSaldo As String
 ' PROYECTO. HUÉRFANA = SE CAMBIÓ DE PROYECTO MIENTRAS VOLABA: SE COBRA Y SE
 ' REGISTRA, PERO NO SE APLICA (RC-GM-16)
 Private $bEnVuelo As Boolean
+' EL BOTÓN DE EJECUTAR ESTÁ TRABAJANDO: UN SEGUNDO CLIC NO ENTRA
+Private $bTrabajando As Boolean
 Private $bHuerfana As Boolean
 
 ' --- EL ARCHIVO SOBRE EL QUE CORRIÓ «Buscar» ---
@@ -387,16 +389,59 @@ End
 ' ============================================
 ' Función   : Ejecutar
 ' Propósito : El botón de ejecutar: «Buscar» corre el script; «Enviar al
-'             modelo» manda las dudosas
+'             modelo» manda las dudosas. Mientras trabaja, el puntero es un
+'             reloj (pedido de Alberto, 29/12/2026; GV-100)
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
 Public Sub Ejecutar()
 
+  Dim sFallo As String
+
+  ' --- 1. EL RELOJ, ANTES DE QUE EL SCRIPT BLOQUEE LA VENTANA ---
+  If $bTrabajando Then Return
+  $bTrabajando = True
+  Inc Application.Busy
+  ' EL Wait LO HACE VISIBLE: DURANTE UN Exec LA VENTANA NO SE ACTUALIZA (GV-17)
+  Wait 0.05
+
+  ' --- 2. EL TRABAJO. CON Try, PORQUE UN ERROR DEJARÍA EL RELOJ PUESTO PARA
+  ' SIEMPRE (Finally NO SE USA PARA LIBERAR: RC-GM-20) ---
   If $iFase = FASE_ENVIAR Then
-    EnviarAlModelo()
+    Try EnviarAlModelo()
   Else
-    Buscar()
+    Try Buscar()
+  Endif
+  If Error Then sFallo = Error.Text & " (" & Error.Where & ")"
+
+  ' --- 3. ÚNICO FINAL: EL PUNTERO VUELVE. SI QUEDÓ UNA CONSULTA EN VUELO, EL
+  ' RELOJ SIGUE POR ELLA (PonerEnVuelo) ---
+  Dec Application.Busy
+  $bTrabajando = False
+  If sFallo <> "" Then
+    m_Sonido.sonar("Error")
+    If Not $bEnVuelo Then FMain.btnEjecutarIA.Enabled = True
+    FMain.lblEstadoIA.Text = "No se pudo terminar: " & sFallo
+  Endif
+
+End
+
+' ============================================
+' Función   : PonerEnVuelo
+' Propósito : Anota que salió o que terminó una consulta al modelo, con el
+'             reloj en el puntero hasta que llega la respuesta (GV-100)
+' Parámetros: bEnVuelo As Boolean — True: salió; False: terminó
+' Retorna   : nada
+' ============================================
+Private Sub PonerEnVuelo(bEnVuelo As Boolean)
+
+  ' SIN CAMBIO NO SE CUENTA DOS VECES: Inc Y Dec TIENEN QUE QUEDAR A LA PAR
+  If bEnVuelo = $bEnVuelo Then Return
+  $bEnVuelo = bEnVuelo
+  If bEnVuelo Then
+    Inc Application.Busy
+  Else
+    Dec Application.Busy
   Endif
 
 End
@@ -657,7 +702,7 @@ Private Sub EnviarLote()
   $hHttp.Async = True
   $hHttp.Timeout = fPlazo
   FMain.lblEstadoIA.Text = "Consultando a " & $rModelo!nombre & ": " & $aLote.Count & " llamada(s)…"
-  $bEnVuelo = True
+  PonerEnVuelo(True)
   $hHttp.Post("application/json", sCuerpo, m_LLM.Encabezados($hProveedor))
 
 End
@@ -684,7 +729,7 @@ End
 Public Sub hHttpIA_Error()
 
   ' --- 1. LA CONSULTA TERMINÓ; SI ERA DE OTRO PROYECTO, NO SE MUESTRA NADA ---
-  $bEnVuelo = False
+  PonerEnVuelo(False)
   If $bHuerfana Then
     $bHuerfana = False
     PonerFase(FASE_BUSCAR)
@@ -712,7 +757,7 @@ Public Sub hHttpIA_Finished()
 
   ' --- 0. LA CONSULTA TERMINÓ. SI QUEDÓ HUÉRFANA SE REGISTRA LO COBRADO Y
   ' NO SE APLICA: SUS LLAMADAS SON DEL PROYECTO ANTERIOR (RC-GM-16) ---
-  $bEnVuelo = False
+  PonerEnVuelo(False)
   If $bHuerfana Then
     $bHuerfana = False
     If $hHttp.Code >= 200 And If $hHttp.Code < 300 Then m_LLM.RegistrarConsumo($rModelo!proveedor, $rModelo, m_VincularCitas.TAREA, $sRespuesta)
@@ -1801,13 +1846,11 @@ End
 Private Sub AceptarSigla()
 
   Dim oSigla As CCambioTexto
-  Dim oPrimera As CCambioTexto
   Dim oOtra As CCambioTexto
   Dim sMarca As String
   Dim sMarcaSimple As String
   Dim iMarcadas As Integer
   Dim iCaidas As Integer
-  Dim iFila As Integer
 
   ' --- 1. LA APARICIÓN, SI SIGUE PENDIENTE, EN EL ARCHIVO BUSCADO ---
   oSigla = AvisoElegido()
@@ -1816,23 +1859,7 @@ Private Sub AceptarSigla()
   If Not MismoArchivo() Then Return
 
   ' --- 2. PRIMERO EL PRIMER USO ---
-  ' CON UNA MARCA MÁS ABAJO Y EL PRIMER USO SIN MARCAR, EL DESARROLLO SALDRÍA
-  ' EN EL LUGAR EQUIVOCADO (MEDIDO CON siglas.lua, 28/12/2026)
-  If oSigla.Papel = "sigue" Then
-    oPrimera = m_MarcarSiglas.Primera(oSigla.Norma)
-    If oPrimera And If oPrimera.Estado = "pendiente" Then
-      iFila = m_MarcarSiglas.Cambios().Find(oPrimera)
-      FMain.gvPropuestasIA.Row = iFila
-      MostrarPropuesta(iFila)
-      SeleccionarEnEditor(iFila)
-      FMain.lblEstadoIA.Text = "Primero se decide el primer uso de «" & oSigla.Norma & "»: es esta fila."
-      Return
-    Endif
-    If oPrimera And If oPrimera.Estado = "caida" Then
-      FMain.lblEstadoIA.Text = "El primer uso de «" & oSigla.Norma & "» cambió en el texto: buscá de nuevo."
-      Return
-    Endif
-  Endif
+  If FaltaElPrimerUso(oSigla) Then Return
 
   ' --- 3. LA ENTRADA DEL CATÁLOGO: ELEGIDA, O DADA DE ALTA AHORA ---
   If oSigla.Propuesta = "" Then
@@ -1871,6 +1898,111 @@ Private Sub AceptarSigla()
   Avanzar()
   If iMarcadas > 0 Then
     FMain.lblEstadoIA.Text = "«" & oSigla.Norma & "»: " & iMarcadas & " marcada(s) en el editor" & If(iCaidas > 0, ", " & iCaidas & " sin marcar porque el texto cambió", "") & "; falta guardar."
+  Endif
+
+End
+
+' ============================================
+' Función   : FaltaElPrimerUso
+' Propósito : Si el primer uso de la sigla todavía no está decidido, lleva a
+'             su fila y lo dice: es el que lleva el desarrollo
+' Parámetros: oSigla As CCambioTexto — la aparición que se quería marcar
+' Retorna   : Boolean — True si hay que decidir antes la primera (ya avisado)
+' ============================================
+Private Function FaltaElPrimerUso(oSigla As CCambioTexto) As Boolean
+
+  Dim oPrimera As CCambioTexto
+  Dim iFila As Integer
+
+  ' CON UNA MARCA MÁS ABAJO Y EL PRIMER USO SIN MARCAR, EL DESARROLLO SALDRÍA
+  ' EN EL LUGAR EQUIVOCADO (MEDIDO CON siglas.lua, 28/12/2026)
+  If oSigla.Papel <> "sigue" Then Return False
+  oPrimera = m_MarcarSiglas.Primera(oSigla.Norma)
+  If Not oPrimera Then Return False
+  If oPrimera.Estado = "pendiente" Then
+    iFila = m_MarcarSiglas.Cambios().Find(oPrimera)
+    FMain.gvPropuestasIA.Row = iFila
+    MostrarPropuesta(iFila)
+    SeleccionarEnEditor(iFila)
+    FMain.lblEstadoIA.Text = "Primero se decide el primer uso de «" & oSigla.Norma & "»: es esta fila."
+    Return True
+  Endif
+  If oPrimera.Estado = "caida" Then
+    FMain.lblEstadoIA.Text = "El primer uso de «" & oSigla.Norma & "» cambió en el texto: buscá de nuevo."
+    Return True
+  Endif
+
+  Return False
+
+End
+
+' ============================================
+' Función   : SiglaConF2
+' Propósito : F2 con el foco en la pestaña. En «Siglas» abre la ventanita con
+'             la sigla de la fila y escribe la entrada elegida en su lugar; en
+'             las demás tareas, o sin filas, hace lo mismo que en el editor
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub SiglaConF2()
+
+  Dim oSigla As CCambioTexto
+  Dim sElegida As String
+  Dim bPlural As Boolean
+  Dim bInicial As Boolean
+  Dim iFila As Integer
+
+  ' --- 1. SIN UNA FILA DE «Siglas», F2 ES LA DEL EDITOR ---
+  iFila = FMain.gvPropuestasIA.Row
+  If $iTarea <> TAREA_SIGLAS Or iFila < 0 Or iFila >= CantidadFilas() Then
+    FMain.InsertarSiglaRapida()
+    Return
+  Endif
+
+  ' --- 2. LA FILA SE PUEDE ESCRIBIR. SE MIRA ANTES DE ABRIR LA VENTANITA: AL
+  ' ELEGIR, LA SIGLA YA ENTRA EN EL LIBRO ---
+  oSigla = CambiosDeTarea()[iFila]
+  If Not MismoArchivo() Then Return
+  If oSigla.Estado = "descartada" Then
+    FMain.lblEstadoIA.Text = "«" & oSigla.Norma & "» está descartada en este libro: «Descartar» lo deshace."
+    Return
+  Endif
+  If oSigla.Estado = "pendiente" And If FaltaElPrimerUso(oSigla) Then Return
+  If UbicarCambio(oSigla) < 0 Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = "El texto ya no está como estaba: buscá de nuevo."
+    Return
+  Endif
+  ' LO QUE SE VA A REEMPLAZAR, A LA VISTA MIENTRAS SE ELIGE: LA FILA (F2 PUEDE
+  ' LLEGAR DESDE EL INFORME) Y EL TRAMO EN EL EDITOR
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_CAMBIOS
+  SeleccionarEnEditor(iFila)
+
+  ' --- 3. LA VENTANITA, CON LA SIGLA YA BUSCADA (RC-GM-13) ---
+  m_Siglas.TextoInicial = oSigla.Norma
+  If FSiglaRapida.ShowModal() <> 1 Then
+    FMain.lblEstadoIA.Text = "Sin cambios: se cerró la ventanita sin elegir."
+    Return
+  Endif
+  sElegida = m_MarcarSiglas.AgregarAlCatalogo(m_Siglas.IdElegido)
+  If sElegida = "" Then Return
+
+  ' --- 4. EL PRIMER USO: COMO «Aceptar», CON LA ENTRADA ELEGIDA; TAMBIÉN MARCA
+  ' LAS DEMÁS DEL ARCHIVO ---
+  If oSigla.Estado = "pendiente" And oSigla.Papel <> "sigue" And sElegida = oSigla.Norma Then
+    bPlural = InStr(m_Siglas.MarcaElegida, " .plural") > 0
+    bInicial = InStr(m_Siglas.MarcaElegida, " .inicial") > 0
+    m_MarcarSiglas.Elegir(oSigla, m_Siglas.IdElegido, bPlural, bInicial)
+    AceptarSigla()
+    Return
+  Endif
+
+  ' --- 5. CUALQUIER OTRA FILA: SOLO ESA APARICIÓN. SIRVE TAMBIÉN PARA CAMBIAR
+  ' UNA YA ACEPTADA, SI ES OTRA ENTRADA CON LA MISMA SIGLA ---
+  If EscribirCambio(oSigla, m_Siglas.MarcaElegida) Then
+    LlenarGrid()
+    Avanzar()
+    FMain.lblEstadoIA.Text = "«" & sElegida & "»: escrita solo en esa aparición; falta guardar."
   Endif
 
 End

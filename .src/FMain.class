@@ -2313,6 +2313,89 @@ Public Sub btnResultados_Click()
 End
 
 ' ============================================
+' Función   : InsertarSiglaRapida
+' Propósito : F2 sobre el editor: abre la ventanita de siglas y pone la marca
+'             en el cursor o en lugar de lo seleccionado (SC-78, solo libros).
+'             El foco final lo decide quien la llama
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub InsertarSiglaRapida()
+
+  Dim sSeleccion As String
+
+  ' --- 1. SOLO EN LIBROS ---
+  If Not m_InicioCierre.EsLibroEnCurso Then Return
+
+  ' --- 2. LO SELECCIONADO ---
+  ' UNA SELECCIÓN DE UNA LÍNEA, SIN ESPACIOS DE BORDE Y DEL LARGO DE UNA SIGLA,
+  ' ES LO QUE SE BUSCA Y LA MARCA LA REEMPLAZA; CUALQUIER OTRA NO SE TOCA: EL
+  ' CURSOR PASA A SU FINAL
+  sSeleccion = m_EditorPrincipal.TextoSeleccionado()
+  m_Siglas.TextoInicial = ""
+  If sSeleccion <> "" Then
+    If sSeleccion = Trim(sSeleccion) And InStr(sSeleccion, Chr(10)) = 0 And String.Len(sSeleccion) <= m_Siglas.LARGO_SIGLA Then
+      m_Siglas.TextoInicial = sSeleccion
+    Else
+      m_EditorPrincipal.Seleccionar(m_EditorPrincipal.InicioSeleccion() + m_EditorPrincipal.LargoSeleccion(), 0)
+    Endif
+  Endif
+
+  ' --- 3. LA VENTANITA DEVUELVE LA MARCA POR m_Siglas (RC-GM-13) ---
+  If FSiglaRapida.ShowModal() = 1 Then m_EditorPrincipal.Insertar(m_Siglas.MarcaElegida)
+
+End
+
+' ============================================
+' Función   : FocoEnAsistente
+' Propósito : Si el foco está en algún control de la pestaña «Asistente»: la
+'             grilla, un botón, un combo o una de sus solapas
+' Parámetros: ninguno
+' Retorna   : Boolean — True si está ahí
+' ============================================
+Private Function FocoEnAsistente() As Boolean
+
+  Dim hControl As Control
+
+  ' --- 1. LA PESTAÑA A LA VISTA ---
+  If tsPrincipal.Index <> m_Constantes.PESTANA_ASISTENTE Then Return False
+
+  ' --- 2. DEL CONTROL CON EL FOCO HACIA ARRIBA, HASTA LAS PESTAÑAS ---
+  hControl = Application.ActiveControl
+  While hControl
+    If hControl = tsPrincipal Then Return True
+    ' LA VENTANA NO TIENE PADRE: AHÍ TERMINA LA SUBIDA
+    If hControl = Me Then Return False
+    hControl = hControl.Parent
+  Wend
+
+  Return False
+
+End
+
+' ============================================
+' Función   : Form_KeyPress
+' Propósito : F2 con el foco en «Asistente», sin pasar por el editor (pedido de
+'             Alberto, 29/12/2026). La ventana recibe la tecla antes que el
+'             control; todas las demás siguen su camino
+' Parámetros: ninguno (evento de teclado)
+' Retorna   : nada
+' ============================================
+Public Sub Form_KeyPress()
+
+  ' --- 1. SOLO F2, Y SOLO DESDE LA PESTAÑA «Asistente» ---
+  ' EN EL EDITOR LA ATIENDE txtEditorProyecto_KeyPress, COMO SIEMPRE
+  If Key.Code <> Key.F2 Then Return
+  If Not FocoEnAsistente() Then Return
+
+  ' --- 2. LA FILA ELEGIDA; EL FOCO QUEDA EN LA GRILLA (RC-GM-07) ---
+  Stop Event
+  m_PestanaIA.SiglaConF2()
+  gvPropuestasIA.SetFocus()
+
+End
+
+' ============================================
 ' Función   : txtEditorProyecto_KeyPress
 ' Propósito : Intercepta atajos de teclado dentro del editor.
 '             Actualmente: Ctrl+S dispara el guardado del archivo abierto.
@@ -2404,24 +2487,10 @@ Public Sub txtEditorProyecto_KeyPress()
   Endif
 
   ' --- 6. F2 → INSERTAR UNA SIGLA DEL CATÁLOGO (SOLO LIBROS) ---
-  ' LA VENTANITA DEVUELVE LA MARCA POR m_Siglas (RC-GM-13). UNA SELECCIÓN DE
-  ' UNA LÍNEA, SIN ESPACIOS DE BORDE Y DEL LARGO DE UNA SIGLA, ES LO QUE SE
-  ' BUSCA Y LA MARCA LA REEMPLAZA; CUALQUIER OTRA NO SE TOCA: EL CURSOR PASA
-  ' A SU FINAL
+  ' CON EL FOCO EN «Asistente», LA TECLA LA ATIENDE Form_KeyPress
   If Key.Code = Key.F2 Then
     Stop Event
-    If m_InicioCierre.EsLibroEnCurso Then
-      sSeleccion = m_EditorPrincipal.TextoSeleccionado()
-      m_Siglas.TextoInicial = ""
-      If sSeleccion <> "" Then
-        If sSeleccion = Trim(sSeleccion) And InStr(sSeleccion, Chr(10)) = 0 And String.Len(sSeleccion) <= m_Siglas.LARGO_SIGLA Then
-          m_Siglas.TextoInicial = sSeleccion
-        Else
-          m_EditorPrincipal.Seleccionar(m_EditorPrincipal.InicioSeleccion() + m_EditorPrincipal.LargoSeleccion(), 0)
-        Endif
-      Endif
-      If FSiglaRapida.ShowModal() = 1 Then m_EditorPrincipal.Insertar(m_Siglas.MarcaElegida)
-    Endif
+    InsertarSiglaRapida()
     ' EL Message DE UN FALLO SE LLEVA EL FOCO (RC-GM-07)
     txtEditorProyecto.SetFocus()
     Return

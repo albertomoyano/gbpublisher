@@ -7925,6 +7925,12 @@ El primer uso se calcula en el orden de `siglas.lua`: una nota cuenta en el luga
 
 Medido en l-DUEK (28/12/2026): en la introducción, aceptar AMBA marca cuatro apariciones, y al pasar el .md por `siglas.lua` lo único que cambia en el texto es el desarrollo del primer uso.
 
+EL RELOJ Y F2 EN «Asistente» (pedido de Alberto, 29/12/2026, después de usar «Siglas» y «Ortografía» en un libro real)
+
+RELOJ: mientras `btnEjecutarIA` trabaja, el puntero es un reloj (`Application.Busy`, GV-100), en todas las tareas. `m_PestanaIA.Ejecutar` tiene un único final, que lo saca también si hubo un error. Una consulta al modelo lo mantiene hasta que llega la respuesta (`PonerEnVuelo`).
+
+F2 DESDE LA PESTAÑA: con el foco en «Asistente» no hace falta pasar por el editor. La atiende `FMain.Form_KeyPress`, que recibe la tecla antes que el control, y el foco vuelve a la grilla. En «Siglas» (`m_PestanaIA.SiglaConF2`) actúa sobre la fila: abre `FSiglaRapida` con esa sigla y la marca reemplaza el tramo. En el primer uso vale como «Aceptar» con la entrada elegida, y marca las demás; en una fila ya aceptada cambia solo esa aparición (dos entradas con la misma sigla en un capítulo). En las demás tareas, F2 hace lo mismo que en el editor.
+
 **Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
