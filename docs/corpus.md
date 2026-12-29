@@ -2432,6 +2432,8 @@ Las conversiones también tienen su clave en el informe: `elipsis_a_tres_puntos`
 
 EXCEPCIÓN: el espacio fijo se escribe `¬`, no `~`: en Pandoc `~` es el subíndice (SC-68, GV-130).
 
+EL INCISO VA CON `--` (norma de la editorial, decisión de Alberto, 29/12/2026): `--al menos al comienzo--`, pegado al texto que encierra, y se cierra siempre, también delante de otro signo. La RAE pide la raya (`---`); la casa usa la semirraya. Lo propone la tarea «Ortotipografía» de «Asistente» (SC-129) cuando el autor escribió un guion simple o la raya.
+
 **Relaciones:** vinculo:SC-31,apoya:GV-79,vinculo:GV-47,vinculo:SC-51,vinculo:SC-68
 
 **PENDIENTE:** Probado en el contenedor con un .docx armado a mano, no con uno real en Mint. El contrato rige el ingreso desde Word: un carácter Unicode tecleado después en el editor no se detecta. Decidir si el escáner UTF-8 lo informa.
@@ -7931,6 +7933,23 @@ RELOJ: mientras `btnEjecutarIA` trabaja, el puntero es un reloj (`Application.Bu
 
 F2 DESDE LA PESTAÑA: con el foco en «Asistente» no hace falta pasar por el editor. La atiende `FMain.Form_KeyPress`, que recibe la tecla antes que el control, y el foco vuelve a la grilla. En «Siglas» (`m_PestanaIA.SiglaConF2`) actúa sobre la fila: abre `FSiglaRapida` con esa sigla y la marca reemplaza el tramo. En el primer uso vale como «Aceptar» con la entrada elegida, y marca las demás; en una fila ya aceptada cambia solo esa aparición (dos entradas con la misma sigla en un capítulo). En las demás tareas, F2 hace lo mismo que en el editor.
 
+ORTOTIPOGRAFÍA (quinta tarea de «Asistente», decisiones de Alberto del 29/12/2026)
+
+Tarea mecánica: `engine/revisar_ortotipografia.pl` y `m_Ortotipografia`; nunca pasa por el modelo. Revisa el archivo abierto con controles tomados de la Ortografía de la RAE y de FundéuRAE. No repite lo de las otras tareas: tildes y grafías, siglas, «n.º» y «siglo». Solo piezas en español.
+
+1. LA LISTA DE CONTROLES VIVE EN EL SCRIPT (`@CONTROLES`, `@BLOQUES`), y la aplicación la recibe en cada búsqueda: sumar un control no toca los módulos.
+2. LOS OCHO BLOQUES de la corrección (cuadro de Alberto) ordenan la grilla y el informe: ortografía, puntuación, mayúsculas, tipografía, cifras, abreviaciones, aparato crítico y composición. El informe los muestra siempre todos y dice en cada uno lo que QUEDA PARA LA LECTURA: un bloque sin casos no es un bloque leído.
+3. LOS INCISOS VAN CON `--` (SC-40).
+4. CITAS Y TESTIMONIOS: solo signos y espacios, siempre dudosos. Las palabras no se tocan. Las comillas de una cita en bloque son uso de la casa y no se avisan.
+5. TRES TIPOS: segura, dudosa con (?) y señalada. La señalada (una comilla que no cierra, una raya sin pareja) no lleva propuesta: se corrige a mano en el editor.
+6. LA MEMORIA DEL LIBRO es `ortotipografia.txt`, en la raíz del proyecto, como `ortografia.txt`: los casos descartados («control: texto») y los controles apagados («@control»). Un control se apaga o se enciende desde «Corregir».
+7. LA COHERENCIA DEL LIBRO va solo al informe: edades en cifras y en letras, un nombre escrito de varias maneras, mayúsculas, cursivas, prefijos, los dos géneros con barra e «y/o». Cuál es la buena lo decide la persona.
+8. DOS CASOS EN EL MISMO LUGAR: se muestra el más chico, y el otro sale al buscar de nuevo. El informe los cuenta.
+
+Los prefijos son una lista cerrada, sin «re» ni «super», que daban más falsos que casos. Dos puntos seguidos de mayúscula no se avisa: no distingue el error.
+
+Medido en l-DUEK (29/12/2026, ocho .md): sobre el Word ya limpio, 80 casos; aceptadas todas las propuestas, una segunda búsqueda no da ninguna más y quedan solo los señalados. Sobre los .md ya corregidos a mano, 26.
+
 **Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
@@ -8175,6 +8194,30 @@ LA SEPARACIÓN SE AVISA, NO SE CORRIGE. Una marca pegada al párrafo de arriba s
 `m_Estructura.AbrirArchivo` compara con la ruta completa: con la relativa, abrir el archivo principal devolvía False aunque se abriera.
 
 **Relaciones:** vinculo:GV-259,vinculo:SC-33,vinculo:SC-06,vinculo:SC-18,vinculo:SC-51,vinculo:GV-52,vinculo:GV-53,vinculo:GV-78
+
+### SC-135 — La cabecera de cada pieza del libro: el generador la pone antes de todas, tengan cuerpo o no
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** gbpublisher / Gambas 3.19 / LuaLaTeX, TeX Live 2023 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Libros, salida PDF. Encontrado por Alberto en l-IZQUIERDO (29/12/2026): la bibliografía salía con la cabecera «Índice de siglas», la de la pieza anterior.
+
+LA REGLA. Antes de cada pieza, y del sumario, `m_GenerarPDFLibro` escribe `\clearpage\gbMarcasPieza{TÍTULO}{AUTORÍA}` (`EmitirMarcas`, `MarcasDePieza`, `EmitirSumario`). El `\clearpage` no se saca (GV-268). El contrato ya no pone cabeceras: `\gbEncabezadoPieza` solo abre la pieza y la anota en el sumario.
+
+QUÉ LLEVA CADA UNA
+
+    pieza con cuerpo             título corto o título   autoría de la pieza o del libro
+    bibliografía declarada       título corto o título   solo el folio
+    índices                      título corto o título   solo el folio
+    bibliografía sin declarar    \bibname                solo el folio
+    sumario                      \contentsname           solo el folio
+    listas de figuras y cuadros  \listfigurename, \listtablename   solo el folio
+    primeras y colofón           sin cabecera
+
+Hasta entonces, las que no son `\include` heredaban la cabecera de la pieza anterior, o la dejaban vacía, y la última página del sumario, de una lista o de un índice podía salir con la de la siguiente. El título corto de la base no valía para los índices ni para la bibliografía.
+
+Una pieza nueva sin cuerpo se agrega también en `MarcasDePieza`. La versión del contrato no cambia: no hay vocabulario nuevo.
+
+**Relaciones:** vinculo:SC-28,vinculo:SC-55,vinculo:SC-25,vinculo:SC-78
 
 ---
 
@@ -14306,6 +14349,22 @@ Encontrado por Alberto (28/12/2026, l-INIGO9): en algunos capítulos la grilla y
 - Al cambiar de versión de LanguageTool, revisar si hace falta. Si aparece otra oración que lo corta, el pie y el informe dicen cuál es.
 
 **Relaciones:** apoya:SC-129,vinculo:SC-95
+
+### GV-268 — titleps: la cabecera lee sus macros cuando la página sale, no cuando empieza; redefinirlas sin \clearpage cambia la página anterior
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** LuaLaTeX / TeX Live 2023 / titlesec y titleps / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Medido el 29/12/2026 con libros de prueba de 62 a 74 páginas, el contrato y la estética del paquete.
+
+`\sethead` guarda `\gbTituloFolio` y `\gbAutoriaFolio` sin expandir: valen lo que valgan al componer la salida de la página. Una redefinición escrita mientras la última página de una pieza sigue abierta alcanza a esa página.
+
+- Entre dos `\include` no se nota: `\include` cierra la página al empezar y al terminar.
+- Después de `\tableofcontents`, `\listoffigures`, `\printindex` o `\printbibliography` sí: la última página salía con la cabecera de la pieza siguiente.
+- `\clearpage` antes de redefinir lo resuelve. Sobre una página vacía no agrega nada: los libros de prueba tienen las mismas páginas con y sin él.
+
+La primera página de cada pieza lleva el estilo `plain`, sin cabecera: el error solo se ve en piezas de dos páginas o más.
+
+**Relaciones:** apoya:SC-135
 
 ---
 

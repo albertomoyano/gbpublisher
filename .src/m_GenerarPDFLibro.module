@@ -975,9 +975,9 @@ Private Function AbrirZona(iZona As Integer) As String
       s &= "\\frontmatter" & gb.NewLine
       s &= "\\setcounter{secnumdepth}{0}" & gb.NewLine
       s &= "\\gbContadoresSinCapitulo" & gb.NewLine
-      ' LAS MARCAS DEL FOLIO SE VACÍAN AL ENTRAR A LA ZONA: LAS PIEZAS SIN
-      ' CUERPO —LISTAS, ÍNDICES, COLOFÓN— NO EMITEN \gbMarcasPieza, ASÍ QUE
-      ' SIN ESTO CONSERVARÍAN LAS DE LA ÚLTIMA PIEZA QUE SÍ LAS PUSO.
+      ' LAS MARCAS DEL FOLIO SE VACÍAN AL ENTRAR A LA ZONA: LO QUE LA ZONA PONE
+      ' ANTES DE SU PRIMERA PIEZA NO LLEVA LAS DE LA ZONA ANTERIOR. DESPUÉS,
+      ' CADA PIEZA PONE LAS SUYAS (MarcasDePieza).
       s &= "\\gbMarcasPieza{}{}" & gb.NewLine
       s &= "\\gbHojasCortesia" & gb.NewLine
       ' EL SUMARIO YA NO SE ABRE CON LA ZONA: VA DESPUÉS DE LA ÚLTIMA DE LAS
@@ -1008,6 +1008,75 @@ Private Function AbrirZona(iZona As Integer) As String
   End Select
 
   Return s
+
+End
+
+' ============================================
+' Función   : EmitirMarcas
+' Propósito : La línea del main.tex que cambia la cabecera (el folio
+'             corriente) de las páginas que siguen.
+' Parámetros: sTitulo As String — cabecera de la impar, ya en LaTeX
+'             sAutoria As String — cabecera de la par, ya en LaTeX
+' Retorna   : String
+' Nota      : EL \clearpage VA ANTES Y NO SOBRA. EL ESTILO DE PÁGINA LEE LAS
+'             MARCAS CUANDO LA PÁGINA SALE, NO CUANDO EMPIEZA: SIN CERRARLA, LA
+'             ÚLTIMA PÁGINA DE UN ÍNDICE O DEL SUMARIO SALÍA CON EL TÍTULO DE LA
+'             PIEZA SIGUIENTE (MEDIDO). SOBRE UNA PÁGINA VACÍA NO HACE NADA: LA
+'             PAGINACIÓN DEL LIBRO NO CAMBIA (MEDIDO).
+' ============================================
+Private Function EmitirMarcas(sTitulo As String, sAutoria As String) As String
+
+  Return "\\clearpage\\gbMarcasPieza{" & sTitulo & "}{" & sAutoria & "}" & gb.NewLine
+
+End
+
+' ============================================
+' Función   : MarcasDePieza
+' Propósito : La cabecera de una pieza declarada. TODA pieza pone la suya: la
+'             que no lo hacía salía con la de la pieza anterior.
+' Parámetros: sTipo As String — capitulos.tipo_capitulo
+'             sTitulo As String — título del folio, ya en LaTeX (TituloFolio)
+'             sAutoria As String — autoría del folio, ya en LaTeX
+' Retorna   : String — la línea para el main.tex
+' ============================================
+Private Function MarcasDePieza(sTipo As String, sTitulo As String, sAutoria As String) As String
+
+  Select Case LCase(Trim(sTipo))
+
+    ' LAS DOS LISTAS NO SE TITULAN CON EL DATO DE LA BASE: EL TÍTULO DE LA
+    ' PÁGINA LO PONE babel, Y LA CABECERA TIENE QUE DECIR LO MISMO
+    Case "lista_figuras"
+      Return EmitirMarcas("\\listfigurename", "")
+    Case "lista_tablas"
+      Return EmitirMarcas("\\listtablename", "")
+
+    ' UN ÍNDICE Y LA BIBLIOGRAFÍA NO TIENEN AUTOR: LA PAR LLEVA SOLO EL FOLIO
+    Case "indice_onomastico", "indice_concepto", "indice_autores", "bibliografia"
+      Return EmitirMarcas(sTitulo, "")
+
+    ' LAS PRIMERAS Y EL COLOFÓN VAN SIN CABECERA
+    Case "portadilla", "portada", "creditos", "colofon"
+      Return EmitirMarcas("", "")
+
+    Case Else
+      Return EmitirMarcas(sTitulo, sAutoria)
+
+  End Select
+
+End
+
+' ============================================
+' Función   : EmitirSumario
+' Propósito : El sumario con su cabecera. Lo pone el generador y no es una
+'             pieza declarada: sin marcas propias, de la segunda página en
+'             adelante salía sin título, y la última con el de la pieza
+'             siguiente.
+' Parámetros: —
+' Retorna   : String
+' ============================================
+Private Function EmitirSumario() As String
+
+  Return EmitirMarcas("\\contentsname", "") & "\\tableofcontents" & gb.NewLine
 
 End
 
@@ -1680,7 +1749,7 @@ Public Function ArmarInsumosLaTeX() As Boolean
       ' VA AL CERRAR LA ZONA
       If iZonaActual = ZONA_FRONT Then
         If Not bSumario Then
-          s &= "\\tableofcontents" & gb.NewLine
+          s &= EmitirSumario()
           bSumario = True
         Endif
       Endif
@@ -1700,7 +1769,7 @@ Public Function ArmarInsumosLaTeX() As Boolean
       If Not bSumario Then
         If Not m_PrimerasLibro.EsPrimera(sTipo) Then
           If Not m_OrdenPiezas.EnEspacioReservado(sNombre) Then
-            s &= "\\tableofcontents" & gb.NewLine
+            s &= EmitirSumario()
             bSumario = True
           Endif
         Endif
@@ -1723,6 +1792,9 @@ Public Function ArmarInsumosLaTeX() As Boolean
     Endif
 
     ' 7.3 LA PIEZA
+    ' LA CABECERA VA PRIMERO Y PARA TODAS, TENGAN CUERPO O NO
+    s &= MarcasDePieza(sTipo, aTituloFolio[i], aAutoriaFolio[i])
+
     If sComando <> "" Then
       ' PIEZA SIN CUERPO: LA PRODUCE LaTeX, NO HAY ARCHIVO QUE INCLUIR
       s &= sComando & gb.NewLine
@@ -1743,12 +1815,6 @@ Public Function ArmarInsumosLaTeX() As Boolean
           s &= "\\gbPiezaSinNumerar" & gb.NewLine
         Endif
       Endif
-
-      ' LAS MARCAS DEL FOLIO CORRIENTE VAN ANTES DE LA PIEZA: EL ESTILO DE
-      ' PÁGINA LAS LEE AL COMPONER CADA PÁGINA, ASÍ QUE TIENEN QUE ESTAR
-      ' DEFINIDAS CUANDO EMPIEZA EL CAPÍTULO.
-      s &= "\\gbMarcasPieza{" & aTituloFolio[i] & "}{" &
-        aAutoriaFolio[i] & "}" & gb.NewLine
 
       ' LA AUTORÍA DE LA APERTURA SE EMITE SIEMPRE, AUNQUE VACÍA: EL
       ' CONTRATO LA COMPONE UNA VEZ Y LA BORRA (CONTRATO 4)
@@ -1771,7 +1837,7 @@ Public Function ArmarInsumosLaTeX() As Boolean
       ' UN LIBRO QUE SOLO TIENE PRELIMINARES Y TODAS SON PRIMERAS
       If iZonaActual = ZONA_FRONT Then
         If Not bSumario Then
-          s &= "\\tableofcontents" & gb.NewLine
+          s &= EmitirSumario()
           bSumario = True
         Endif
       Endif
@@ -1786,13 +1852,17 @@ Public Function ArmarInsumosLaTeX() As Boolean
   ' Y EMITE SU PROPIA LISTA.
   If bConsolidada Then
     If Not bHayBibliografia Then
+      ' SIN PIEZA NO HAY TÍTULO EN LA BASE: LA CABECERA ES EL MISMO \bibname
+      ' QUE bibintoc PONE EN LA PÁGINA Y EN EL SUMARIO
+      s &= EmitirMarcas("\\bibname", "")
       s &= "\\printbibliography[heading=bibintoc]" & gb.NewLine
     Endif
   Endif
 
   ' COLOFÓN NO DECLARADO COMO PIEZA: VA SIEMPRE ÚLTIMO.
   If Not bHayColofon Then
-    s &= gb.NewLine & "\\begin{gbcolofon}" & gb.NewLine
+    s &= gb.NewLine & MarcasDePieza("colofon", "", "")
+    s &= "\\begin{gbcolofon}" & gb.NewLine
     s &= "\\gbTextoColofon" & gb.NewLine
     s &= "\\end{gbcolofon}" & gb.NewLine
   Endif
