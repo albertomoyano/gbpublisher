@@ -7950,13 +7950,32 @@ Los prefijos son una lista cerrada, sin «re» ni «super», que daban más fals
 
 Medido en l-DUEK (29/12/2026, ocho .md): sobre el Word ya limpio, 80 casos; aceptadas todas las propuestas, una segunda búsqueda no da ninguna más y quedan solo los señalados. Sobre los .md ya corregidos a mano, 26.
 
-**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267
+ERRORES DE SENTIDO (sexta tarea de «Asistente», decisiones de Alberto del 29/12/2026)
+
+La primera tarea en la que el modelo propone cambios de texto: comas mal puestas, palabras que faltan, sobran o no son esas, y concordancia. Es de `m_ErroresSentido` y `m_PestanaIA`, con `prompt-sentido.txt`. Va al final, después de «Ortografía», «Siglas» y «Ortotipografía». Solo el archivo abierto, en español.
+
+1. «Buscar» NO ENVÍA NADA: dice cuántas palabras saldrían, en cuántos envíos y a qué costo. «Enviar al modelo» manda partes de unas 3.000 palabras, de a una. No salen el YAML, el código, los comentarios ni las marcas INFO, FIXME y ERROR (llevan el usuario).
+2. LOS CONTROLES DE LA APLICACIÓN: no se muestra un aviso cuyo texto no aparece una sola vez en su párrafo, ni uno que cambia una clave, una nota, una marca o una cifra. Dos avisos en el mismo lugar pasan los dos a «(?)».
+3. EL ORDEN: palabras y concordancia, comas, para consultar «(?)» y citas.
+4. DENTRO DE UNA CITA solo se señala: se coteja con la fuente y no hay nada que aceptar.
+5. SE CORRIGE TAMBIÉN EN EL EDITOR. Al volver a la lista, el aviso queda «a mano»; si el lugar cambió y no se reconoce, queda «cambió» y lo resuelve la persona.
+6. LO DESCARTADO se recuerda en el libro, en `errores-de-sentido.txt` («tipo: fragmento»). El modelo no corta siempre igual el fragmento: vale si se pisan en al menos la mitad del más corto.
+7. LO PAGADO NO SE PIERDE: la revisión sin terminar queda en `~/.gbpublisher/asistente/`, fuera del proyecto porque hay libros en repositorios públicos, y «Buscar» la retoma. Una segunda vez, sobre la lista a la vista, prepara otra.
+8. UNA PARTE QUE FALLA queda sin revisar, el informe dice qué líneas y se puede reenviar sola, cortada en dos. A la segunda falla el envío se corta: cada consulta se paga.
+9. CUALQUIER MODELO sirve; el que no se midió para esta tarea lo dice antes de enviar. Medido: gpt-6.1-terra.
+10. Sin lista de usos propios del libro en esta versión.
+
+Medido (29/12/2026, gpt-6.1-terra): encuentra de 17 a 18 de 20 errores sembrados. En dos capítulos reales de Izquierdo ya pasados por las otras tareas, 19.538 palabras: 84 avisos, ningún fragmento perdido, USD 0,113; de los 24 que miró Alberto, 22 sirven y 2 no. No ve todo y a veces se equivoca sin decirlo: la lectura sigue haciendo falta.
+
+EL ENVÍO ES COMÚN con «Vincular citas» (`Postear`). Hasta la 0.0.519 esa tarea mandaba la consulta a la dirección de `UrlModelo`, que pregunta si un modelo existe, y no a la del chat (`Proveedor/Url`).
+
+**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267,vinculo:GV-269
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
 
-1. CONTRATO DE SALIDA. Propuesta: el modelo no devuelve el texto reescrito sino una lista de cambios, cada uno con el texto original exacto (ancla), el reemplazo, el motivo y el código de la norma aplicada. La aplicación descarta el cambio cuyo ancla no aparezca una sola vez en el párrafo y arma el diff localmente. Alternativa descartada en el debate: texto completo reescrito y diff calculado (ruido, cambios no pedidos, sin motivo por cambio, salida tan cara como la entrada). Mini-test con un modelo remoto: que devuelva JSON válido con 20 párrafos reales.
+1. CONTRATO DE SALIDA. Implementado y medido en «Errores de sentido» (ver el cuerpo); falta el código de la norma aplicada. Propuesta original: el modelo no devuelve el texto reescrito sino una lista de cambios, cada uno con el texto original exacto (ancla), el reemplazo, el motivo y el código de la norma aplicada. La aplicación descarta el cambio cuyo ancla no aparezca una sola vez en el párrafo y arma el diff localmente. Alternativa descartada en el debate: texto completo reescrito y diff calculado (ruido, cambios no pedidos, sin motivo por cambio, salida tan cara como la entrada). Mini-test con un modelo remoto: que devuelva JSON válido con 20 párrafos reales.
 
-2. GUARDA DEL MARCADO, determinista: si una propuesta cambia la cantidad o la forma de los elementos protegidos (shortcodes, `[@clave]`, `^[…]`, marcas de siglas, `*…*`, `[/…]`, fórmulas), se rechaza sin mostrarla.
+2. GUARDA DEL MARCADO, determinista. Implementada en `m_ErroresSentido.Protegido`. Propuesta original: si una propuesta cambia la cantidad o la forma de los elementos protegidos (shortcodes, `[@clave]`, `^[…]`, marcas de siglas, `*…*`, `[/…]`, fórmulas), se rechaza sin mostrarla.
 
 3. SUPERFICIE DEL DIFF. TextEdit con RichText (GV-107) o WebView (GV-109). Mini-test con un capítulo real: tiempo de pintado y desplazamiento.
 
@@ -8206,16 +8225,28 @@ LA REGLA. Antes de cada pieza, y del sumario, `m_GenerarPDFLibro` escribe `\clea
 QUÉ LLEVA CADA UNA
 
     pieza con cuerpo             título corto o título   autoría de la pieza o del libro
-    bibliografía declarada       título corto o título   solo el folio
-    índices                      título corto o título   solo el folio
-    bibliografía sin declarar    \bibname                solo el folio
-    sumario                      \contentsname           solo el folio
-    listas de figuras y cuadros  \listfigurename, \listtablename   solo el folio
+    bibliografía declarada       título corto o título   autoría del libro
+    índices                      título corto o título   autoría del libro
+    bibliografía sin declarar    \bibname                autoría del libro
+    sumario                      \contentsname           autoría del libro
+    listas de figuras y cuadros  \listfigurename, \listtablename   autoría del libro
     primeras y colofón           sin cabecera
 
 Hasta entonces, las que no son `\include` heredaban la cabecera de la pieza anterior, o la dejaban vacía, y la última página del sumario, de una lista o de un índice podía salir con la de la siguiente. El título corto de la base no valía para los índices ni para la bibliografía.
 
 Una pieza nueva sin cuerpo se agrega también en `MarcasDePieza`. La versión del contrato no cambia: no hay vocabulario nuevo.
+
+LA AUTORÍA DE LA PÁGINA PAR (norma de Alberto, 29/12/2026)
+
+    1 o 2 personas   nombre y apellido    Roberto Izquierdo | Juan Palotes
+    3 o 4            solo apellidos       Izquierdo | Palotes | Moyano
+    5 o más          la primera y et al.  Roberto Izquierdo et al., con «et al.» en bastardilla
+
+- La autoría del libro son los autores; en un libro colectivo (`EsLibroColectivo`), quienes tienen rol compilador, coordinador o editor.
+- La llevan todas las piezas, y también el sumario, las listas, los índices y la bibliografía. LA EXCEPCIÓN: una pieza de cualquier tipo con autores declarados en sus metadatos (`capitulo_autor`, rol «autor») lleva los suyos, con la misma forma.
+- La forma está en una sola función, `m_GenerarPDFLibro.FormaAutoriaFolio`, y los dos cortes en `AUTORIA_NOMBRES` y `AUTORIA_APELLIDOS`.
+
+Antes, tres personas iban con nombre y apellido, cuatro ya pasaban a «et al.», y en la autoría del libro el «et al.» salía en redonda.
 
 **Relaciones:** vinculo:SC-28,vinculo:SC-55,vinculo:SC-25,vinculo:SC-78
 
@@ -14365,6 +14396,19 @@ Medido el 29/12/2026 con libros de prueba de 62 a 74 páginas, el contrato y la 
 La primera página de cada pieza lleva el estilo `plain`, sin cabecera: el error solo se ve en piezas de dos páginas o más.
 
 **Relaciones:** apoya:SC-135
+
+### GV-269 — Array.Extract saca los elementos de la lista; para leer un tramo sin tocarla, Copy
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.19 / contenedor Ubuntu 24.04 · **Verificado:** 2026-12
+
+Probado el 29/12/2026 con gbs3 (Gambas 3.19), sobre un String[] con a, b, c, d:
+
+    Extract(1, 2)   devuelve b, c   y la lista queda en a, d
+    Copy(1, 2)      devuelve b, c   y la lista queda igual
+
+Dos Extract seguidos sobre la misma lista leen cosas distintas de las esperadas, o dan «Out of bounds». Pasó en m_ErroresSentido.Diferencia: el visor perdía las palabras que cambiaban.
+
+**Relaciones:** apoya:SC-129
 
 ---
 

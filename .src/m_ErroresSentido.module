@@ -1,0 +1,1780 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_ErroresSentido
+' ------------------------------------------------------------------------------
+' LA TAREA «Errores de sentido» DE LA PESTAÑA «Asistente» (SC-129): LO QUE
+' NINGÚN CORRECTOR MECÁNICO VE, PORQUE DEPENDE DE LA ORACIÓN (UNA COMA ENTRE EL
+' SUJETO Y EL VERBO, UNA PALABRA QUE FALTA, UNA CONCORDANCIA). VA AL FINAL,
+' DESPUÉS DE «Ortografía», «Siglas» Y «Ortotipografía».
+'
+' EL MODELO PROPONE, GBPUBLISHER CONTROLA Y LA PERSONA DECIDE DE A UNO. ESTE
+' MÓDULO NO HABLA CON EL MODELO NI ESCRIBE EN EL EDITOR: ESO ES DE m_PestanaIA.
+' DECIDIDO POR ALBERTO (29/12/2026):
+'   1. LAS COMAS, EN SU PROPIO BLOQUE, DESPUÉS DE LOS DEMÁS ERRORES
+'   2. DENTRO DE UNA CITA SOLO SE SEÑALA: SE COTEJA CON LA FUENTE
+'   3. SIN LISTA DE USOS DEL LIBRO EN ESTA VERSIÓN
+'   4. LO DESCARTADO SE RECUERDA EN EL LIBRO (errores-de-sentido.txt)
+'   5. LO YA PAGADO SE GUARDA EN EL EQUIPO, FUERA DEL PROYECTO (HAY LIBROS EN
+'      REPOSITORIOS PÚBLICOS), HASTA TERMINAR EL CAPÍTULO
+'   6. CUALQUIER MODELO, CON AVISO SI NO SE MIDIÓ PARA ESTA TAREA
+'   7. UN CAMBIO HECHO A MANO EN EL EDITOR SE RECONOCE SOLO
+'
+' LAS POSICIONES SON EN CARACTERES, DESDE 0, SOBRE $sTextoVisto: EL ÚLTIMO TEXTO
+' DEL EDITOR QUE SE MIRÓ. Sincronizar LAS PONE AL DÍA CON EL DE AHORA.
+' ==============================================================================
+
+' EL NOMBRE DE LA TAREA: ES TAMBIÉN EL DEL PROMPT (prompt-sentido.txt)
+Public Const TAREA As String = "sentido"
+' LO DESCARTADO EN EL LIBRO, EN LA RAÍZ DEL PROYECTO
+Public Const ARCHIVO_MEMORIA As String = "errores-de-sentido.txt"
+' LO YA PAGADO Y SIN TERMINAR, EN EL EQUIPO
+Private Const DIR_REVISIONES As String = ".gbpublisher/asistente"
+' MEDIDO EL 29/12/2026: CON 3.000 PALABRAS POR ENVÍO ENCUENTRA DE 17 A 18 DE LOS
+' 20 ERRORES SEMBRADOS
+Private Const PALABRAS_POR_PARTE As Integer = 3000
+Private Const CONTEXTO As Integer = 40
+' EL ÚNICO MODELO MEDIDO PARA ESTA TAREA
+Private Const MODELOS_MEDIDOS As String = "gpt-6.1-terra"
+
+' --- LA REVISIÓN A LA VISTA ---
+Private $aCambios As New CCambioTexto[]
+Private $aPartes As New CParteSentido[]
+' LO QUE NO SE MUESTRA, POR MOTIVO: CANTIDAD
+Private $cFiltrados As New Collection
+Private $sTextoVisto As String
+Private $sRutaRevision As String
+Private $sModelo As String
+Private $sFecha As String
+Private $bRetomada As Boolean
+' LLEGÓ AL MENOS UNA PARTE: SI NO, NO SE PISA LO GUARDADO DE UN ENVÍO ANTERIOR
+Private $bRecibida As Boolean
+Private $sUltimoError As String
+
+' ============================================
+' Función   : UltimoError
+' Propósito : El motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — el motivo; vacío si no hubo error
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Cambios
+' Propósito : Los avisos de la revisión, uno por fila de la grilla
+' Parámetros: ninguno
+' Retorna   : CCambioTexto[] — palabras y concordancia, comas, para consultar
+'             y citas; en cada grupo, en el orden del texto
+' ============================================
+Public Function Cambios() As CCambioTexto[]
+
+  Return $aCambios
+
+End
+
+' ============================================
+' Función   : Partes
+' Propósito : Las partes del capítulo que faltan revisar
+' Parámetros: ninguno
+' Retorna   : CParteSentido[] — vacío si se revisó todo
+' ============================================
+Public Function Partes() As CParteSentido[]
+
+  Return $aPartes
+
+End
+
+' ============================================
+' Función   : Filtrados
+' Propósito : Los avisos que no se muestran, por motivo
+' Parámetros: ninguno
+' Retorna   : Collection — motivo -> cantidad
+' ============================================
+Public Function Filtrados() As Collection
+
+  Return $cFiltrados
+
+End
+
+' ============================================
+' Función   : TextoVisto
+' Propósito : El último texto del editor que se miró: sirve para mostrar un
+'             aviso cuando el editor tiene abierto otro archivo
+' Parámetros: ninguno
+' Retorna   : String — el texto
+' ============================================
+Public Function TextoVisto() As String
+
+  Return $sTextoVisto
+
+End
+
+' ============================================
+' Función   : Procedencia
+' Propósito : De qué modelo y de cuándo es la revisión a la vista
+' Parámetros: ninguno
+' Retorna   : String — «GPT-6.1 Terra, 29/12/2026 18:40»; vacío si no se envió
+' ============================================
+Public Function Procedencia() As String
+
+  If $sModelo = "" Then Return ""
+  Return $sModelo & ", " & $sFecha
+
+End
+
+' ============================================
+' Función   : Retomada
+' Propósito : Si la revisión a la vista se guardó en otro momento
+' Parámetros: ninguno
+' Retorna   : Boolean — True si «Buscar» la recuperó del equipo
+' ============================================
+Public Function Retomada() As Boolean
+
+  Return $bRetomada
+
+End
+
+' ============================================
+' Función   : EstaMedido
+' Propósito : Si se midió el rendimiento de un modelo en esta tarea
+' Parámetros: sModelo As String — el identificador del proveedor
+' Retorna   : Boolean — True si está en la lista de los medidos
+' ============================================
+Public Function EstaMedido(sModelo As String) As Boolean
+
+  Return Split(MODELOS_MEDIDOS, ",").Exist(sModelo)
+
+End
+
+' ============================================
+' Función   : NombreTipo
+' Propósito : La clase de error dicha para la persona
+' Parámetros: sNorma As String — la clave
+' Retorna   : String — el nombre en la grilla y en el informe
+' ============================================
+Public Function NombreTipo(sNorma As String) As String
+
+  Select Case sNorma
+    Case "coma"
+      Return "Coma"
+    Case "concordancia"
+      Return "Concordancia"
+    Case "falta"
+      Return "Falta o sobra"
+    Case "homofono"
+      Return "Homófono"
+  End Select
+  Return "Palabra"
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida la revisión a la vista. Lo guardado en el equipo y la
+'             memoria del libro no se tocan
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  $aCambios.Clear()
+  $aPartes.Clear()
+  $cFiltrados.Clear()
+  $sTextoVisto = ""
+  $sRutaRevision = ""
+  $sModelo = ""
+  $sFecha = ""
+  $bRetomada = False
+  $bRecibida = False
+
+End
+
+' ============================================
+' Función   : Preparar
+' Propósito : «Buscar»: retoma la revisión guardada de este archivo o, si no
+'             hay, corta el texto en partes para enviar. No sale nada
+' Parámetros: sTexto As String — el texto del editor, tal como está
+'             sIdioma As String — el idioma de la pieza abierta
+'             sArchivo As String — la ruta del archivo abierto
+'             bNueva As Boolean — True: no retomar, preparar otra desde cero
+' Retorna   : Boolean — True si quedó lista; si no, el motivo en UltimoError
+' ============================================
+Public Function Preparar(sTexto As String, sIdioma As String, sArchivo As String, bNueva As Boolean) As Boolean
+
+  ' --- 1. VALIDACIÓN: LA MISMA DE LAS DEMÁS TAREAS DE LECTURA ---
+  $sUltimoError = ""
+  Limpiar()
+  ' EN MODO PARCIAL NO HAY CARPETA DEL PROYECTO (SC-06), Y SIN ELLA NO HAY
+  ' DÓNDE GUARDAR LO DESCARTADO
+  If m_InicioCierre.IdProyectoEnCurso <= 0 Or If m_InicioCierre.RutaProyectoEnCurso = "" Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El editor está vacío."
+    Return False
+  Endif
+  If sIdioma <> "" And If Left(sIdioma, 2) <> "es" Then
+    $sUltimoError = "Esta pieza está en otro idioma («" & sIdioma & "»): por ahora la tarea trabaja solo en español."
+    Return False
+  Endif
+
+  ' --- 2. UNA REVISIÓN POR ARCHIVO Y POR PROYECTO ---
+  $sTextoVisto = sTexto
+  $sRutaRevision = User.Home &/ DIR_REVISIONES &/ File.Name(m_InicioCierre.RutaProyectoEnCurso) & "--" & File.BaseName(sArchivo) & ".json"
+
+  ' --- 3. LO YA PAGADO SE RETOMA ---
+  If Not bNueva Then
+    If RecuperarRevision() Then
+      $bRetomada = True
+      Return True
+    Endif
+  Endif
+
+  ' --- 4. SI NO, EL ARCHIVO ENTERO, EN PARTES ---
+  CortarEnPartes(sTexto)
+  If $aPartes.Count = 0 Then
+    $sUltimoError = "No hay texto para revisar en este archivo."
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : CortarEnPartes
+' Propósito : Corta el texto en partes de unas 3.000 palabras, siempre entre
+'             párrafos. No van el encabezado YAML, los bloques de código, los
+'             comentarios ni las marcas INFO, FIXME y ERROR: llevan el nombre
+'             de usuario y no son texto del libro (SC-134)
+' Parámetros: sTexto As String — el texto del editor
+' Retorna   : nada
+' ============================================
+Private Sub CortarEnPartes(sTexto As String)
+
+  Dim oParte As CParteSentido
+  Dim sLinea As String
+  Dim sLimpia As String
+  Dim iLinea As Integer
+  Dim iPos As Integer
+  Dim iPalabras As Integer
+  Dim bYaml As Boolean
+  Dim bCodigo As Boolean
+  Dim bComentario As Boolean
+  Dim bVa As Boolean
+
+  For Each sLinea In Split(sTexto, "\n")
+    Inc iLinea
+    sLimpia = Trim(sLinea)
+    bVa = (sLimpia <> "")
+    ' EL ENCABEZADO YAML: DE LA PRIMERA LÍNEA HASTA EL CIERRE
+    If iLinea = 1 And If sLimpia = "---" Then
+      bYaml = True
+      bVa = False
+    Else If bYaml Then
+      bVa = False
+      If sLimpia = "---" Or If sLimpia = "..." Then bYaml = False
+    Else If Left(sLimpia, 3) = "```" Or If Left(sLimpia, 3) = "~~~" Then
+      bCodigo = Not bCodigo
+      bVa = False
+    Else If bCodigo Then
+      bVa = False
+    Else If bComentario Or If Left(sLimpia, 4) = "<!--" Then
+      bVa = False
+      bComentario = (InStr(sLimpia, "-->") = 0)
+    Else If EsMarcaDeTrabajo(sLimpia) Then
+      bVa = False
+    Endif
+
+    If bVa Then
+      iPalabras = Split(sLimpia, " ", "", True).Count
+      ' UN PÁRRAFO MÁS LARGO QUE EL TOPE VA SOLO, ENTERO
+      If oParte And If oParte.Palabras + iPalabras > PALABRAS_POR_PARTE Then oParte = Null
+      If Not oParte Then
+        oParte = New CParteSentido
+        $aPartes.Add(oParte)
+      Endif
+      oParte.Numeros.Add(iLinea)
+      oParte.Textos.Add(sLinea)
+      oParte.Inicios.Add(iPos)
+      oParte.Palabras += iPalabras
+    Endif
+    iPos += String.Len(sLinea) + 1
+  Next
+
+End
+
+' ============================================
+' Función   : EsMarcaDeTrabajo
+' Propósito : Si una línea es una marca INFO, FIXME o ERROR del editor:
+'             «[INFO …]: # (…)»
+' Parámetros: sLinea As String — la línea, sin espacios en las puntas
+' Retorna   : Boolean — True si es una marca
+' ============================================
+Private Function EsMarcaDeTrabajo(sLinea As String) As Boolean
+
+  Dim iCierre As Integer
+
+  If Left(sLinea, 1) <> "[" Then Return False
+  iCierre = InStr(sLinea, "]:")
+  If iCierre = 0 Then Return False
+
+  Return Left(LTrim(Mid(sLinea, iCierre + 2)), 1) = "#"
+
+End
+
+' ============================================
+' Función   : PalabrasPorRevisar
+' Propósito : Cuántas palabras saldrían al modelo
+' Parámetros: ninguno
+' Retorna   : Integer — la suma de las partes que faltan
+' ============================================
+Public Function PalabrasPorRevisar() As Integer
+
+  Dim oParte As CParteSentido
+  Dim iPalabras As Integer
+
+  For Each oParte In $aPartes
+    iPalabras += oParte.Palabras
+  Next
+
+  Return iPalabras
+
+End
+
+' ============================================
+' Función   : CostoAproximado
+' Propósito : Lo que costaría enviar las partes que faltan, tirando a más.
+'             Medido el 29/12/2026: unos 2 tokens de entrada por palabra, 1.000
+'             del pedido en cada envío y medio token de salida por palabra
+' Parámetros: rModelo As Result — la fila de llm_modelos (m_IAControl)
+' Retorna   : Float — en USD; 0 si el modelo no tiene precios
+' ============================================
+Public Function CostoAproximado(rModelo As Result) As Float
+
+  Dim iPalabras As Integer
+  Dim iEntrada As Integer
+  Dim iSalida As Integer
+
+  iPalabras = PalabrasPorRevisar()
+  iEntrada = iPalabras * 2 + $aPartes.Count * 1000
+  iSalida = CInt(iPalabras * 0.8)
+
+  Return m_IAControl.CostoConsulta(rModelo, iEntrada, 0, 0, iSalida)
+
+End
+
+' ============================================
+' Función   : EmpezarEnvio
+' Propósito : La persona pidió enviar: las partes que habían fallado se
+'             vuelven a intentar, y la revisión toma nombre y fecha
+' Parámetros: sModelo As String — el nombre del modelo elegido
+' Retorna   : nada
+' ============================================
+Public Sub EmpezarEnvio(sModelo As String)
+
+  Dim oParte As CParteSentido
+
+  For Each oParte In $aPartes
+    oParte.Fallo = False
+  Next
+  $sModelo = sModelo
+  $sFecha = Format$(Now, "dd/mm/yyyy hh:nn")
+
+End
+
+' ============================================
+' Función   : ProximaParte
+' Propósito : La parte que sigue en este envío
+' Parámetros: ninguno
+' Retorna   : CParteSentido — la primera que no falló; Null si no queda
+' ============================================
+Public Function ProximaParte() As CParteSentido
+
+  Dim oParte As CParteSentido
+
+  For Each oParte In $aPartes
+    If Not oParte.Fallo Then Return oParte
+  Next
+
+  Return Null
+
+End
+
+' ============================================
+' Función   : ArmarConsulta
+' Propósito : Lo que sale al modelo en una parte: sus párrafos numerados. Es lo
+'             que muestra «Ver salida»
+' Parámetros: oParte As CParteSentido — la parte
+' Retorna   : String — JSON, con la forma medida en los ejercicios
+' ============================================
+Public Function ArmarConsulta(oParte As CParteSentido) As String
+
+  Dim aLista As New Variant[]
+  Dim cParrafo As Collection
+  Dim i As Integer
+
+  For i = 0 To oParte.Textos.Max
+    cParrafo = New Collection
+    cParrafo["n"] = oParte.Numeros[i]
+    cParrafo["texto"] = oParte.Textos[i]
+    aLista.Add(cParrafo)
+  Next
+
+  Return JSON.Encode(aLista)
+
+End
+
+' ============================================
+' Función   : AplicarRespuesta
+' Propósito : Lee la respuesta de una parte y suma sus avisos. GUARDA (SC-129):
+'             un aviso cuyo texto no aparece una sola vez en su párrafo, o que
+'             toca una clave, una nota, una marca o una cifra, no se muestra
+' Parámetros: oParte As CParteSentido — la parte que se envió
+'             sContenido As String — el texto del modelo (JSON)
+' Retorna   : Boolean — True si se pudo leer; si no, el motivo en UltimoError
+'             y la parte queda sin revisar
+' ============================================
+Public Function AplicarRespuesta(oParte As CParteSentido, sContenido As String) As Boolean
+
+  Dim aLista As Variant[]
+  Dim aMemoria As String[]
+  Dim vCambio As Variant
+  Dim oCambio As CCambioTexto
+
+  ' --- 1. DECODIFICACIÓN ---
+  $sUltimoError = ""
+  aLista = LeerLista(sContenido)
+  If Not aLista Then
+    ParteFallida(oParte)
+    Return False
+  Endif
+
+  ' --- 2. CADA AVISO, CON SUS CONTROLES ---
+  aMemoria = LeerMemoria()
+  For Each vCambio In aLista
+    oCambio = LeerCambio(oParte, vCambio)
+    If Not oCambio Then Continue
+    If EstaEnMemoria(oCambio, oParte, aMemoria) Then
+      Contar("memoria")
+      Continue
+    Endif
+    ' EL EDITOR PUDO CAMBIAR DESDE QUE SALIÓ EL PÁRRAFO: SE UBICA DE NUEVO
+    Evaluar(oCambio, $sTextoVisto, 0, String.Len($sTextoVisto))
+    Sumar(oCambio)
+  Next
+
+  ' --- 3. LA PARTE ESTÁ REVISADA; LO PAGADO SE GUARDA YA ---
+  QuitarParte(oParte)
+  $bRecibida = True
+  Guardar()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerLista
+' Propósito : La lista «cambios» de la respuesta del modelo
+' Parámetros: sContenido As String — el texto del modelo
+' Retorna   : Variant[] — la lista, que puede estar vacía; Null si la
+'             respuesta no tiene la forma pedida (motivo en UltimoError)
+' ============================================
+Private Function LeerLista(sContenido As String) As Variant[]
+
+  Dim vRaiz As Variant
+  Dim cRaiz As Collection
+  Dim vLista As Variant
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  ' ALGUNOS MODELOS ENVUELVEN EL JSON EN ```json … ```: VALE DE LA PRIMERA LLAVE
+  ' A LA ÚLTIMA
+  iDesde = InStr(sContenido, "{")
+  iHasta = RInStr(sContenido, "}")
+  If iDesde = 0 Or iHasta < iDesde Then
+    $sUltimoError = "La respuesta del modelo no es JSON."
+    Return Null
+  Endif
+  Try vRaiz = JSON.Decode(Mid(sContenido, iDesde, iHasta - iDesde + 1))
+  If Error Then
+    $sUltimoError = "La respuesta del modelo no es JSON válido."
+    Return Null
+  Endif
+  ' TypeOf Y Object.Type EN If SEPARADOS (GV-98, RC-GM-17)
+  $sUltimoError = "La respuesta del modelo no tiene la forma pedida."
+  If TypeOf(vRaiz) <> gb.Object Then Return Null
+  If Not (vRaiz Is Collection) Then Return Null
+  cRaiz = vRaiz
+  If Not cRaiz.Exist("cambios") Then Return Null
+  vLista = cRaiz["cambios"]
+  If TypeOf(vLista) <> gb.Object Then Return Null
+  If Not (vLista Is Variant[]) Then Return Null
+  $sUltimoError = ""
+
+  Return vLista
+
+End
+
+' ============================================
+' Función   : LeerCambio
+' Propósito : Un aviso de la respuesta, si pasa los controles
+' Parámetros: oParte As CParteSentido — la parte que se envió
+'             vCambio As Variant — el elemento de la lista
+' Retorna   : CCambioTexto — el aviso; Null si no se puede usar (ya contado)
+' ============================================
+Private Function LeerCambio(oParte As CParteSentido, vCambio As Variant) As CCambioTexto
+
+  Dim cCambio As Collection
+  Dim oCambio As CCambioTexto
+  Dim sParrafo As String
+  Dim sAncla As String
+  Dim sReemplazo As String
+  Dim iNumero As Integer
+  Dim iIndice As Integer
+  Dim iPos As Integer
+  Dim bSeguro As Boolean
+
+  ' --- 1. LOS CAMPOS; UNO QUE FALTA NO CREA LA CLAVE (GV-98) ---
+  If TypeOf(vCambio) = gb.Object Then
+    If vCambio Is Collection Then cCambio = vCambio
+  Endif
+  If Not cCambio Then
+    Contar("ancla")
+    Return Null
+  Endif
+  iNumero = -1
+  If cCambio.Exist("n") Then Try iNumero = CInt(cCambio["n"])
+  If cCambio.Exist("ancla") Then Try sAncla = CStr(cCambio["ancla"])
+  If cCambio.Exist("reemplazo") Then Try sReemplazo = CStr(cCambio["reemplazo"])
+  If cCambio.Exist("seguro") Then Try bSeguro = cCambio["seguro"]
+
+  ' --- 2. EL ANCLA, UNA SOLA VEZ EN EL PÁRRAFO QUE SALIÓ ---
+  iIndice = oParte.Numeros.Find(iNumero)
+  If iIndice >= 0 Then sParrafo = oParte.Textos[iIndice]
+  If iIndice >= 0 And If sAncla <> "" Then iPos = String.InStr(sParrafo, sAncla)
+  If iPos > 0 And If String.InStr(sParrafo, sAncla, iPos + 1) > 0 Then iPos = 0
+  If iPos = 0 Or sReemplazo = "" Or sReemplazo = sAncla Or InStr(sReemplazo, "\n") > 0 Then
+    Contar("ancla")
+    Return Null
+  Endif
+  Dec iPos
+
+  ' --- 3. EL MARCADO Y LAS CIFRAS NO SE TOCAN ---
+  If Protegido(sAncla) <> Protegido(sReemplazo) Then
+    Contar("marcado")
+    Return Null
+  Endif
+
+  ' --- 4. EL AVISO ---
+  oCambio = New CCambioTexto
+  oCambio.Inicio = oParte.Inicios[iIndice] + iPos
+  oCambio.Original = sAncla
+  oCambio.Texto = sAncla
+  oCambio.Largo = String.Len(sAncla)
+  oCambio.Propuesta = sReemplazo
+  oCambio.Antes = String.Right(String.Left(sParrafo, iPos), CONTEXTO)
+  oCambio.Despues = String.Mid(sParrafo, iPos + oCambio.Largo + 1, CONTEXTO)
+  oCambio.Tipo = If(bSeguro, "segura", "dudosa")
+  oCambio.Sugerencias = New String[]
+  If cCambio.Exist("motivo") Then Try oCambio.Motivo = Trim(Replace(CStr(cCambio["motivo"]), "\n", " "))
+  If cCambio.Exist("tipo") Then Try oCambio.Norma = ClaveTipo(CStr(cCambio["tipo"]))
+  If oCambio.Norma = "" Then oCambio.Norma = "palabra"
+  oCambio.Recordar = oCambio.Norma & ": " & sAncla
+
+  ' --- 5. EN UNA CITA NO HAY NADA QUE ACEPTAR: LA PROPUESTA SOLO SE LEE ---
+  If EnCita(sParrafo, iPos, oCambio.Largo) Then
+    oCambio.Tipo = "marcado"
+    oCambio.Sugerencias.Add(sReemplazo)
+    oCambio.Propuesta = ""
+  Endif
+
+  Return oCambio
+
+End
+
+' ============================================
+' Función   : ClaveTipo
+' Propósito : La clase que escribió el modelo, como clave de la aplicación
+' Parámetros: sTipo As String — «homófono», «coma»…
+' Retorna   : String — la clave; «palabra» si no es ninguna de las pedidas
+' ============================================
+Private Function ClaveTipo(sTipo As String) As String
+
+  Dim sClave As String
+
+  sClave = Replace(String.LCase(Trim(sTipo)), "ó", "o")
+  If ["coma", "concordancia", "falta", "homofono"].Exist(sClave) Then Return sClave
+
+  Return "palabra"
+
+End
+
+' ============================================
+' Función   : Contar
+' Propósito : Suma uno a un motivo por el que un aviso no se muestra
+' Parámetros: sMotivo As String — ancla | marcado | memoria | repetido
+' Retorna   : nada
+' ============================================
+Private Sub Contar(sMotivo As String)
+
+  If Not $cFiltrados.Exist(sMotivo) Then $cFiltrados[sMotivo] = 0
+  $cFiltrados[sMotivo] = $cFiltrados[sMotivo] + 1
+
+End
+
+' ============================================
+' Función   : NombreFiltro
+' Propósito : Un motivo de Contar dicho para la persona
+' Parámetros: sMotivo As String — el motivo
+' Retorna   : String — el nombre en el informe
+' ============================================
+Public Function NombreFiltro(sMotivo As String) As String
+
+  Select Case sMotivo
+    Case "memoria"
+      Return "Ya descartados en este libro (" & ARCHIVO_MEMORIA & ")"
+    Case "marcado"
+      Return "Tocaban una clave, una nota, una marca o una cifra"
+    Case "repetido"
+      Return "Repetidos"
+  End Select
+  Return "El texto que citó el modelo no se pudo ubicar"
+
+End
+
+' ============================================
+' Función   : Protegido
+' Propósito : Lo que un aviso no puede cambiar: los signos del marcado, las
+'             cifras y todo lo que está entre [@…], [^…] y {…} o detrás de una
+'             barra invertida. Si difiere entre el texto y la propuesta, el
+'             aviso no sirve
+' Parámetros: sTexto As String — un fragmento
+' Retorna   : String — lo protegido, en orden
+' ============================================
+Private Function Protegido(sTexto As String) As String
+
+  Dim i As Integer
+  Dim sLetra As String
+  Dim sSiguiente As String
+  Dim sCierre As String
+  Dim bOrden As Boolean
+  Dim sResultado As String
+
+  For i = 1 To String.Len(sTexto)
+    sLetra = String.Mid(sTexto, i, 1)
+    ' UNA ORDEN DE LaTeX TERMINA EN LO PRIMERO QUE NO ES UNA LETRA
+    If bOrden And If Not IsLetter(sLetra) Then bOrden = False
+    If sCierre <> "" Then
+      sResultado &= sLetra
+      If sLetra = sCierre Then sCierre = ""
+      Continue
+    Endif
+    If sLetra = "\\" Then bOrden = True
+    If sLetra = "{" Then sCierre = "}"
+    If sLetra = "[" Then
+      sSiguiente = String.Mid(sTexto, i + 1, 1)
+      If sSiguiente = "@" Or sSiguiente = "^" Then sCierre = "]"
+    Endif
+    If bOrden Or If InStr("\\{}[]*_`^@¬«»“”<>|~#$0123456789", sLetra) > 0 Then sResultado &= sLetra
+  Next
+
+  Return sResultado
+
+End
+
+' ============================================
+' Función   : EnCita
+' Propósito : Si un tramo está entero dentro de una cita textual: un bloque con
+'             > o entre comillas que se cierran después. «Felipe Vallese» en el
+'             medio de un aviso no lo vuelve una cita
+' Parámetros: sParrafo As String — el párrafo
+'             iPos As Integer — dónde empieza el tramo, desde 0
+'             iLargo As Integer — su largo
+' Retorna   : Boolean — True si está en una cita
+' ============================================
+Private Function EnCita(sParrafo As String, iPos As Integer, iLargo As Integer) As Boolean
+
+  If Left(LTrim(sParrafo), 1) = ">" Then Return True
+  If EntreComillas(sParrafo, iPos, iLargo, "«", "»") Then Return True
+
+  Return EntreComillas(sParrafo, iPos, iLargo, "“", "”")
+
+End
+
+' ============================================
+' Función   : EntreComillas
+' Propósito : Si un tramo está dentro de un par de comillas, contando las que
+'             se abren y se cierran adentro
+' Parámetros: sParrafo As String — el párrafo
+'             iPos As Integer — dónde empieza el tramo, desde 0
+'             iLargo As Integer — su largo
+'             sAbre As String — la comilla que abre
+'             sCierra As String — la comilla que cierra
+' Retorna   : Boolean — True si el tramo no sale nunca de las comillas
+' ============================================
+Private Function EntreComillas(sParrafo As String, iPos As Integer, iLargo As Integer, sAbre As String, sCierra As String) As Boolean
+
+  Dim sTramo As String
+  Dim sResto As String
+  Dim sLetra As String
+  Dim iNivel As Integer
+  Dim i As Integer
+
+  ' --- 1. EL NIVEL DONDE EMPIEZA: UN CIERRE SIN APERTURA NO RESTA ---
+  sTramo = String.Left(sParrafo, iPos)
+  For i = 1 To String.Len(sTramo)
+    sLetra = String.Mid(sTramo, i, 1)
+    If sLetra = sAbre Then Inc iNivel
+    If sLetra = sCierra Then iNivel = Max(0, iNivel - 1)
+  Next
+  If iNivel = 0 Then Return False
+
+  ' --- 2. SI SE CIERRA ADENTRO DEL TRAMO, EL AVISO ABARCA TEXTO DE AFUERA ---
+  sTramo = String.Mid(sParrafo, iPos + 1, iLargo)
+  For i = 1 To String.Len(sTramo)
+    sLetra = String.Mid(sTramo, i, 1)
+    If sLetra = sAbre Then Inc iNivel
+    If sLetra = sCierra Then Dec iNivel
+    If iNivel = 0 Then Return False
+  Next
+
+  ' --- 3. UNA COMILLA QUE NO SE CIERRA ES UNA ERRATA, NO UNA CITA ---
+  sResto = String.Mid(sParrafo, iPos + iLargo + 1)
+  Return InStr(sResto, sCierra) > 0
+
+End
+
+' ============================================
+' Función   : Sumar
+' Propósito : Pone un aviso en su lugar de la lista. Uno repetido no entra; dos
+'             sobre el mismo lugar pasan los dos a dudosos, porque pueden
+'             contradecirse
+' Parámetros: oCambio As CCambioTexto — el aviso
+' Retorna   : nada
+' ============================================
+Private Sub Sumar(oCambio As CCambioTexto)
+
+  Dim oOtro As CCambioTexto
+
+  ' --- 1. CONTRA LOS QUE YA ESTÁN ---
+  For Each oOtro In $aCambios
+    If Not SeSuperponen(oCambio, oOtro) Then Continue
+    If oOtro.Original = oCambio.Original And If oOtro.Norma = oCambio.Norma Then
+      Contar("repetido")
+      Return
+    Endif
+    Encimar(oCambio)
+    Encimar(oOtro)
+  Next
+
+  ' --- 2. LA LISTA, EN ORDEN: LOS ENCIMADOS PUDIERON CAMBIAR DE GRUPO ---
+  $aCambios.Add(oCambio)
+  Ordenar()
+
+End
+
+' ============================================
+' Función   : SeSuperponen
+' Propósito : Si dos avisos tocan el mismo texto
+' Parámetros: oUno As CCambioTexto — un aviso
+'             oOtro As CCambioTexto — otro
+' Retorna   : Boolean — True si comparten al menos un carácter
+' ============================================
+Private Function SeSuperponen(oUno As CCambioTexto, oOtro As CCambioTexto) As Boolean
+
+  ' EN ESOS ESTADOS LA POSICIÓN ES LA DEL PÁRRAFO, NO LA DEL AVISO
+  If ["cambio", "resuelta"].Exist(oUno.Estado) Or ["cambio", "resuelta"].Exist(oOtro.Estado) Then Return False
+  Return oUno.Inicio < oOtro.Inicio + oOtro.Largo And oOtro.Inicio < oUno.Inicio + oUno.Largo
+
+End
+
+' ============================================
+' Función   : Encimar
+' Propósito : Marca un aviso que comparte el lugar con otro
+' Parámetros: oCambio As CCambioTexto — el aviso
+' Retorna   : nada
+' ============================================
+Private Sub Encimar(oCambio As CCambioTexto)
+
+  If Left(oCambio.Motivo, Len("Hay otro aviso")) = "Hay otro aviso" Then Return
+  oCambio.Motivo = "Hay otro aviso en este mismo lugar: miralos juntos. " & oCambio.Motivo
+  If oCambio.Tipo = "segura" Then oCambio.Tipo = "dudosa"
+
+End
+
+' ============================================
+' Función   : Grupo
+' Propósito : El bloque de la grilla en que va un aviso
+' Parámetros: oCambio As CCambioTexto — el aviso
+' Retorna   : Integer — 1 palabras, 2 comas, 3 para consultar, 4 citas
+' ============================================
+Public Function Grupo(oCambio As CCambioTexto) As Integer
+
+  If oCambio.Tipo = "marcado" Then Return 4
+  If oCambio.Tipo = "dudosa" Then Return 3
+  If oCambio.Norma = "coma" Then Return 2
+
+  Return 1
+
+End
+
+' ============================================
+' Función   : VaAntes
+' Propósito : El orden de la grilla: por grupo y, adentro, por el texto
+' Parámetros: oUno As CCambioTexto — un aviso
+'             oOtro As CCambioTexto — otro
+' Retorna   : Boolean — True si el primero va antes
+' ============================================
+Private Function VaAntes(oUno As CCambioTexto, oOtro As CCambioTexto) As Boolean
+
+  If Grupo(oUno) <> Grupo(oOtro) Then Return Grupo(oUno) < Grupo(oOtro)
+  Return oUno.Inicio < oOtro.Inicio
+
+End
+
+' ============================================
+' Función   : Ordenar
+' Propósito : Ordena la lista por inserción: son decenas de avisos y casi
+'             siempre ya vienen en orden
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Ordenar()
+
+  Dim oCambio As CCambioTexto
+  Dim i As Integer
+  Dim j As Integer
+
+  For i = 1 To $aCambios.Max
+    oCambio = $aCambios[i]
+    j = i
+    While j > 0
+      If Not VaAntes(oCambio, $aCambios[j - 1]) Then Break
+      $aCambios[j] = $aCambios[j - 1]
+      Dec j
+    Wend
+    $aCambios[j] = oCambio
+  Next
+
+End
+
+' ============================================
+' Función   : QuitarParte
+' Propósito : Saca de la lista una parte ya revisada
+' Parámetros: oParte As CParteSentido — la parte
+' Retorna   : nada
+' ============================================
+Private Sub QuitarParte(oParte As CParteSentido)
+
+  Dim iPos As Integer
+
+  iPos = $aPartes.Find(oParte)
+  If iPos >= 0 Then $aPartes.Remove(iPos)
+
+End
+
+' ============================================
+' Función   : ParteFallida
+' Propósito : La parte no se pudo revisar: queda para otro envío, que decide la
+'             persona, cortada en dos. Si la respuesta se había pasado del límite
+'             de salida del proveedor, una mitad entra
+' Parámetros: oParte As CParteSentido — la parte
+' Retorna   : nada
+' ============================================
+Public Sub ParteFallida(oParte As CParteSentido)
+
+  Dim oMitad As CParteSentido
+  Dim iPos As Integer
+  Dim i As Integer
+
+  iPos = $aPartes.Find(oParte)
+  If iPos < 0 Then Return
+  oParte.Fallo = True
+  If oParte.Textos.Count < 2 Then Return
+
+  ' LA SEGUNDA MITAD PASA A UNA PARTE NUEVA, DETRÁS DE LA PRIMERA
+  oMitad = New CParteSentido
+  oMitad.Fallo = True
+  For i = oParte.Textos.Count \ 2 To oParte.Textos.Max
+    oMitad.Numeros.Add(oParte.Numeros[i])
+    oMitad.Textos.Add(oParte.Textos[i])
+    oMitad.Inicios.Add(oParte.Inicios[i])
+    oMitad.Palabras += Split(oParte.Textos[i], " ", "", True).Count
+  Next
+  i = oParte.Textos.Count \ 2
+  oParte.Numeros.Resize(i)
+  oParte.Textos.Resize(i)
+  oParte.Inicios.Resize(i)
+  oParte.Palabras -= oMitad.Palabras
+  $aPartes.Add(oMitad, iPos + 1)
+
+End
+
+' ============================================
+' Función   : LineasSinRevisar
+' Propósito : Qué líneas del archivo no se revisaron, para el informe
+' Parámetros: ninguno
+' Retorna   : String — «120 a 180, 240 a 300»; vacío si se revisó todo
+' ============================================
+Public Function LineasSinRevisar() As String
+
+  Dim oParte As CParteSentido
+  Dim aTramos As New String[]
+
+  For Each oParte In $aPartes
+    aTramos.Add(oParte.Numeros[0] & " a " & oParte.Numeros[oParte.Numeros.Max])
+  Next
+
+  Return aTramos.Join(", ")
+
+End
+
+' ============================================
+' Función   : Sincronizar
+' Propósito : Pone al día los avisos con el texto de ahora. Lo que cambió entre
+'             el texto visto y este es un solo tramo: lo de antes no se mueve, lo
+'             de después se corre y lo que quedó en el tramo se vuelve a ubicar
+' Parámetros: sTexto As String — el texto del editor ahora
+' Retorna   : Boolean — True si algún aviso cambió de estado
+' ============================================
+Public Function Sincronizar(sTexto As String) As Boolean
+
+  Dim oCambio As CCambioTexto
+  Dim iDesde As Integer
+  Dim iHastaViejo As Integer
+  Dim iHastaNuevo As Integer
+  Dim iDiferencia As Integer
+  Dim iVentanaDesde As Integer
+  Dim iVentanaHasta As Integer
+  Dim sEstado As String
+  Dim bCambio As Boolean
+
+  ' --- 1. SIN CAMBIOS, LO HABITUAL ---
+  If sTexto = $sTextoVisto Then Return False
+
+  ' --- 2. EL TRAMO QUE CAMBIÓ ---
+  TramoDistinto($sTextoVisto, sTexto, ByRef iDesde, ByRef iHastaViejo, ByRef iHastaNuevo)
+  iDiferencia = iHastaNuevo - iHastaViejo
+
+  ' --- 3. CADA AVISO ---
+  For Each oCambio In $aCambios
+    If oCambio.Inicio + oCambio.Largo < iDesde Then
+      ' ANTES DEL TRAMO: SOLO PUDO CAMBIAR LO QUE LO RODEA
+      If oCambio.Estado <> "cambio" And If iDesde - oCambio.Inicio - oCambio.Largo <= CONTEXTO Then TomarContexto(oCambio, sTexto)
+    Else If oCambio.Inicio > iHastaViejo Then
+      oCambio.Inicio += iDiferencia
+      If oCambio.Estado <> "cambio" And If oCambio.Inicio - iHastaNuevo <= CONTEXTO Then TomarContexto(oCambio, sTexto)
+    Else
+      ' EN EL TRAMO: SE BUSCA EN SU PÁRRAFO, Y EN LOS QUE EL TRAMO ABARQUE
+      iVentanaDesde = Min(oCambio.Inicio, iDesde)
+      iVentanaHasta = Max(iHastaNuevo, If(oCambio.Inicio + oCambio.Largo > iHastaViejo, oCambio.Inicio + oCambio.Largo + iDiferencia, 0))
+      sEstado = oCambio.Estado
+      Evaluar(oCambio, sTexto, InicioParrafo(sTexto, iVentanaDesde), FinParrafo(sTexto, iVentanaHasta))
+      If oCambio.Estado <> sEstado Then bCambio = True
+    Endif
+  Next
+  $sTextoVisto = sTexto
+  If bCambio Then Guardar()
+
+  Return bCambio
+
+End
+
+' ============================================
+' Función   : TramoDistinto
+' Propósito : El único tramo que distingue dos textos: lo que queda al sacar el
+'             comienzo y el final iguales. Se busca por bytes y por mitades, que
+'             es inmediato, y se ajusta para no partir un carácter (RC-GM-12)
+' Parámetros: sViejo As String — el texto de antes
+'             sNuevo As String — el de ahora
+'             iDesde As Integer — sale: dónde empieza, en caracteres desde 0
+'             iHastaViejo As Integer — sale: dónde termina en el de antes
+'             iHastaNuevo As Integer — sale: dónde termina en el de ahora
+' Retorna   : nada
+' ============================================
+Private Sub TramoDistinto(sViejo As String, sNuevo As String, ByRef iDesde As Integer, ByRef iHastaViejo As Integer, ByRef iHastaNuevo As Integer)
+
+  Dim iMenor As Integer
+  Dim iMayor As Integer
+  Dim iMedio As Integer
+  Dim iPrefijo As Integer
+  Dim iSufijo As Integer
+
+  ' --- 1. EL COMIENZO IGUAL MÁS LARGO ---
+  iMayor = Min(Len(sViejo), Len(sNuevo))
+  While iMenor < iMayor
+    iMedio = (iMenor + iMayor + 1) \ 2
+    If Left$(sViejo, iMedio) = Left$(sNuevo, iMedio) Then
+      iMenor = iMedio
+    Else
+      iMayor = iMedio - 1
+    Endif
+  Wend
+  iPrefijo = iMenor
+  ' UN BYTE DE CONTINUACIÓN DE UTF-8 NO EMPIEZA UN CARÁCTER
+  While iPrefijo > 0
+    If Not EsContinuacion(sViejo, iPrefijo + 1) And If Not EsContinuacion(sNuevo, iPrefijo + 1) Then Break
+    Dec iPrefijo
+  Wend
+
+  ' --- 2. EL FINAL IGUAL MÁS LARGO, SIN PISAR EL COMIENZO ---
+  iMenor = 0
+  iMayor = Min(Len(sViejo), Len(sNuevo)) - iPrefijo
+  While iMenor < iMayor
+    iMedio = (iMenor + iMayor + 1) \ 2
+    If Right$(sViejo, iMedio) = Right$(sNuevo, iMedio) Then
+      iMenor = iMedio
+    Else
+      iMayor = iMedio - 1
+    Endif
+  Wend
+  iSufijo = iMenor
+  While iSufijo > 0
+    If Not EsContinuacion(sViejo, Len(sViejo) - iSufijo + 1) Then Break
+    Dec iSufijo
+  Wend
+
+  ' --- 3. EN CARACTERES ---
+  iDesde = String.Len(Left$(sViejo, iPrefijo))
+  iHastaViejo = String.Len(Left$(sViejo, Len(sViejo) - iSufijo))
+  iHastaNuevo = String.Len(Left$(sNuevo, Len(sNuevo) - iSufijo))
+
+End
+
+' ============================================
+' Función   : EsContinuacion
+' Propósito : Si un byte es la continuación de un carácter UTF-8
+' Parámetros: sTexto As String — el texto
+'             iByte As Integer — la posición del byte, desde 1
+' Retorna   : Boolean — True si el carácter empezó antes
+' ============================================
+Private Function EsContinuacion(sTexto As String, iByte As Integer) As Boolean
+
+  Dim iValor As Integer
+
+  If iByte < 1 Or iByte > Len(sTexto) Then Return False
+  iValor = Asc(sTexto, iByte)
+
+  Return iValor >= 128 And iValor < 192
+
+End
+
+' ============================================
+' Función   : InicioParrafo
+' Propósito : Dónde empieza el párrafo (la línea) de una posición
+' Parámetros: sTexto As String — el texto
+'             iPos As Integer — la posición, desde 0
+' Retorna   : Integer — desde 0
+' ============================================
+Public Function InicioParrafo(sTexto As String, iPos As Integer) As Integer
+
+  Return String.RInStr(String.Left(sTexto, Max(0, iPos)), "\n")
+
+End
+
+' ============================================
+' Función   : FinParrafo
+' Propósito : Dónde termina el párrafo (la línea) de una posición
+' Parámetros: sTexto As String — el texto
+'             iPos As Integer — la posición, desde 0
+' Retorna   : Integer — la posición del salto, desde 0, o el largo del texto
+' ============================================
+Public Function FinParrafo(sTexto As String, iPos As Integer) As Integer
+
+  Dim iSalto As Integer
+
+  iSalto = String.InStr(sTexto, "\n", Max(0, iPos) + 1)
+  If iSalto = 0 Then Return String.Len(sTexto)
+
+  Return iSalto - 1
+
+End
+
+' ============================================
+' Función   : TomarContexto
+' Propósito : Anota lo que rodea hoy a un aviso, sin salir de su párrafo
+' Parámetros: oCambio As CCambioTexto — el aviso
+'             sTexto As String — el texto donde está ubicado
+' Retorna   : nada
+' ============================================
+Private Sub TomarContexto(oCambio As CCambioTexto, sTexto As String)
+
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  iDesde = Max(InicioParrafo(sTexto, oCambio.Inicio), oCambio.Inicio - CONTEXTO)
+  iHasta = Min(FinParrafo(sTexto, oCambio.Inicio + oCambio.Largo), oCambio.Inicio + oCambio.Largo + CONTEXTO)
+  oCambio.Antes = String.Mid(sTexto, iDesde + 1, oCambio.Inicio - iDesde)
+  oCambio.Despues = String.Mid(sTexto, oCambio.Inicio + oCambio.Largo + 1, iHasta - oCambio.Inicio - oCambio.Largo)
+
+End
+
+' ============================================
+' Función   : BuscarEn
+' Propósito : Un texto dentro de una ventana, si no hay duda de cuál es
+' Parámetros: sTexto As String — el texto entero
+'             sBuscado As String — lo que se busca
+'             iDesde As Integer — comienzo de la ventana, desde 0
+'             iHasta As Integer — fin de la ventana
+'             iEsperado As Integer — dónde estaría si nada se movió
+' Retorna   : Integer — la posición desde 0; -1 si no está o hay más de uno y
+'             ninguno está donde se esperaba
+' ============================================
+Private Function BuscarEn(sTexto As String, sBuscado As String, iDesde As Integer, iHasta As Integer, iEsperado As Integer) As Integer
+
+  Dim iPrimera As Integer
+  Dim iSegunda As Integer
+  Dim iLimite As Integer
+
+  If sBuscado = "" Then Return -1
+  iLimite = iHasta - String.Len(sBuscado) + 1
+  iPrimera = String.InStr(sTexto, sBuscado, iDesde + 1)
+  If iPrimera = 0 Or iPrimera > iLimite Then Return -1
+  iSegunda = String.InStr(sTexto, sBuscado, iPrimera + 1)
+  If iSegunda = 0 Or iSegunda > iLimite Then Return iPrimera - 1
+  If iEsperado >= 0 And If String.Mid(sTexto, iEsperado + 1, String.Len(sBuscado)) = sBuscado Then Return iEsperado
+
+  Return -1
+
+End
+
+' ============================================
+' Función   : Evaluar
+' Propósito : Ubica un aviso en el texto de ahora y le pone el estado que
+'             corresponde. EL ORDEN IMPORTA:
+'               lo ya escrito sigue en su lugar -> no cambia nada
+'               está el texto original          -> pendiente (o lo deshicieron)
+'               está lo que lo rodea            -> a mano
+'               nada de eso                     -> cambio: lo dice la persona
+' Parámetros: oCambio As CCambioTexto — el aviso
+'             sTexto As String — el texto del editor
+'             iDesde As Integer — comienzo de la ventana, desde 0
+'             iHasta As Integer — fin de la ventana
+' Retorna   : nada
+' ============================================
+Private Sub Evaluar(oCambio As CCambioTexto, sTexto As String, iDesde As Integer, iHasta As Integer)
+
+  Dim iPos As Integer
+  Dim iAntes As Integer
+  Dim sEscrito As String
+
+  iAntes = String.Len(oCambio.Antes)
+
+  ' --- 1. LO ACEPTADO O ESCRITO A MANO, SI SIGUE AHÍ ---
+  If oCambio.Estado = "aceptada" Or oCambio.Estado = "a mano" Then
+    iPos = BuscarEn(sTexto, oCambio.Antes & oCambio.Texto & oCambio.Despues, iDesde, iHasta, oCambio.Inicio - iAntes)
+    If iPos >= 0 Then
+      oCambio.Inicio = iPos + iAntes
+      Return
+    Endif
+  Endif
+
+  ' --- 2. EL TEXTO QUE SEÑALÓ EL MODELO: PRIMERO CON LO QUE LO RODEA, PORQUE
+  ' EL MISMO FRAGMENTO PUEDE ESTAR EN DOS PÁRRAFOS ---
+  iPos = BuscarEn(sTexto, oCambio.Antes & oCambio.Original & oCambio.Despues, iDesde, iHasta, oCambio.Inicio - iAntes)
+  If iPos >= 0 Then
+    iPos += iAntes
+  Else
+    iPos = BuscarEn(sTexto, oCambio.Original, iDesde, iHasta, -1)
+    ' ESTÁ MÁS DE UNA VEZ Y LO QUE LO RODEA TAMBIÉN CAMBIÓ (POR EJEMPLO, AL
+    ' DESHACER VARIOS CAMBIOS JUNTOS)
+    If iPos < 0 Then iPos = MasParecido(oCambio, sTexto, iDesde, iHasta)
+  Endif
+  If iPos >= 0 Then
+    oCambio.Inicio = iPos
+    oCambio.Texto = oCambio.Original
+    oCambio.Largo = String.Len(oCambio.Original)
+    If oCambio.Estado <> "descartada" Then oCambio.Estado = "pendiente"
+    TomarContexto(oCambio, sTexto)
+    Return
+  Endif
+
+  ' --- 3. ENTRE LO QUE LO RODEABA HAY OTRA COSA: SE ESCRIBIÓ A MANO ---
+  If TramoEntreContextos(oCambio, sTexto, iDesde, iHasta, ByRef iPos, ByRef sEscrito) Then
+    oCambio.Inicio = iPos
+    oCambio.Texto = sEscrito
+    oCambio.Largo = String.Len(sEscrito)
+    ' LO ACEPTADO Y RETOCADO DESPUÉS SIGUE ACEPTADO
+    If oCambio.Estado = "pendiente" Or oCambio.Estado = "cambio" Then oCambio.Estado = "a mano"
+    Return
+  Endif
+
+  ' --- 4. NO SE SABE. EL AVISO TOMA EL PÁRRAFO: SI SE DESHACE, SE VUELVE A MIRAR ---
+  If oCambio.Estado = "pendiente" Or oCambio.Estado = "a mano" Then oCambio.Estado = "cambio"
+  If oCambio.Estado = "cambio" Then
+    oCambio.Inicio = InicioParrafo(sTexto, Min(Max(oCambio.Inicio, iDesde), iHasta))
+    oCambio.Largo = FinParrafo(sTexto, oCambio.Inicio) - oCambio.Inicio
+  Endif
+
+End
+
+' ============================================
+' Función   : MasParecido
+' Propósito : Entre varias apariciones del texto de un aviso, la que conserva
+'             más de lo que lo rodeaba. Un empate no se resuelve: no se adivina
+' Parámetros: oCambio As CCambioTexto — el aviso
+'             sTexto As String — el texto del editor
+'             iDesde As Integer — comienzo de la ventana, desde 0
+'             iHasta As Integer — fin de la ventana
+' Retorna   : Integer — la posición desde 0; -1 si no hay una clara
+' ============================================
+Private Function MasParecido(oCambio As CCambioTexto, sTexto As String, iDesde As Integer, iHasta As Integer) As Integer
+
+  Dim iPos As Integer
+  Dim iIguales As Integer
+  Dim iMayor As Integer
+  Dim iElegida As Integer = -1
+  Dim iLargo As Integer
+
+  iLargo = String.Len(oCambio.Original)
+  iPos = String.InStr(sTexto, oCambio.Original, iDesde + 1)
+  While iPos > 0 And iPos <= iHasta - iLargo + 1
+    ' CUÁNTO QUEDA IGUAL PEGADO AL FRAGMENTO, DE CADA LADO
+    iIguales = 0
+    While iIguales < String.Len(oCambio.Antes)
+      If String.Mid(sTexto, Max(1, iPos - iIguales - 1), 1) <> String.Mid(oCambio.Antes, String.Len(oCambio.Antes) - iIguales, 1) Then Break
+      Inc iIguales
+    Wend
+    iIguales += InicioComun(String.Mid(sTexto, iPos + iLargo, CONTEXTO), oCambio.Despues)
+    If iIguales > iMayor Then
+      iMayor = iIguales
+      iElegida = iPos - 1
+    Else If iIguales = iMayor Then
+      iElegida = -1
+    Endif
+    iPos = String.InStr(sTexto, oCambio.Original, iPos + 1)
+  Wend
+
+  Return iElegida
+
+End
+
+' ============================================
+' Función   : InicioComun
+' Propósito : Cuántos caracteres iguales tienen dos textos al comienzo
+' Parámetros: sUno As String — un texto
+'             sOtro As String — otro
+' Retorna   : Integer — la cantidad
+' ============================================
+Private Function InicioComun(sUno As String, sOtro As String) As Integer
+
+  Dim i As Integer
+
+  While i < Min(String.Len(sUno), String.Len(sOtro))
+    If String.Mid(sUno, i + 1, 1) <> String.Mid(sOtro, i + 1, 1) Then Break
+    Inc i
+  Wend
+
+  Return i
+
+End
+
+' ============================================
+' Función   : TramoEntreContextos
+' Propósito : Lo que hay ahora entre lo que rodeaba a un aviso
+' Parámetros: oCambio As CCambioTexto — el aviso
+'             sTexto As String — el texto del editor
+'             iDesde As Integer — comienzo de la ventana, desde 0
+'             iHasta As Integer — fin de la ventana
+'             iPos As Integer — sale: dónde empieza el tramo, desde 0
+'             sEscrito As String — sale: el tramo
+' Retorna   : Boolean — True si se reconoció sin dudas
+' ============================================
+Private Function TramoEntreContextos(oCambio As CCambioTexto, sTexto As String, iDesde As Integer, iHasta As Integer, ByRef iPos As Integer, ByRef sEscrito As String) As Boolean
+
+  Dim iFin As Integer
+
+  ' --- 1. DÓNDE EMPIEZA: DETRÁS DE LO DE ANTES, O DONDE EMPIEZA EL PÁRRAFO ---
+  If oCambio.Antes = "" And oCambio.Despues = "" Then Return False
+  If oCambio.Antes <> "" Then
+    iPos = BuscarEn(sTexto, oCambio.Antes, iDesde, iHasta, oCambio.Inicio - String.Len(oCambio.Antes))
+    If iPos < 0 Then Return False
+    iPos += String.Len(oCambio.Antes)
+  Else
+    iFin = BuscarEn(sTexto, oCambio.Despues, iDesde, iHasta, -1)
+    If iFin < 0 Then Return False
+    iPos = InicioParrafo(sTexto, iFin)
+  Endif
+
+  ' --- 2. DÓNDE TERMINA: EN EL MISMO PÁRRAFO ---
+  iFin = FinParrafo(sTexto, iPos)
+  If oCambio.Despues <> "" Then
+    iFin = BuscarEn(sTexto, oCambio.Despues, iPos, iFin, -1)
+    If iFin < 0 Then Return False
+  Endif
+  sEscrito = String.Mid(sTexto, iPos + 1, iFin - iPos)
+
+  ' --- 3. UN PÁRRAFO REESCRITO NO ES LA CORRECCIÓN DE UN FRAGMENTO ---
+  Return String.Len(sEscrito) <= String.Len(oCambio.Original) * 2 + 100
+
+End
+
+' ============================================
+' Función   : Ubicar
+' Propósito : Dónde está ahora el texto de un aviso, para mostrarlo o
+'             reemplazarlo
+' Parámetros: oCambio As CCambioTexto — el aviso
+'             sTexto As String — el texto del editor ahora
+' Retorna   : Integer — la posición desde 0; -1 si el lugar cambió
+' ============================================
+Public Function Ubicar(oCambio As CCambioTexto, sTexto As String) As Integer
+
+  Sincronizar(sTexto)
+  If oCambio.Estado = "cambio" Then Return -1
+  If String.Mid(sTexto, oCambio.Inicio + 1, oCambio.Largo) <> oCambio.Texto Then Return -1
+
+  Return oCambio.Inicio
+
+End
+
+' ============================================
+' Función   : Escrito
+' Propósito : La aplicación acaba de escribir un aviso aceptado: anota el texto
+'             nuevo y mira los que compartían el lugar. Las posiciones de los
+'             demás ya se corrieron (m_EspacioFijo.CorrerPosiciones)
+' Parámetros: oCambio As CCambioTexto — el aviso escrito
+'             sTexto As String — el texto del editor, ya con el cambio
+' Retorna   : nada
+' ============================================
+Public Sub Escrito(oCambio As CCambioTexto, sTexto As String)
+
+  Dim oOtro As CCambioTexto
+  Dim iPos As Integer
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  $sTextoVisto = sTexto
+  iDesde = InicioParrafo(sTexto, oCambio.Inicio)
+  iHasta = FinParrafo(sTexto, oCambio.Inicio)
+  For Each oOtro In $aCambios
+    If oOtro.Estado = "cambio" Then Continue
+    ' SOLO LOS DEL MISMO PÁRRAFO PUDIERON VERSE AFECTADOS
+    If oOtro.Inicio + oOtro.Largo < iDesde Or oOtro.Inicio > iHasta Then Continue
+    If String.Mid(sTexto, oOtro.Inicio + 1, oOtro.Largo) <> oOtro.Texto Then
+      iPos = BuscarEn(sTexto, oOtro.Texto, iDesde, iHasta, -1)
+      If iPos < 0 Then
+        ' ENCIMADO CON EL QUE SE ACEPTÓ: PUEDE ESTAR RESUELTO O NO
+        If oOtro.Estado = "pendiente" Then
+          oOtro.Estado = "cambio"
+          oOtro.Inicio = iDesde
+          oOtro.Largo = iHasta - iDesde
+        Endif
+        Continue
+      Endif
+      oOtro.Inicio = iPos
+    Endif
+    TomarContexto(oOtro, sTexto)
+  Next
+
+End
+
+' ============================================
+' Función   : Diferencia
+' Propósito : Qué palabras cambian entre un texto y otro, sin las que comparten
+'             al comienzo y al final
+' Parámetros: sViejo As String — el texto que se señala
+'             sNuevo As String — la propuesta
+' Retorna   : String[] — [0] lo igual del comienzo, [1] lo que sale, [2] lo que
+'             entra, [3] lo igual del final
+' ============================================
+Public Function Diferencia(sViejo As String, sNuevo As String) As String[]
+
+  Dim aViejo As String[]
+  Dim aNuevo As String[]
+  Dim iIguales As Integer
+  Dim iFinales As Integer
+  Dim iMinimo As Integer
+
+  aViejo = Split(sViejo, " ")
+  aNuevo = Split(sNuevo, " ")
+  iMinimo = Min(aViejo.Count, aNuevo.Count)
+  While iIguales < iMinimo
+    If aViejo[iIguales] <> aNuevo[iIguales] Then Break
+    Inc iIguales
+  Wend
+  While iFinales < iMinimo - iIguales
+    If aViejo[aViejo.Max - iFinales] <> aNuevo[aNuevo.Max - iFinales] Then Break
+    Inc iFinales
+  Wend
+
+  Return [Palabras(aViejo, 0, iIguales),
+    Palabras(aViejo, iIguales, aViejo.Count - iIguales - iFinales),
+    Palabras(aNuevo, iIguales, aNuevo.Count - iIguales - iFinales),
+    Palabras(aViejo, aViejo.Count - iFinales, iFinales)]
+
+End
+
+' ============================================
+' Función   : Palabras
+' Propósito : Algunas palabras seguidas de una lista. CON Copy Y NO CON Extract,
+'             QUE ADEMÁS LAS SACA DE LA LISTA (PROBADO, GAMBAS 3.19)
+' Parámetros: aLista As String[] — las palabras
+'             iDesde As Integer — la primera, desde 0
+'             iCuantas As Integer — cuántas; puede ser cero
+' Retorna   : String — separadas por un espacio
+' ============================================
+Private Function Palabras(aLista As String[], iDesde As Integer, iCuantas As Integer) As String
+
+  If iCuantas <= 0 Then Return ""
+  Return aLista.Copy(iDesde, iCuantas).Join(" ")
+
+End
+
+' ============================================
+' Función   : Pendientes
+' Propósito : Cuántos avisos esperan una decisión
+' Parámetros: ninguno
+' Retorna   : Integer — los pendientes y los que cambiaron de lugar
+' ============================================
+Public Function Pendientes() As Integer
+
+  Dim oCambio As CCambioTexto
+  Dim iCuantos As Integer
+
+  For Each oCambio In $aCambios
+    If oCambio.Estado = "pendiente" Or oCambio.Estado = "cambio" Then Inc iCuantos
+  Next
+
+  Return iCuantos
+
+End
+
+' ============================================
+' Función   : RutaMemoria
+' Propósito : El archivo con lo descartado en el proyecto abierto
+' Parámetros: ninguno
+' Retorna   : String — la ruta; el archivo puede no existir todavía
+' ============================================
+Private Function RutaMemoria() As String
+
+  Return m_InicioCierre.RutaProyectoEnCurso &/ ARCHIVO_MEMORIA
+
+End
+
+' ============================================
+' Función   : LeerMemoria
+' Propósito : Lo descartado en el libro. Se lee cada vez: pudo llegar otra
+'             versión con git
+' Parámetros: ninguno
+' Retorna   : String[] — «tipo: fragmento»; Null si el archivo no se pudo leer
+'             (motivo en UltimoError)
+' ============================================
+Private Function LeerMemoria() As String[]
+
+  Dim aLineas As New String[]
+  Dim sContenido As String
+  Dim sLinea As String
+
+  If Not Exist(RutaMemoria()) Then Return aLineas
+  Try sContenido = File.Load(RutaMemoria())
+  If Error Then
+    $sUltimoError = "No se pudo leer " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return Null
+  Endif
+  For Each sLinea In Split(sContenido, "\n", "", True)
+    sLinea = Trim(sLinea)
+    If sLinea = "" Or If Left(sLinea, 1) = "#" Then Continue
+    aLineas.Add(sLinea)
+  Next
+
+  Return aLineas
+
+End
+
+' ============================================
+' Función   : EstaEnMemoria
+' Propósito : Si un aviso ya se descartó en el libro. El modelo no corta siempre
+'             el mismo fragmento: vale si es del mismo tipo y se pisa con lo
+'             descartado en al menos la mitad del más corto
+' Parámetros: oCambio As CCambioTexto — el aviso
+'             oParte As CParteSentido — la parte de donde salió
+'             aMemoria As String[] — «tipo: fragmento»
+' Retorna   : Boolean — True si no hay que mostrarlo
+' ============================================
+Private Function EstaEnMemoria(oCambio As CCambioTexto, oParte As CParteSentido, aMemoria As String[]) As Boolean
+
+  Dim sLinea As String
+  Dim sFragmento As String
+  Dim sParrafo As String
+  Dim iAviso As Integer
+  Dim iPos As Integer
+  Dim iComun As Integer
+  Dim i As Integer
+
+  If Not aMemoria Then Return False
+
+  ' --- 1. EL PÁRRAFO DEL AVISO, COMO SALIÓ ---
+  For i = 0 To oParte.Inicios.Max
+    If oParte.Inicios[i] > oCambio.Inicio Then Break
+    sParrafo = oParte.Textos[i]
+    iAviso = oCambio.Inicio - oParte.Inicios[i]
+  Next
+
+  ' --- 2. CADA FRAGMENTO DESCARTADO DEL MISMO TIPO, EN TODAS SUS APARICIONES ---
+  For Each sLinea In aMemoria
+    If Left(sLinea, Len(oCambio.Norma) + 2) <> oCambio.Norma & ": " Then Continue
+    sFragmento = Mid(sLinea, Len(oCambio.Norma) + 3)
+    If sFragmento = "" Then Continue
+    iPos = String.InStr(sParrafo, sFragmento)
+    While iPos > 0
+      iComun = Min(iAviso + oCambio.Largo, iPos - 1 + String.Len(sFragmento)) - Max(iAviso, iPos - 1)
+      If iComun * 2 >= Min(oCambio.Largo, String.Len(sFragmento)) Then Return True
+      iPos = String.InStr(sParrafo, sFragmento, iPos + 1)
+    Wend
+  Next
+
+  Return False
+
+End
+
+' ============================================
+' Función   : Descartar
+' Propósito : La persona dice que está bien así: se anota en la memoria del
+'             libro y se descartan los avisos iguales a la vista
+' Parámetros: oCambio As CCambioTexto — el aviso
+' Retorna   : Boolean — True si quedó anotado
+' ============================================
+Public Function Descartar(oCambio As CCambioTexto) As Boolean
+
+  Dim oOtro As CCambioTexto
+
+  If Not EscribirMemoria(oCambio.Recordar, True) Then Return False
+  For Each oOtro In $aCambios
+    If oOtro.Recordar <> oCambio.Recordar Then Continue
+    If oOtro.Estado = "pendiente" Or oOtro.Estado = "cambio" Then oOtro.Estado = "descartada"
+  Next
+  Guardar()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Recuperar
+' Propósito : Deshace un descarte: sale de la memoria del libro y el aviso
+'             vuelve a quedar pendiente
+' Parámetros: oCambio As CCambioTexto — un aviso descartado
+' Retorna   : Boolean — True si se quitó
+' ============================================
+Public Function Recuperar(oCambio As CCambioTexto) As Boolean
+
+  Dim oOtro As CCambioTexto
+
+  If Not EscribirMemoria(oCambio.Recordar, False) Then Return False
+  For Each oOtro In $aCambios
+    If oOtro.Recordar <> oCambio.Recordar Or oOtro.Estado <> "descartada" Then Continue
+    ' SI MIENTRAS TANTO EL LUGAR CAMBIÓ, Evaluar LO DICE
+    oOtro.Estado = "pendiente"
+    Evaluar(oOtro, $sTextoVisto, InicioParrafo($sTextoVisto, oOtro.Inicio), FinParrafo($sTextoVisto, oOtro.Inicio + oOtro.Largo))
+  Next
+  Guardar()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EscribirMemoria
+' Propósito : Agrega o quita una línea de errores-de-sentido.txt. Las líneas van
+'             ordenadas, para que dos equipos que agregan casos choquen lo menos
+'             posible
+' Parámetros: sLinea As String — «tipo: fragmento»
+'             bAgregar As Boolean — True agrega, False quita
+' Retorna   : Boolean — True si se escribió; si no, el motivo en UltimoError
+' ============================================
+Private Function EscribirMemoria(sLinea As String, bAgregar As Boolean) As Boolean
+
+  Dim aLineas As String[]
+  Dim iPos As Integer
+
+  ' --- 1. LO QUE HAY AHORA. SI NO SE PUDO LEER NO SE ESCRIBE: SE PERDERÍA ---
+  $sUltimoError = ""
+  aLineas = LeerMemoria()
+  If Not aLineas Then Return False
+  iPos = aLineas.Find(sLinea)
+  While iPos >= 0
+    aLineas.Remove(iPos)
+    iPos = aLineas.Find(sLinea)
+  Wend
+
+  ' --- 2. EL CAMBIO, EN ORDEN ---
+  If bAgregar Then aLineas.Add(sLinea)
+  aLineas.Sort()
+
+  ' --- 3. ARCHIVO, CON SU EXPLICACIÓN PARA QUIEN LO ABRA ---
+  Try File.Save(RutaMemoria(), "# Errores de sentido: lo que en este libro está bien así.\n" &
+    "# Lo escribe gbpublisher con «Descartar» («Asistente», tarea «Errores de sentido»).\n" &
+    "# Un caso por línea. Para que se vuelva a avisar, borrá la línea.\n" & If(aLineas.Count = 0, "", aLineas.Join("\n") & "\n"))
+  If Error Then
+    $sUltimoError = "No se pudo escribir " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Guardar
+' Propósito : Deja en el equipo lo que falta decidir y lo que falta revisar. Sin
+'             nada pendiente, el capítulo está terminado y el archivo se borra.
+'             Un fallo acá no frena el trabajo: queda en UltimoError
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Guardar()
+
+  Dim cRaiz As New Collection
+  Dim aAvisos As New Variant[]
+  Dim aPartes As New Variant[]
+  Dim cDato As Collection
+  Dim oCambio As CCambioTexto
+  Dim oParte As CParteSentido
+  Dim sCarpeta As String
+
+  ' --- 1. NADA QUE GUARDAR, O TODAVÍA NO SE ENVIÓ NADA ---
+  If $sRutaRevision = "" Or Not $bRecibida Then Return
+  If Pendientes() = 0 And If $aPartes.Count = 0 Then
+    If Exist($sRutaRevision) Then Try Kill $sRutaRevision
+    Return
+  Endif
+
+  ' --- 2. LOS AVISOS Y LAS PARTES. UNA CLAVE CON "" NO SE CREA (GV-98): AL
+  ' LEER, LO QUE FALTA ES VACÍO ---
+  For Each oCambio In $aCambios
+    cDato = New Collection
+    cDato["inicio"] = oCambio.Inicio
+    cDato["original"] = oCambio.Original
+    cDato["texto"] = oCambio.Texto
+    cDato["propuesta"] = oCambio.Propuesta
+    cDato["sugerencia"] = oCambio.Sugerencias.Join(" ")
+    cDato["norma"] = oCambio.Norma
+    cDato["tipo"] = oCambio.Tipo
+    cDato["motivo"] = oCambio.Motivo
+    cDato["estado"] = oCambio.Estado
+    cDato["antes"] = oCambio.Antes
+    cDato["despues"] = oCambio.Despues
+    aAvisos.Add(cDato)
+  Next
+  For Each oParte In $aPartes
+    cDato = New Collection
+    cDato["numeros"] = oParte.Numeros
+    cDato["textos"] = oParte.Textos
+    cDato["inicios"] = oParte.Inicios
+    cDato["palabras"] = oParte.Palabras
+    aPartes.Add(cDato)
+  Next
+  cRaiz["modelo"] = $sModelo
+  cRaiz["fecha"] = $sFecha
+  cRaiz["avisos"] = aAvisos
+  cRaiz["partes"] = aPartes
+
+  ' --- 3. ARCHIVO ---
+  sCarpeta = File.Dir($sRutaRevision)
+  Try Mkdir File.Dir(sCarpeta)
+  Try Mkdir sCarpeta
+  Try File.Save($sRutaRevision, JSON.Encode(cRaiz))
+  If Error Then $sUltimoError = "La revisión no se pudo guardar en el equipo: " & Error.Text
+
+End
+
+' ============================================
+' Función   : RecuperarRevision
+' Propósito : Lee la revisión guardada de este archivo y ubica cada aviso en el
+'             texto de ahora
+' Parámetros: ninguno
+' Retorna   : Boolean — True si había algo sin terminar
+' ============================================
+Private Function RecuperarRevision() As Boolean
+
+  Dim cRaiz As Collection
+  Dim aLista As Variant[]
+  Dim vDato As Variant
+  Dim cDato As Collection
+  Dim oCambio As CCambioTexto
+  Dim oParte As CParteSentido
+  Dim iLargo As Integer
+  Dim i As Integer
+
+  ' --- 1. EL ARCHIVO; UNO QUE NO SE ENTIENDE ES COMO SI NO ESTUVIERA ---
+  If Not Exist($sRutaRevision) Then Return False
+  Try cRaiz = JSON.Decode(File.Load($sRutaRevision))
+  If Error Or If Not cRaiz Then Return False
+  iLargo = String.Len($sTextoVisto)
+
+  ' --- 2. LOS AVISOS ---
+  Try aLista = cRaiz["avisos"]
+  If aLista Then
+    For Each vDato In aLista
+      cDato = vDato
+      oCambio = New CCambioTexto
+      oCambio.Inicio = CInt(cDato["inicio"])
+      oCambio.Original = Dato(cDato, "original")
+      oCambio.Texto = Dato(cDato, "texto")
+      oCambio.Largo = String.Len(oCambio.Texto)
+      oCambio.Propuesta = Dato(cDato, "propuesta")
+      oCambio.Norma = Dato(cDato, "norma")
+      oCambio.Tipo = Dato(cDato, "tipo")
+      oCambio.Motivo = Dato(cDato, "motivo")
+      oCambio.Estado = Dato(cDato, "estado")
+      oCambio.Antes = Dato(cDato, "antes")
+      oCambio.Despues = Dato(cDato, "despues")
+      oCambio.Recordar = oCambio.Norma & ": " & oCambio.Original
+      oCambio.Sugerencias = New String[]
+      If Dato(cDato, "sugerencia") <> "" Then oCambio.Sugerencias.Add(Dato(cDato, "sugerencia"))
+      Evaluar(oCambio, $sTextoVisto, 0, iLargo)
+      $aCambios.Add(oCambio)
+    Next
+    Ordenar()
+  Endif
+
+  ' --- 3. LAS PARTES SIN REVISAR ---
+  aLista = Null
+  Try aLista = cRaiz["partes"]
+  If aLista Then
+    For Each vDato In aLista
+      cDato = vDato
+      oParte = New CParteSentido
+      For i = 0 To cDato["textos"].Max
+        oParte.Numeros.Add(CInt(cDato["numeros"][i]))
+        oParte.Textos.Add(CStr(cDato["textos"][i]))
+        oParte.Inicios.Add(CInt(cDato["inicios"][i]))
+      Next
+      oParte.Palabras = CInt(cDato["palabras"])
+      $aPartes.Add(oParte)
+    Next
+  Endif
+  $sModelo = Dato(cRaiz, "modelo")
+  $sFecha = Dato(cRaiz, "fecha")
+
+  ' --- 4. TERMINADA, O VACÍA: SE EMPIEZA DE NUEVO ---
+  If Pendientes() > 0 Or $aPartes.Count > 0 Then
+    $bRecibida = True
+    Return True
+  Endif
+  $aCambios.Clear()
+  $sModelo = ""
+
+  Return False
+
+End
+
+' ============================================
+' Función   : Dato
+' Propósito : Un texto de un objeto JSON; lo que falta es vacío (GV-98)
+' Parámetros: cDato As Collection — el objeto
+'             sClave As String — la clave
+' Retorna   : String — el valor
+' ============================================
+Private Function Dato(cDato As Collection, sClave As String) As String
+
+  If Not cDato.Exist(sClave) Then Return ""
+  Return CStr(cDato[sClave])
+
+End

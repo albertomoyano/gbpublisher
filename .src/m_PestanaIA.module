@@ -47,6 +47,14 @@
 ' BLOQUES DE LA CORRECCIÓN; «Descartar» VALE PARA TODO EL LIBRO, Y «Corregir»
 ' SUMA A LAS SUGERENCIAS APAGAR UN CONTROL ENTERO EN EL LIBRO, O VOLVER A
 ' ENCENDERLO. EL INFORME DICE, BLOQUE POR BLOQUE, LO QUE QUEDA PARA LA LECTURA
+'
+' SEXTA TAREA (29/12/2026): «Errores de sentido», CON SU LÓGICA EN
+' m_ErroresSentido. LA GRILLA ES LA DE LAS MECÁNICAS (EsDeCambios), PERO PROPONE
+' EL MODELO: EL ENVÍO ES EL MISMO DE «Vincular citas», QUE AHORA MIRA DE QUÉ
+' TAREA ES ($iTareaEnvio). EL CAPÍTULO SALE POR PARTES. EL VISOR ES EL DE LA
+' LISTA DE PRUEBA QUE ELIGIÓ ALBERTO: EL FRAGMENTO EN AMARILLO Y LA PROPUESTA
+' DEBAJO. LO QUE SE CORRIGE DIRECTO EN EL EDITOR SE RECONOCE AL VOLVER A LA
+' GRILLA
 ' ==============================================================================
 
 ' LAS TAREAS, EN EL ORDEN DE cmbTareaIA
@@ -55,6 +63,7 @@ Private Const TAREA_ESPACIO As Integer = 1
 Private Const TAREA_ORTOGRAFIA As Integer = 2
 Private Const TAREA_SIGLAS As Integer = 3
 Private Const TAREA_ORTOTIPOGRAFIA As Integer = 4
+Private Const TAREA_SENTIDO As Integer = 5
 ' LA TAREA DE LOS RESULTADOS QUE ESTÁN A LA VISTA
 Private $iTarea As Integer
 
@@ -83,6 +92,17 @@ Private $hHttp As HttpClient
 Private $sRespuesta As String
 Private $iElegidas As Integer
 Private $sAvisoSaldo As String
+' LA TAREA DE LA CONSULTA QUE SALIÓ: LA PERSONA PUEDE ELEGIR OTRA MIENTRAS VUELA
+Private $iTareaEnvio As Integer
+' «Errores de sentido»: LA PARTE QUE ESTÁ EN VUELO Y CUÁNTAS SON EN ESTE ENVÍO
+Private $oParteEnvio As CParteSentido
+Private $iPartesTotal As Integer
+Private $sFallaEnvio As String
+Private $iFallasEnvio As Integer
+' CON DOS PARTES FALLIDAS EN UN ENVÍO SE CORTA: CADA CONSULTA SE PAGA
+Private Const FALLAS_TOLERADAS As Integer = 1
+' CUÁNTO SE MUESTRA A CADA LADO DE UN AVISO EN EL VISOR, EN CARACTERES
+Private Const CONTEXTO_VISOR As Integer = 200
 ' HAY UNA CONSULTA EN VUELO: SU RESPUESTA LLEGA AUNQUE LA PERSONA CAMBIE DE
 ' PROYECTO. HUÉRFANA = SE CAMBIÓ DE PROYECTO MIENTRAS VOLABA: SE COBRA Y SE
 ' REGISTRA, PERO NO SE APLICA (RC-GM-16)
@@ -121,7 +141,7 @@ Public Sub InicializarTab()
   ' LA GRILLA SE ARMA ANTES: ELEGIR LA TAREA PUEDE DISPARAR cmbTareaIA_Click,
   ' Y Reiniciar LES PONE TÍTULO A LAS COLUMNAS
   DisenarGrid()
-  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía"]
+  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía", "Errores de sentido"]
   FMain.cmbTareaIA.Index = TAREA_VINCULAR
   FMain.cmbAlcanceIA.List = ["Archivo abierto"]
   FMain.cmbAlcanceIA.Index = 0
@@ -181,6 +201,9 @@ End
 ' ============================================
 Public Sub CambioDeTarea()
 
+  ' LO QUE LLEGUE ES DE LA TAREA QUE SE DEJA: NO SE APLICA EN ESTA. EN «Errores
+  ' de sentido», LO YA RECIBIDO QUEDA GUARDADO Y ESA PARTE SE PUEDE REENVIAR
+  If $bEnVuelo Then $bHuerfana = True
   Reiniciar()
 
 End
@@ -206,6 +229,7 @@ Private Sub Reiniciar()
   m_Ortografia.Limpiar()
   m_MarcarSiglas.Limpiar()
   m_Ortotipografia.Limpiar()
+  m_ErroresSentido.Limpiar()
   $oCorrigiendo = Null
   $oCorrigiendoAviso = Null
   FMain.gvPropuestasIA.Rows.Count = 0
@@ -235,6 +259,11 @@ Private Sub Reiniciar()
     FMain.lblEstadoIA.Text = "Signos, espacios, comillas, cifras y mayúsculas, según la RAE, FundéuRAE y las normas de la casa"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
+  Else If $iTarea = TAREA_SENTIDO Then
+    FMain.txaSalidaIA.Text = " Sale: nada todavía. «Buscar» prepara el archivo abierto y dice qué saldría y cuánto costaría"
+    FMain.lblEstadoIA.Text = "Comas, palabras que faltan o no van ahí y concordancia. Usala al final, después de las demás tareas"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
   Else
     FMain.txaSalidaIA.Text = " Sale: nada. «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
     FMain.lblEstadoIA.Text = "Busca las llamadas escritas a mano («Thompson (1963)») y propone vincularlas con la bibliografía del proyecto"
@@ -259,6 +288,10 @@ Private Sub Reiniciar()
     ' CORTOS: EL LUGAR SALE DE «Texto», PARA QUE «Propuesta» SIGA A LA VISTA
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 215
     iAnchoTexto = 190
+  Else If $iTarea = TAREA_SENTIDO Then
+    FMain.btnRechazarIA.Text = "Descartar"
+    FMain.btnRechazarIA.ToolTip = "Está bien así: no avisarlo más en este libro. En una fila descartada, lo deshace"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 170
   Else
     FMain.btnRechazarIA.Text = "Rechazar"
     FMain.btnRechazarIA.ToolTip = "Descartar este cambio: el texto queda como está"
@@ -359,7 +392,9 @@ Public Sub ElegirModelo()
   m_LLM.RecordarModelo(m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index))
   MostrarEstadoModelo()
   ' CON OTRO MODELO CAMBIA QUÉ SALE Y A DÓNDE (UNO LOCAL NO PIDE LA MARCA)
-  If m_VincularCitas.Llamadas().Count > 0 Then PrepararSalida()
+  If m_VincularCitas.Llamadas().Count > 0 Or m_ErroresSentido.Partes().Count > 0 Then
+    If Not $bEnVuelo Then PrepararSalida()
+  Endif
 
 End
 
@@ -482,6 +517,12 @@ Private Sub Buscar()
   Dim bHecho As Boolean
   Dim sQue As String
 
+  ' --- 0. «Errores de sentido» NO TIENE SCRIPT: PREPARA EL ENVÍO ---
+  If FMain.cmbTareaIA.Index = TAREA_SENTIDO Then
+    BuscarSentido()
+    Return
+  Endif
+
   ' --- 1. EL SCRIPT DE LA TAREA, SOBRE EL TEXTO DEL EDITOR (CON LO NO GUARDADO) ---
   Reiniciar()
   If $iTarea = TAREA_ESPACIO Then
@@ -577,6 +618,10 @@ Private Sub PrepararSalida()
 
   ' --- 0. UNA TAREA MECÁNICA NO SALE NUNCA AL MODELO (SC-129) ---
   $aEnvio.Clear()
+  If $iTarea = TAREA_SENTIDO Then
+    PrepararSalidaSentido()
+    Return
+  Endif
   If EsMecanica() Then
     FMain.txaSalidaIA.Text = If($iTarea = TAREA_SIGLAS, " Sale: nada. Tarea mecánica: al aceptar el primer uso se marcan también las demás del archivo", " Sale: nada. Tarea mecánica: cada cambio se acepta o se rechaza de a uno")
     PonerFase(FASE_BUSCAR)
@@ -637,6 +682,10 @@ Public Sub VerSalida()
 
   Dim sPrompt As String
 
+  If $iTarea = TAREA_SENTIDO Then
+    VerSalidaSentido()
+    Return
+  Endif
   If $aEnvio.Count = 0 Then Return
   If Not MismoArchivo() Then Return
   sPrompt = m_LLM.ArmarPrompt(m_VincularCitas.TAREA)
@@ -687,8 +736,9 @@ Private Sub EnviarAlModelo()
     If iEstado = m_IAControl.PRESUPUESTO_EN_AVISO Then $sAvisoSaldo = m_IAControl.UltimoError()
   Endif
 
-  ' --- 3. EL PROMPT: EL DE LA EDITORIAL O EL DEL PAQUETE ---
-  $sPrompt = m_LLM.ArmarPrompt(m_VincularCitas.TAREA)
+  ' --- 3. EL PROMPT DE LA TAREA: EL DE LA EDITORIAL O EL DEL PAQUETE ---
+  $iTareaEnvio = $iTarea
+  $sPrompt = m_LLM.ArmarPrompt(NombreTareaEnvio())
   If $sPrompt = "" Then
     FMain.lblEstadoIA.Text = m_LLM.UltimoError()
     Return
@@ -697,22 +747,51 @@ Private Sub EnviarAlModelo()
   ' --- 4. PRIMER LOTE ---
   $iElegidas = 0
   FMain.btnEjecutarIA.Enabled = False
+  If $iTareaEnvio = TAREA_SENTIDO Then
+    $sFallaEnvio = ""
+    $iFallasEnvio = 0
+    m_ErroresSentido.EmpezarEnvio($rModelo!nombre)
+    $iPartesTotal = m_ErroresSentido.Partes().Count
+  Endif
   EnviarLote()
 
 End
 
 ' ============================================
+' Función   : NombreTareaEnvio
+' Propósito : El nombre de la tarea de la consulta, para el prompt y para el
+'             registro del gasto
+' Parámetros: ninguno
+' Retorna   : String — «vincular» o «sentido»
+' ============================================
+Private Function NombreTareaEnvio() As String
+
+  If $iTareaEnvio = TAREA_SENTIDO Then Return m_ErroresSentido.TAREA
+  Return m_VincularCitas.TAREA
+
+End
+
+' ============================================
 ' Función   : EnviarLote
-' Propósito : Manda el próximo lote de llamadas dudosas; sin lotes, termina
+' Propósito : Manda el próximo lote de la tarea: llamadas dudosas, o una parte
+'             del capítulo. Sin nada más que mandar, termina
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
 Private Sub EnviarLote()
 
-  Dim sCuerpo As String
-  Dim fPlazo As Float
+  ' --- 0. UNA PARTE DEL CAPÍTULO («Errores de sentido») ---
+  If $iTareaEnvio = TAREA_SENTIDO Then
+    $oParteEnvio = m_ErroresSentido.ProximaParte()
+    If Not $oParteEnvio Then
+      TerminarEnvioSentido()
+      Return
+    Endif
+    Postear(m_ErroresSentido.ArmarConsulta($oParteEnvio), "Consultando a " & $rModelo!nombre & ": " & ParteEnCurso() & "…")
+    Return
+  Endif
 
-  ' --- 1. EL PRÓXIMO LOTE ---
+  ' --- 1. EL PRÓXIMO LOTE DE LLAMADAS ---
   $aLote.Clear()
   While $aEnvio.Count > 0 And $aLote.Count < m_VincularCitas.LLAMADAS_POR_CONSULTA
     $aLote.Add($aEnvio[0])
@@ -723,16 +802,36 @@ Private Sub EnviarLote()
     Return
   Endif
 
-  ' --- 2. CUERPO Y ENVÍO (COMO FRespuestaLLM) ---
-  sCuerpo = m_LLM.ArmarCuerpo($hProveedor, $sPrompt, m_VincularCitas.ArmarConsulta(m_EditorPrincipal.Texto(), $aLote), $rModelo!modelo)
+  ' --- 2. ENVÍO ---
+  Postear(m_VincularCitas.ArmarConsulta(m_EditorPrincipal.Texto(), $aLote), "Consultando a " & $rModelo!nombre & ": " & $aLote.Count & " llamada(s)…")
+
+End
+
+' ============================================
+' Función   : Postear
+' Propósito : Manda una consulta al modelo elegido, con el prompt de la tarea.
+'             La respuesta llega a hHttpIA_Finished o a hHttpIA_Error
+' Parámetros: sConsulta As String — lo que cambia en cada consulta (JSON)
+'             sEstado As String — lo que dice el pie mientras se espera
+' Retorna   : nada
+' ============================================
+Private Sub Postear(sConsulta As String, sEstado As String)
+
+  Dim sCuerpo As String
+  Dim fPlazo As Float
+
+  ' COMO FRespuestaLLM
+  sCuerpo = m_LLM.ArmarCuerpo($hProveedor, $sPrompt, sConsulta, $rModelo!modelo)
   fPlazo = 60
   Try fPlazo = CFloat($hProveedor["Proveedor/Plazo", 60])
   $sRespuesta = ""
   $hHttp = New HttpClient As "hHttpIA"
-  $hHttp.URL = m_LLM.UrlModelo($hProveedor, $rModelo!modelo)
+  ' LA DIRECCIÓN DEL CHAT. NO UrlModelo: ESA PREGUNTA SI EL MODELO EXISTE, Y AHÍ
+  ' UNA CONSULTA DA ERROR (CORREGIDO EL 29/12/2026)
+  $hHttp.URL = $hProveedor["Proveedor/Url", ""]
   $hHttp.Async = True
   $hHttp.Timeout = fPlazo
-  FMain.lblEstadoIA.Text = "Consultando a " & $rModelo!nombre & ": " & $aLote.Count & " llamada(s)…"
+  FMain.lblEstadoIA.Text = sEstado
   PonerEnVuelo(True)
   $hHttp.Post("application/json", sCuerpo, m_LLM.Encabezados($hProveedor))
 
@@ -768,6 +867,11 @@ Public Sub hHttpIA_Error()
   Endif
 
   ' --- 2. LO YA ELEGIDO QUEDA ---
+  If $iTareaEnvio = TAREA_SENTIDO Then
+    $sFallaEnvio = "Error de conexión con el modelo: " & $hHttp.ErrorText
+    TerminarEnvioSentido()
+    Return
+  Endif
   m_Sonido.sonar("Error")
   $aEnvio.Clear()
   TerminarEnvio()
@@ -791,7 +895,7 @@ Public Sub hHttpIA_Finished()
   PonerEnVuelo(False)
   If $bHuerfana Then
     $bHuerfana = False
-    If $hHttp.Code >= 200 And If $hHttp.Code < 300 Then m_LLM.RegistrarConsumo($rModelo!proveedor, $rModelo, m_VincularCitas.TAREA, $sRespuesta)
+    If $hHttp.Code >= 200 And If $hHttp.Code < 300 Then m_LLM.RegistrarConsumo($rModelo!proveedor, $rModelo, NombreTareaEnvio(), $sRespuesta)
     PonerFase(FASE_BUSCAR)
     Return
   Endif
@@ -799,6 +903,11 @@ Public Sub hHttpIA_Finished()
   ' --- 1. ERROR HTTP: SE CORTA, LO YA ELEGIDO QUEDA ---
   If $hHttp.Code < 200 Or If $hHttp.Code >= 300 Then
     m_LLM.ExtraerContenido($sRespuesta)
+    If $iTareaEnvio = TAREA_SENTIDO Then
+      $sFallaEnvio = "Error HTTP " & $hHttp.Code & " " & $hHttp.Reason & ". " & m_LLM.UltimoError()
+      TerminarEnvioSentido()
+      Return
+    Endif
     m_Sonido.sonar("Error")
     $aEnvio.Clear()
     TerminarEnvio()
@@ -807,8 +916,12 @@ Public Sub hHttpIA_Finished()
   Endif
 
   ' --- 2. TODA RESPUESTA CORRECTA SE COBRA: SE REGISTRA ANTES DE LEERLA ---
-  m_LLM.RegistrarConsumo($rModelo!proveedor, $rModelo, m_VincularCitas.TAREA, $sRespuesta)
+  m_LLM.RegistrarConsumo($rModelo!proveedor, $rModelo, NombreTareaEnvio(), $sRespuesta)
   sContenido = m_LLM.ExtraerContenido($sRespuesta)
+  If $iTareaEnvio = TAREA_SENTIDO Then
+    RecibirParte(sContenido)
+    Return
+  Endif
   If sContenido = "" Then
     $aEnvio.Clear()
     TerminarEnvio()
@@ -909,7 +1022,7 @@ Private Sub PintarFila(iFila As Integer)
   Dim sEstado As String
 
   ' --- 1. LA TAREA MECÁNICA TIENE SU FILA ---
-  If EsMecanica() Then
+  If EsDeCambios() Then
     PintarCambio(iFila)
     Return
   Endif
@@ -944,7 +1057,7 @@ Public Sub MostrarPropuesta(iFila As Integer)
   Dim iPos As Integer
 
   ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA; LA TAREA MECÁNICA TIENE SU VISOR ---
-  If EsMecanica() Then
+  If EsDeCambios() Then
     MostrarCambio(iFila)
     Return
   Endif
@@ -1051,7 +1164,7 @@ Public Sub Aceptar()
     Return
   Endif
   ' LA TAREA MECÁNICA: EL CAMBIO DE LA FILA, DE A UNO (ALBERTO, 28/12/2026)
-  If EsMecanica() Then
+  If EsDeCambios() Then
     DecidirCambio(True)
     Return
   Endif
@@ -1082,7 +1195,7 @@ Public Sub Rechazar()
     DecidirCambio(False)
     Return
   Endif
-  If $iTarea = TAREA_ORTOGRAFIA Or $iTarea = TAREA_ORTOTIPOGRAFIA Then
+  If $iTarea = TAREA_ORTOGRAFIA Or $iTarea = TAREA_ORTOTIPOGRAFIA Or $iTarea = TAREA_SENTIDO Then
     DescartarAviso()
     Return
   Endif
@@ -1133,7 +1246,8 @@ Private Sub Avanzar()
   PintarFila(iFila)
   ArmarInforme()
   For i = iFila + 1 To CantidadFilas() - 1
-    If EstadoFila(i) = "pendiente" Then
+    ' «cambio» TAMBIÉN ESPERA UNA DECISIÓN («Errores de sentido»)
+    If EstadoFila(i) = "pendiente" Or EstadoFila(i) = "cambio" Then
       FMain.gvPropuestasIA.Row = i
       MostrarPropuesta(i)
       ' LA PRÓXIMA PENDIENTE QUEDA A LA VISTA EN EL EDITOR, COMO CON UN CLIC
@@ -1162,7 +1276,7 @@ Public Sub Corregir()
   Dim sClave As String
 
   ' --- 0. EN «Ortografía», LAS SUGERENCIAS DEL AVISO ---
-  If $iTarea = TAREA_ORTOGRAFIA Then
+  If $iTarea = TAREA_ORTOGRAFIA Or $iTarea = TAREA_SENTIDO Then
     CorregirAviso()
     Return
   Endif
@@ -1285,6 +1399,10 @@ Private Sub ArmarInforme()
     ArmarInformeOrtotipografia()
     Return
   Endif
+  If $iTarea = TAREA_SENTIDO Then
+    ArmarInformeSentido()
+    Return
+  Endif
 
   ' --- 1. LAS CUENTAS ---
   For Each sOrigen In ["script", "modelo", "persona", "a decidir", "aceptada", "rechazada", "consulta"]
@@ -1331,7 +1449,7 @@ End
 ' ============================================
 Private Function CantidadFilas() As Integer
 
-  If EsMecanica() Then Return CambiosDeTarea().Count
+  If EsDeCambios() Then Return CambiosDeTarea().Count
   Return m_VincularCitas.Llamadas().Count
 
 End
@@ -1344,17 +1462,17 @@ End
 ' ============================================
 Private Function EstadoFila(iFila As Integer) As String
 
-  If EsMecanica() Then Return CambiosDeTarea()[iFila].Estado
+  If EsDeCambios() Then Return CambiosDeTarea()[iFila].Estado
   Return m_VincularCitas.Llamadas()[iFila].Estado
 
 End
 
 ' ============================================
 ' Función   : EsMecanica
-' Propósito : Si los resultados a la vista son de una tarea mecánica: cambios
-'             (CCambioTexto) que no pasan nunca por el modelo
+' Propósito : Si la tarea es mecánica: no pasa nunca por el modelo
 ' Parámetros: ninguno
-' Retorna   : Boolean — True en todas menos «Vincular citas»
+' Retorna   : Boolean — True en todas menos «Vincular citas» y «Errores de
+'             sentido»
 ' ============================================
 Private Function EsMecanica() As Boolean
 
@@ -1363,8 +1481,22 @@ Private Function EsMecanica() As Boolean
 End
 
 ' ============================================
+' Función   : EsDeCambios
+' Propósito : Si los resultados a la vista son cambios de texto (CCambioTexto),
+'             que comparten la grilla y el visor: las mecánicas y «Errores de
+'             sentido», aunque ahí los proponga el modelo
+' Parámetros: ninguno
+' Retorna   : Boolean — True en todas menos «Vincular citas»
+' ============================================
+Private Function EsDeCambios() As Boolean
+
+  Return EsMecanica() Or $iTarea = TAREA_SENTIDO
+
+End
+
+' ============================================
 ' Función   : CambiosDeTarea
-' Propósito : Los cambios de la tarea mecánica a la vista
+' Propósito : Los cambios de la tarea a la vista
 ' Parámetros: ninguno
 ' Retorna   : CCambioTexto[] — uno por fila de la grilla
 ' ============================================
@@ -1373,6 +1505,7 @@ Private Function CambiosDeTarea() As CCambioTexto[]
   If $iTarea = TAREA_ORTOGRAFIA Then Return m_Ortografia.Cambios()
   If $iTarea = TAREA_SIGLAS Then Return m_MarcarSiglas.Cambios()
   If $iTarea = TAREA_ORTOTIPOGRAFIA Then Return m_Ortotipografia.Cambios()
+  If $iTarea = TAREA_SENTIDO Then Return m_ErroresSentido.Cambios()
   Return m_EspacioFijo.Cambios()
 
 End
@@ -1388,6 +1521,7 @@ Private Function UbicarCambio(oCambio As CCambioTexto) As Integer
   If $iTarea = TAREA_ORTOGRAFIA Then Return m_Ortografia.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
   If $iTarea = TAREA_SIGLAS Then Return m_MarcarSiglas.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
   If $iTarea = TAREA_ORTOTIPOGRAFIA Then Return m_Ortotipografia.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
+  If $iTarea = TAREA_SENTIDO Then Return m_ErroresSentido.Ubicar(oCambio, m_EditorPrincipal.Texto())
   Return m_EspacioFijo.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
 
 End
@@ -1401,7 +1535,7 @@ End
 ' ============================================
 Private Function SinEsaDecision(sBoton As String) As Boolean
 
-  If Not EsMecanica() Then Return False
+  If Not EsDeCambios() Then Return False
   FMain.lblEstadoIA.Text = "«" & sBoton & "» no se usa en esta tarea."
   Return True
 
@@ -1422,6 +1556,7 @@ Private Sub PintarCambio(iFila As Integer)
   oCambio = CambiosDeTarea()[iFila]
   sEstado = oCambio.Estado
   If sEstado = "caida" Then sEstado = "caída"
+  If sEstado = "cambio" Then sEstado = "cambió"
   FMain.gvPropuestasIA[iFila, COL_ESTADO].Text = sEstado
   ' EN «Ortografía», LA CLASE DEL AVISO; «(?)» SI ES DUDOSO
   If $iTarea = TAREA_ORTOGRAFIA Then
@@ -1429,6 +1564,12 @@ Private Sub PintarCambio(iFila As Integer)
   Else If $iTarea = TAREA_ORTOTIPOGRAFIA Then
     ' EN «Ortotipografía», EL BLOQUE ADELANTE: LAS FILAS VIENEN EN ESE ORDEN
     FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = m_Ortotipografia.NombreConBloque(oCambio.Norma) & If(oCambio.Tipo = "segura", "", " (?)")
+  Else If $iTarea = TAREA_SENTIDO Then
+    ' EN «Errores de sentido», LAS CITAS VAN AL FINAL Y SE NOMBRAN
+    sTipo = m_ErroresSentido.NombreTipo(oCambio.Norma)
+    If oCambio.Tipo = "marcado" Then sTipo = "En cita: " & String.LCase(sTipo)
+    If oCambio.Tipo = "dudosa" Then sTipo &= " (?)"
+    FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = sTipo
   Else If $iTarea = TAREA_SIGLAS Then
     ' EN «Siglas», QUÉ LUGAR OCUPA: SOLO «primer uso» CAMBIA LO IMPRESO
     sTipo = "sigue"
@@ -1461,6 +1602,10 @@ Private Sub MostrarCambio(iFila As Integer)
 
   ' --- 1. VALIDACIÓN: UNA FILA DE LA GRILLA ---
   If iFila < 0 Or iFila >= CambiosDeTarea().Count Then Return
+  If $iTarea = TAREA_SENTIDO Then
+    MostrarSentido(iFila)
+    Return
+  Endif
   oCambio = CambiosDeTarea()[iFila]
   FMain.txaMotivoIA.Text = " " & IIf(oCambio.Tipo = "dudosa", "Dudosa: ", "") & oCambio.Motivo
 
@@ -1520,7 +1665,7 @@ Public Sub SeleccionarEnEditor(iFila As Integer)
 
   ' --- 2. DÓNDE ESTÁ AHORA EL TRAMO, SEGÚN LA TAREA ---
   ' EL ANCLA SE BUSCA DE NUEVO: EL TEXTO PUDO CAMBIAR DESDE «Buscar» (SC-37)
-  If EsMecanica() Then
+  If EsDeCambios() Then
     oCambio = CambiosDeTarea()[iFila]
     iPos = UbicarCambio(oCambio)
     iLargo = oCambio.Largo
@@ -1556,6 +1701,14 @@ Private Sub DecidirCambio(bAceptar As Boolean)
     Return
   Endif
   oCambio = CambiosDeTarea()[iFila]
+  If $iTarea = TAREA_SENTIDO Then
+    ' ANTES DE DECIDIR, LO QUE SE HAYA CORREGIDO A MANO EN EL EDITOR
+    MirarEditor()
+    If oCambio.Estado = "cambio" Then
+      ResolverSentido(oCambio)
+      Return
+    Endif
+  Endif
   If oCambio.Estado <> "pendiente" Then Return
 
   ' --- 2. RECHAZAR: EL TEXTO NO CAMBIA ---
@@ -1613,6 +1766,13 @@ Private Function EscribirCambio(oCambio As CCambioTexto, sNuevo As String) As Bo
   oCambio.Largo = String.Len(sNuevo)
   oCambio.Texto = sNuevo
   oCambio.Estado = "aceptada"
+  ' EN «Errores de sentido» PUEDE HABER OTRO AVISO EN EL MISMO LUGAR; Y LO QUE
+  ' FALTA SE GUARDA EN EL EQUIPO
+  If $iTarea = TAREA_SENTIDO Then
+    m_ErroresSentido.Escrito(oCambio, m_EditorPrincipal.Texto())
+    m_ErroresSentido.Guardar()
+    RepintarFilas()
+  Endif
 
   Return True
 
@@ -1713,11 +1873,20 @@ Private Sub DescartarAviso()
   ' --- 1. EL AVISO: PENDIENTE O DESCARTADO ---
   oAviso = AvisoElegido()
   If Not oAviso Then Return
+  ' LO QUE SE CORRIGIÓ A MANO EN EL EDITOR YA NO SE DESCARTA
+  If $iTarea = TAREA_SENTIDO Then MirarEditor()
   bRecuperar = (oAviso.Estado = "descartada")
-  If Not bRecuperar And If oAviso.Estado <> "pendiente" Then Return
+  If Not bRecuperar And If oAviso.Estado <> "pendiente" And oAviso.Estado <> "cambio" Then Return
 
-  ' --- 2. LA MEMORIA DEL LIBRO (ortografia.txt U ortotipografia.txt) ---
-  If $iTarea = TAREA_ORTOTIPOGRAFIA Then
+  ' --- 2. LA MEMORIA DEL LIBRO (UN ARCHIVO POR TAREA) ---
+  If $iTarea = TAREA_SENTIDO Then
+    If bRecuperar Then
+      bHecho = m_ErroresSentido.Recuperar(oAviso)
+    Else
+      bHecho = m_ErroresSentido.Descartar(oAviso)
+    Endif
+    sFallo = m_ErroresSentido.UltimoError()
+  Else If $iTarea = TAREA_ORTOTIPOGRAFIA Then
     If bRecuperar Then
       bHecho = m_Ortotipografia.Recuperar(oAviso)
     Else
@@ -1741,18 +1910,33 @@ Private Sub DescartarAviso()
   If bRecuperar Then
     ArmarInforme()
     MostrarPropuesta(FMain.gvPropuestasIA.Row)
-    FMain.lblEstadoIA.Text = "«" & oAviso.Texto & "» se vuelve a avisar en este libro."
+    FMain.lblEstadoIA.Text = "«" & NombreAviso(oAviso) & "» se vuelve a avisar en este libro."
   Else
     Avanzar()
-    FMain.lblEstadoIA.Text = "«" & oAviso.Texto & "» no se avisa más en este libro."
+    FMain.lblEstadoIA.Text = "«" & NombreAviso(oAviso) & "» no se avisa más en este libro."
   Endif
+
+End
+
+' ============================================
+' Función   : NombreAviso
+' Propósito : El texto de un aviso para el pie. En «Errores de sentido» es el
+'             que señaló el modelo: el de ahora puede ser otro
+' Parámetros: oAviso As CCambioTexto — el aviso
+' Retorna   : String — el texto
+' ============================================
+Private Function NombreAviso(oAviso As CCambioTexto) As String
+
+  If oAviso.Original <> "" Then Return oAviso.Original
+  Return oAviso.Texto
 
 End
 
 ' ============================================
 ' Función   : CorregirAviso
 ' Propósito : «Corregir» en «Ortografía»: un menú con las sugerencias de los
-'             correctores y «Escribir otra…»
+'             correctores y «Escribir otra…». En «Errores de sentido» no hay
+'             sugerencias: se escribe directamente
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -1767,10 +1951,14 @@ Private Sub CorregirAviso()
   If Not oAviso Then Return
   If oAviso.Estado <> "pendiente" Then Return
   If oAviso.Tipo = "marcado" Then
-    FMain.lblEstadoIA.Text = "Tiene marcado adentro: corregila a mano en el editor."
+    FMain.lblEstadoIA.Text = If($iTarea = TAREA_SENTIDO, AvisoAMano(), "Tiene marcado adentro: corregila a mano en el editor.")
     Return
   Endif
   $oCorrigiendoAviso = oAviso
+  If $iTarea = TAREA_SENTIDO Then
+    EscribirOtra()
+    Return
+  Endif
 
   ' --- 2. EL MENÚ; UNA SUGERENCIA VA EN Tag Y LA OPCIÓN DE ESCRIBIR, SIN Tag ---
   If $hMenuCorregir Then $hMenuCorregir.Delete()
@@ -1803,10 +1991,37 @@ Public Sub mnuSugerenciaIA_Click()
   If Not $oCorrigiendoAviso Then Return
   sNueva = Last.Tag
   If sNueva = "" Then
-    sNueva = Trim(InputBox("Cómo tiene que quedar:", FMain.cmbTareaIA.Text, $oCorrigiendoAviso.Texto))
-    ' CANCELAR, O DEJARLA IGUAL, NO CAMBIA NADA
-    If sNueva = "" Or If sNueva = $oCorrigiendoAviso.Texto Then Return
+    EscribirOtra()
+    Return
   Endif
+  ElegirSugerencia($oCorrigiendoAviso, sNueva)
+
+End
+
+' ============================================
+' Función   : EscribirOtra
+' Propósito : La persona escribe cómo tiene que quedar el texto del aviso. En
+'             «Errores de sentido» parte de lo que propuso el modelo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub EscribirOtra()
+
+  Dim sNueva As String
+  Dim sPartida As String
+  Dim sPregunta As String
+
+  sPartida = $oCorrigiendoAviso.Texto
+  sPregunta = "Cómo tiene que quedar:"
+  If $iTarea = TAREA_SENTIDO Then
+    If $oCorrigiendoAviso.Propuesta <> "" Then sPartida = $oCorrigiendoAviso.Propuesta
+    ' EL ANCHO DE LA VENTANA LO DA LA PREGUNTA: CON EL FRAGMENTO, ENTRA LA RESPUESTA.
+    ' ES HTML: UN SALTO COMÚN NO SE VE (PROBADO)
+    sPregunta = "Dice: «" & Html$($oCorrigiendoAviso.Texto) & "»<br><br>Cómo tiene que quedar:"
+  Endif
+  sNueva = Trim(InputBox(sPregunta, FMain.cmbTareaIA.Text, sPartida))
+  ' CANCELAR, O DEJARLA IGUAL, NO CAMBIA NADA
+  If sNueva = "" Or If sNueva = $oCorrigiendoAviso.Texto Then Return
   ElegirSugerencia($oCorrigiendoAviso, sNueva)
 
 End
@@ -1896,6 +2111,7 @@ End
 ' ============================================
 Private Function AvisoAMano() As String
 
+  If $iTarea = TAREA_SENTIDO Then Return "Está en una cita: cotejala con la fuente. Si es un error de transcripción, corregilo en el editor; si no, «Descartar»."
   If $iTarea = TAREA_ORTOTIPOGRAFIA Then Return "Dónde va el signo se decide leyendo: corregilo a mano en el editor, o «Descartar» si está bien."
   Return "Tiene marcado adentro: corregila a mano en el editor."
 
@@ -2523,6 +2739,444 @@ Private Sub ArmarInformeSiglas()
     bTitulo = True
     sHtml &= Html$(File.Name(aCampos[0])) & ": " & aCampos[1] & " siglas, " & aCampos[2] & " apariciones<br>"
   Next
+  FMain.txaInformeIA.RichText = sHtml
+
+End
+
+' ============================================
+' Función   : BuscarSentido
+' Propósito : «Buscar» en «Errores de sentido»: retoma lo que quedó sin terminar
+'             en este archivo o prepara el envío. Apretarlo de nuevo sobre una
+'             revisión a la vista prepara otra desde cero. No sale nada
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub BuscarSentido()
+
+  Dim bNueva As Boolean
+
+  ' --- 1. SOBRE UNA REVISIÓN A LA VISTA DEL MISMO ARCHIVO, UNA NUEVA ---
+  bNueva = $iTarea = TAREA_SENTIDO And $sArchivoBuscado <> "" And $sArchivoBuscado = FMain.sRutaArchivoAbierto And m_ErroresSentido.Cambios().Count > 0
+  Reiniciar()
+  If Not m_ErroresSentido.Preparar(m_EditorPrincipal.Texto(), m_Cuadros.IdiomaPiezaEnCurso(), FMain.sRutaArchivoAbierto, bNueva) Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = m_ErroresSentido.UltimoError()
+    Return
+  Endif
+  $sArchivoBuscado = FMain.sRutaArchivoAbierto
+
+  ' --- 2. LO RETOMADO, EN LA GRILLA; Y QUÉ SALDRÍA ---
+  LlenarGrid()
+  ArmarInforme()
+  PrepararSalida()
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
+  If FMain.gvPropuestasIA.Rows.Count > 0 Then
+    FMain.gvPropuestasIA.Row = 0
+    MostrarPropuesta(0)
+  Endif
+
+  ' --- 3. EL PIE ---
+  If m_ErroresSentido.Retomada() Then
+    FMain.lblEstadoIA.Text = "Se retoma lo guardado (" & m_ErroresSentido.Procedencia() & "): quedan " & m_ErroresSentido.Pendientes() & " aviso(s). Para pedir otra, «Buscar» de nuevo."
+  Else If $iFase <> FASE_ENVIAR Then
+    FMain.lblEstadoIA.Text = "No se puede enviar: arriba dice por qué."
+  Else If bNueva Then
+    FMain.lblEstadoIA.Text = "Revisión nueva preparada: al enviarla reemplaza a la anterior."
+  Else
+    FMain.lblEstadoIA.Text = File.Name($sArchivoBuscado) & ": listo para enviar. Todavía no salió nada."
+  Endif
+
+End
+
+' ============================================
+' Función   : PrepararSalidaSentido
+' Propósito : Dice qué saldría en «Errores de sentido», a dónde y a qué costo, y
+'             enciende «Enviar al modelo» si se puede. El texto del libro va a
+'             un modelo externo solo si el proyecto lo admite (proyecto_ia)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub PrepararSalidaSentido()
+
+  Dim iId As Integer
+  Dim rModelo As Result
+  Dim iPartes As Integer
+  Dim fCosto As Float
+  Dim sTexto As String
+
+  ' --- 1. NADA POR REVISAR ---
+  PonerFase(FASE_BUSCAR)
+  iPartes = m_ErroresSentido.Partes().Count
+  If iPartes = 0 Then
+    FMain.txaSalidaIA.Text = " Sale: nada. El archivo ya se revisó con " & m_ErroresSentido.Procedencia()
+    Return
+  Endif
+
+  ' --- 2. EL MODELO ELEGIDO Y SI SE PUEDE USAR ---
+  iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
+  If iId > 0 Then rModelo = m_IAControl.LeerModelo(iId)
+  If Not rModelo Then
+    FMain.txaSalidaIA.Text = " Sale: nada. Esta tarea necesita un modelo, y no hay ninguno elegido"
+    Return
+  Endif
+  If m_LLM.MotivoModelo(rModelo) <> "" Then
+    FMain.txaSalidaIA.Text = " Sale: nada. " & m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. LA MARCA DEL PROYECTO (SC-129, DECIDIDO EL 27/12/2026) ---
+  If Not rModelo!es_local Then
+    If Not m_IAControl.ProyectoAdmiteExterno(m_InicioCierre.IdProyectoEnCurso) Then
+      FMain.txaSalidaIA.Text = " Sale: nada. Este libro no admite modelo externo: la tarea solo se puede usar con un modelo local"
+      Return
+    Endif
+  Endif
+
+  ' --- 4. LO QUE SALE, A DÓNDE Y A QUÉ COSTO ---
+  sTexto = " Sale a " & rModelo!nombre & ": " & If(m_ErroresSentido.Cambios().Count > 0, "lo que faltó revisar, ", "el archivo, ") &
+    Format$(m_ErroresSentido.PalabrasPorRevisar(), "#,##0") & " palabras en " & iPartes & If(iPartes = 1, " envío", " envíos")
+  If rModelo!es_local Then
+    sTexto &= ". Local, sin costo"
+  Else
+    fCosto = m_ErroresSentido.CostoAproximado(rModelo)
+    ' MENOS DE UN CENTAVO SE DICE COMO UN CENTAVO
+    If fCosto > 0 Then sTexto &= ". Costo aproximado: hasta USD " & Format$(Max(fCosto, 0.01), "0.00")
+  Endif
+  If Not m_ErroresSentido.EstaMedido(rModelo!modelo) Then sTexto &= ". Este modelo no está medido para esta tarea"
+  FMain.txaSalidaIA.Text = sTexto
+  PonerFase(FASE_ENVIAR)
+
+End
+
+' ============================================
+' Función   : VerSalidaSentido
+' Propósito : En la solapa «Consulta», el texto exacto que se va a enviar: las
+'             instrucciones y cada parte con sus párrafos
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub VerSalidaSentido()
+
+  Dim oParte As CParteSentido
+  Dim aTextos As New String[]
+  Dim i As Integer
+
+  If m_ErroresSentido.Partes().Count = 0 Then Return
+  aTextos.Add("INSTRUCCIONES (iguales en cada envío)")
+  aTextos.Add(m_LLM.ArmarPrompt(m_ErroresSentido.TAREA))
+  For Each oParte In m_ErroresSentido.Partes()
+    Inc i
+    aTextos.Add("ENVÍO " & i & " DE " & m_ErroresSentido.Partes().Count & " (" & oParte.Palabras & " palabras)")
+    aTextos.Add(m_ErroresSentido.ArmarConsulta(oParte))
+  Next
+  FMain.txaRespuestaIA.Text = aTextos.Join("\n\n")
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_CONSULTA
+
+End
+
+' ============================================
+' Función   : ParteEnCurso
+' Propósito : Por cuál va el envío. Una parte que falló se corta en dos y no se
+'             reintenta sola: por eso se cuentan las que faltan de este envío
+' Parámetros: ninguno
+' Retorna   : String — «parte 3 de 9»
+' ============================================
+Private Function ParteEnCurso() As String
+
+  Dim oParte As CParteSentido
+  Dim iFaltan As Integer
+
+  For Each oParte In m_ErroresSentido.Partes()
+    If Not oParte.Fallo Then Inc iFaltan
+  Next
+
+  Return "parte " & ($iPartesTotal - iFaltan + 1) & " de " & $iPartesTotal
+
+End
+
+' ============================================
+' Función   : RecibirParte
+' Propósito : Llegó la respuesta de una parte: sus avisos se suman y sigue la
+'             próxima. Si no se puede leer, esa parte queda sin revisar y las
+'             demás siguen; a la segunda, el envío se corta
+' Parámetros: sContenido As String — el texto del modelo; vacío si no trajo
+' Retorna   : nada
+' ============================================
+Private Sub RecibirParte(sContenido As String)
+
+  If sContenido = "" Then
+    Inc $iFallasEnvio
+    $sFallaEnvio = m_LLM.UltimoError()
+    m_ErroresSentido.ParteFallida($oParteEnvio)
+  Else If Not m_ErroresSentido.AplicarRespuesta($oParteEnvio, sContenido) Then
+    Inc $iFallasEnvio
+    $sFallaEnvio = m_ErroresSentido.UltimoError()
+    ' LO QUE CONTESTÓ, A LA VISTA
+    FMain.txaRespuestaIA.Text = sContenido
+  Endif
+  If $iFallasEnvio > FALLAS_TOLERADAS Then
+    TerminarEnvioSentido()
+    Return
+  Endif
+  EnviarLote()
+
+End
+
+' ============================================
+' Función   : TerminarEnvioSentido
+' Propósito : Terminó el envío, entero o cortado: la grilla y el informe con lo
+'             recibido. Si faltó algo, «Enviar al modelo» manda solo eso
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub TerminarEnvioSentido()
+
+  ' --- 1. LO QUE CAMBIÓ EN EL EDITOR MIENTRAS TANTO ---
+  $oParteEnvio = Null
+  If $sArchivoBuscado = FMain.sRutaArchivoAbierto Then m_ErroresSentido.Sincronizar(m_EditorPrincipal.Texto())
+  m_ErroresSentido.Guardar()
+
+  ' --- 2. RESULTADOS; «Informe» ES LO PRIMERO QUE SE MIRA ---
+  LlenarGrid()
+  ArmarInforme()
+  PrepararSalida()
+  MostrarEstadoModelo()
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
+  If FMain.gvPropuestasIA.Rows.Count > 0 Then
+    FMain.gvPropuestasIA.Row = 0
+    MostrarPropuesta(0)
+  Endif
+
+  ' --- 3. EL PIE: LO QUE FALLÓ, PRIMERO ---
+  If $sFallaEnvio <> "" Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = "Quedó texto sin revisar. " & $sFallaEnvio
+  Else
+    m_Sonido.sonar("Info")
+    FMain.lblEstadoIA.Text = m_ErroresSentido.Pendientes() & " aviso(s) para revisar, de a uno."
+  Endif
+  If $sAvisoSaldo <> "" Then FMain.lblEstadoIA.Text &= " " & $sAvisoSaldo
+
+End
+
+' ============================================
+' Función   : MirarEditor
+' Propósito : Reconoce lo que se corrigió directo en el editor desde la última
+'             vez, y repinta si algún aviso cambió de estado
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MirarEditor()
+
+  ' CON OTRO ARCHIVO ABIERTO, EL EDITOR NO DICE NADA DE ESTOS AVISOS
+  If $sArchivoBuscado = "" Or If $sArchivoBuscado <> FMain.sRutaArchivoAbierto Then Return
+  If Not m_ErroresSentido.Sincronizar(m_EditorPrincipal.Texto()) Then Return
+  RepintarFilas()
+  ArmarInforme()
+
+End
+
+' ============================================
+' Función   : RepintarFilas
+' Propósito : Vuelve a escribir todas las filas sin mover la elegida
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub RepintarFilas()
+
+  Dim i As Integer
+
+  For i = 0 To FMain.gvPropuestasIA.Rows.Count - 1
+    PintarFila(i)
+  Next
+
+End
+
+' ============================================
+' Función   : ResolverSentido
+' Propósito : «Aceptar» sobre un lugar que cambió y no se pudo reconocer: la
+'             persona dice que ya está. No se escribe nada
+' Parámetros: oCambio As CCambioTexto — el aviso
+' Retorna   : nada
+' ============================================
+Private Sub ResolverSentido(oCambio As CCambioTexto)
+
+  oCambio.Estado = "resuelta"
+  m_ErroresSentido.Guardar()
+  Avanzar()
+  FMain.lblEstadoIA.Text = "Dado por resuelto: no se escribió nada."
+
+End
+
+' ============================================
+' Función   : MostrarSentido
+' Propósito : El visor de «Errores de sentido», con la forma de la lista de
+'             prueba (pedido de Alberto, 29/12/2026): el fragmento en su
+'             contexto con fondo amarillo y, debajo, la propuesta. En negrita,
+'             las palabras que cambian. El párrafo entero está en el editor
+' Parámetros: iFila As Integer — fila de gvPropuestasIA, ya validada
+' Retorna   : nada
+' ============================================
+Private Sub MostrarSentido(iFila As Integer)
+
+  Dim oCambio As CCambioTexto
+  Dim sTexto As String
+  Dim sContextos As String[]
+  Dim aPartes As String[]
+  Dim sNueva As String
+  Dim sHtml As String
+
+  ' --- 1. EL ESTADO DE AHORA: PUDO CORREGIRSE EN EL EDITOR ---
+  MirarEditor()
+  oCambio = m_ErroresSentido.Cambios()[iFila]
+  FMain.txaMotivoIA.Text = " " & If(oCambio.Tipo = "marcado", "Está en una cita: cotejá con la fuente. ", "") & If(oCambio.Tipo = "dudosa", "Para consultar: ", "") & oCambio.Motivo
+  sTexto = m_ErroresSentido.TextoVisto()
+
+  ' --- 2. EL LUGAR CAMBIÓ Y NO SE SABE CÓMO QUEDÓ ---
+  If oCambio.Estado = "cambio" Or oCambio.Estado = "resuelta" Then
+    FMain.txaDiffIA.RichText = "Decía: <span style='background-color:#fff2b3'>" & Html$(oCambio.Original) & "</span>" &
+      If(oCambio.Propuesta = "", "", "<br><br>Se proponía: " & Html$(oCambio.Propuesta)) &
+      If(oCambio.Estado = "cambio", "<br><br><i>El texto de este lugar cambió. Miralo en el editor: «Aceptar» lo da por resuelto sin escribir nada; «Descartar» no lo avisa más.</i>", "<br><br><i>Dado por resuelto.</i>")
+    Return
+  Endif
+  sContextos = ContextoSentido(oCambio, sTexto)
+
+  ' --- 3. YA ESCRITO: EN VERDE, Y LO QUE DECÍA ---
+  If oCambio.Estado = "aceptada" Or oCambio.Estado = "a mano" Then
+    FMain.txaDiffIA.RichText = Html$(sContextos[0]) & "<span style='background-color:#d7f5d7'>" & Html$(oCambio.Texto) & "</span>" & Html$(sContextos[1]) &
+      "<br><br>" & If(oCambio.Estado = "a mano", "Corregido a mano. ", "") & "Decía: " & Html$(oCambio.Original)
+    Return
+  Endif
+
+  ' --- 4. EL AVISO: AMARILLO, Y LA PROPUESTA DEBAJO (SC-15: POR HTML) ---
+  sNueva = oCambio.Propuesta
+  If sNueva = "" And If oCambio.Sugerencias.Count > 0 Then sNueva = oCambio.Sugerencias[0]
+  aPartes = m_ErroresSentido.Diferencia(oCambio.Texto, sNueva)
+  sHtml = Html$(sContextos[0]) & "<span style='background-color:#fff2b3'>" & ConNegrita(aPartes[0], aPartes[1], aPartes[3]) & "</span>" & Html$(sContextos[1])
+  sHtml &= "<br><br>" & If(oCambio.Tipo = "marcado", "Si la fuente lo dice así, queda como está. El modelo leería: ", "Propuesta: ") &
+    "<span style='background-color:#d7f5d7'>" & ConNegrita(aPartes[0], aPartes[2], aPartes[3]) & "</span>"
+  FMain.txaDiffIA.RichText = sHtml
+
+End
+
+' ============================================
+' Función   : ConNegrita
+' Propósito : Un fragmento en HTML con sus palabras distintas en negrita
+' Parámetros: sAntes As String — lo igual del comienzo
+'             sDistinto As String — lo que cambia; puede ser vacío
+'             sDespues As String — lo igual del final
+' Retorna   : String — HTML
+' ============================================
+Private Function ConNegrita(sAntes As String, sDistinto As String, sDespues As String) As String
+
+  Dim aTrozos As New String[]
+
+  If sAntes <> "" Then aTrozos.Add(Html$(sAntes))
+  If sDistinto <> "" Then aTrozos.Add("<b>" & Html$(sDistinto) & "</b>")
+  If sDespues <> "" Then aTrozos.Add(Html$(sDespues))
+
+  Return aTrozos.Join(" ")
+
+End
+
+' ============================================
+' Función   : ContextoSentido
+' Propósito : Lo que rodea a un aviso en su párrafo, recortado en palabras
+'             enteras: con el párrafo completo, la propuesta quedaría fuera de la
+'             vista
+' Parámetros: oCambio As CCambioTexto — el aviso, ubicado
+'             sTexto As String — el texto donde está
+' Retorna   : String[] — [0] lo de antes, [1] lo de después, con «…» si se cortó
+' ============================================
+Private Function ContextoSentido(oCambio As CCambioTexto, sTexto As String) As String[]
+
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+  Dim iFin As Integer
+  Dim iCorte As Integer
+  Dim sAntes As String
+  Dim sDespues As String
+
+  iFin = oCambio.Inicio + oCambio.Largo
+  iDesde = m_ErroresSentido.InicioParrafo(sTexto, oCambio.Inicio)
+  iHasta = m_ErroresSentido.FinParrafo(sTexto, iFin)
+  sAntes = String.Mid(sTexto, iDesde + 1, oCambio.Inicio - iDesde)
+  sDespues = String.Mid(sTexto, iFin + 1, iHasta - iFin)
+  If String.Len(sAntes) > CONTEXTO_VISOR Then
+    sAntes = String.Right(sAntes, CONTEXTO_VISOR)
+    iCorte = InStr(sAntes, " ")
+    sAntes = "…" & Mid(sAntes, iCorte + 1)
+  Endif
+  If String.Len(sDespues) > CONTEXTO_VISOR Then
+    sDespues = String.Left(sDespues, CONTEXTO_VISOR)
+    iCorte = RInStr(sDespues, " ")
+    If iCorte > 0 Then sDespues = Left(sDespues, iCorte - 1)
+    sDespues &= "…"
+  Endif
+
+  Return [sAntes, sDespues]
+
+End
+
+' ============================================
+' Función   : ArmarInformeSentido
+' Propósito : La solapa «Informe» de «Errores de sentido»: cuántos avisos hay en
+'             cada grupo, lo decidido, lo que no se muestra y lo que no se revisó
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ArmarInformeSentido()
+
+  Dim oCambio As CCambioTexto
+  Dim aGrupos As Integer[] = [0, 0, 0, 0]
+  Dim aNombres As String[] = ["Palabras y concordancia", "Comas", "Para consultar, con (?): el modelo no está seguro o hay dos avisos en el mismo lugar", "Dentro de citas: solo se señalan, se cotejan con la fuente"]
+  Dim cEstado As New Collection
+  Dim sClave As String
+  Dim iFiltrados As Integer
+  Dim sHtml As String
+  Dim i As Integer
+
+  ' --- 1. LAS CUENTAS ---
+  For Each sClave In ["pendiente", "cambio", "aceptada", "a mano", "resuelta", "descartada"]
+    cEstado[sClave] = 0
+  Next
+  For Each oCambio In m_ErroresSentido.Cambios()
+    i = m_ErroresSentido.Grupo(oCambio) - 1
+    aGrupos[i] = aGrupos[i] + 1
+    If cEstado.Exist(oCambio.Estado) Then cEstado[oCambio.Estado] = cEstado[oCambio.Estado] + 1
+  Next
+
+  ' --- 2. SIN ENVIAR TODAVÍA: CÓMO SIGUE ---
+  sHtml = "<b>Errores de sentido</b> — " & Html$(File.Name($sArchivoBuscado)) & "<br>"
+  If m_ErroresSentido.Procedencia() = "" Then
+    sHtml &= "<br>El archivo está preparado y todavía no salió nada. Arriba dice qué sale, a dónde y a qué costo; «Ver salida» muestra el texto exacto.<br>" &
+      "<br>Conviene pasar antes «Ortografía», «Siglas» y «Ortotipografía»: el modelo no repite lo que ya está resuelto.<br>"
+    FMain.txaInformeIA.RichText = sHtml
+    Return
+  Endif
+
+  ' --- 3. LO QUE ENCONTRÓ Y LO DECIDIDO ---
+  sHtml &= Html$(m_ErroresSentido.Procedencia()) & "<br><br>"
+  If m_ErroresSentido.Cambios().Count = 0 And m_ErroresSentido.Partes().Count = 0 Then sHtml &= "Sin avisos.<br>"
+  For i = 0 To 3
+    If aGrupos[i] > 0 Then sHtml &= aNombres[i] & ": " & aGrupos[i] & "<br>"
+  Next
+  sHtml &= "<br>Aceptados: " & cEstado["aceptada"] & " · Corregidos a mano: " & (cEstado["a mano"] + cEstado["resuelta"]) & " · Descartados: " & cEstado["descartada"] & " · Sin decidir: " & (cEstado["pendiente"] + cEstado["cambio"]) & "<br>"
+  If m_ErroresSentido.Pendientes() > 0 Then sHtml &= "Lo que falta queda guardado en este equipo: se retoma con «Buscar».<br>"
+
+  ' --- 4. LO QUE NO SE REVISÓ Y LO QUE NO SE MUESTRA ---
+  If m_ErroresSentido.Partes().Count > 0 Then
+    sHtml &= "<br><b>Sin revisar</b>: líneas " & m_ErroresSentido.LineasSinRevisar() & ". «Enviar al modelo» manda solo eso.<br>"
+  Endif
+  If m_ErroresSentido.Filtrados().Count > 0 Then
+    sHtml &= "<br><b>No se muestran</b><br>"
+    For Each iFiltrados In m_ErroresSentido.Filtrados()
+      sHtml &= Html$(m_ErroresSentido.NombreFiltro(m_ErroresSentido.Filtrados().Key)) & ": " & iFiltrados & "<br>"
+    Next
+  Endif
+
+  ' --- 5. EL LÍMITE, DICHO SIEMPRE ---
+  sHtml &= "<br><i>El modelo no ve todos los errores y a veces se equivoca, también cuando no pone (?). La lectura sigue haciendo falta.</i>"
   FMain.txaInformeIA.RichText = sHtml
 
 End
