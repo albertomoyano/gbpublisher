@@ -1,0 +1,562 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_Ortotipografia
+' ------------------------------------------------------------------------------
+' LA TAREA «Ortotipografía» DE LA PESTAÑA «Asistente» (SC-129). PEDIDO DE
+' ALBERTO (29/12/2026): UN CONTROL CON LOS PUNTOS PRINCIPALES DE LA RAE Y DE
+' FundéuRAE.
+'
+' ES UNA TAREA MECÁNICA: LA LÓGICA ESTÁ EN engine/revisar_ortotipografia.pl
+' (SC-13), QUE NO ESCRIBE NADA. NUNCA PASA POR UN MODELO. LA LISTA DE LOS
+' CONTROLES Y DE LOS OCHO BLOQUES TAMBIÉN VIVE EN EL SCRIPT, QUE LA MANDA CON
+' CADA BÚSQUEDA: SUMAR UN CONTROL NO TOCA ESTE MÓDULO.
+' DECIDIDO POR ALBERTO (29/12/2026):
+'   1. EL INCISO VA CON -- (NORMA DE LA CASA; LA RAE USA LA RAYA)
+'   2. EN UNA CITA O UN TESTIMONIO, SOLO SIGNOS Y ESPACIOS, COMO DUDOSOS
+'   3. LAS COMILLAS DE UNA CITA EN BLOQUE SON USO DE LA CASA: NO SE AVISAN
+'   4. LA COHERENCIA DEL LIBRO ES SOLO UN INFORME
+'   5. SIN MODELO
+' LA MEMORIA DEL LIBRO ES ortotipografia.txt, EN LA RAÍZ DEL PROYECTO: LOS CASOS
+' DESCARTADOS («control: texto») Y LOS CONTROLES APAGADOS («@control»)
+' ==============================================================================
+
+Private Const SCRIPT As String = "revisar_ortotipografia.pl"
+' LA MEMORIA DEL LIBRO, EN LA RAÍZ DEL PROYECTO
+Public Const ARCHIVO_MEMORIA As String = "ortotipografia.txt"
+
+' --- LA ÚLTIMA BÚSQUEDA ---
+Private $aCambios As New CCambioTexto[]
+' LOS CASOS QUE NO SE MUESTRAN, POR MOTIVO: CANTIDAD
+Private $cFiltrados As New Collection
+' EL INFORME DEL LIBRO: «título<TAB>detalle»
+Private $aCoherencia As New String[]
+Private $sUltimoError As String
+
+' --- LO QUE EL SCRIPT DICE DE SÍ MISMO ---
+' LOS BLOQUES, EN ORDEN: NOMBRE Y LO QUE QUEDA PARA LA LECTURA
+Private $aBloques As New String[]
+Private $aLectura As New String[]
+' LOS CONTROLES, EN ORDEN, CON SU BLOQUE (DESDE 1), SU NOMBRE Y SI ESTÁN APAGADOS
+Private $aControles As New String[]
+Private $cBloque As New Collection
+Private $cNombre As New Collection
+Private $cCorto As New Collection
+Private $aApagados As New String[]
+
+' ============================================
+' Función   : UltimoError
+' Propósito : El motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — el motivo; vacío si no hubo error
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Cambios
+' Propósito : Los casos de la última búsqueda, uno por fila de la grilla
+' Parámetros: ninguno
+' Retorna   : CCambioTexto[] — por bloque, por control y en el orden del
+'             texto
+' ============================================
+Public Function Cambios() As CCambioTexto[]
+
+  Return $aCambios
+
+End
+
+' ============================================
+' Función   : Filtrados
+' Propósito : Los casos que no se muestran, por motivo
+' Parámetros: ninguno
+' Retorna   : Collection — motivo -> cantidad
+' ============================================
+Public Function Filtrados() As Collection
+
+  Return $cFiltrados
+
+End
+
+' ============================================
+' Función   : Coherencia
+' Propósito : Lo que el libro escribe de más de una manera
+' Parámetros: ninguno
+' Retorna   : String[] — «título<TAB>detalle»
+' ============================================
+Public Function Coherencia() As String[]
+
+  Return $aCoherencia
+
+End
+
+' ============================================
+' Función   : Bloques
+' Propósito : Los ocho bloques de la corrección
+' Parámetros: ninguno
+' Retorna   : String[] — los nombres; el bloque 1 está en el índice 0
+' ============================================
+Public Function Bloques() As String[]
+
+  Return $aBloques
+
+End
+
+' ============================================
+' Función   : Lectura
+' Propósito : Lo que ningún control mira en cada bloque: queda para la persona
+' Parámetros: ninguno
+' Retorna   : String[] — uno por bloque, en el mismo orden que Bloques
+' ============================================
+Public Function Lectura() As String[]
+
+  Return $aLectura
+
+End
+
+' ============================================
+' Función   : Controles
+' Propósito : Las claves de los controles, en el orden de la grilla
+' Parámetros: ninguno
+' Retorna   : String[] — las claves del script
+' ============================================
+Public Function Controles() As String[]
+
+  Return $aControles
+
+End
+
+' ============================================
+' Función   : Apagados
+' Propósito : Los controles que no se revisan en este libro
+' Parámetros: ninguno
+' Retorna   : String[] — las claves
+' ============================================
+Public Function Apagados() As String[]
+
+  Return $aApagados
+
+End
+
+' ============================================
+' Función   : BloqueDe
+' Propósito : El bloque de un control
+' Parámetros: sControl As String — la clave del script
+' Retorna   : Integer — el número del bloque, desde 1; 0 si no se conoce
+' ============================================
+Public Function BloqueDe(sControl As String) As Integer
+
+  If Not $cBloque.Exist(sControl) Then Return 0
+  Return $cBloque[sControl]
+
+End
+
+' ============================================
+' Función   : NombreControl
+' Propósito : Un control dicho para la persona, entero
+' Parámetros: sControl As String — la clave del script
+' Retorna   : String — el nombre en el menú y en el informe
+' ============================================
+Public Function NombreControl(sControl As String) As String
+
+  If Not $cNombre.Exist(sControl) Then Return sControl
+  Return $cNombre[sControl]
+
+End
+
+' ============================================
+' Función   : NombreConBloque
+' Propósito : Un control con su bloque adelante, en corto: es lo que agrupa la
+'             grilla, y tiene que entrar en la columna «Tipo»
+' Parámetros: sControl As String — la clave del script
+' Retorna   : String — «Puntuación: falta espacio»
+' ============================================
+Public Function NombreConBloque(sControl As String) As String
+
+  Dim iBloque As Integer
+
+  iBloque = BloqueDe(sControl)
+  If iBloque < 1 Or iBloque > $aBloques.Count Or Not $cCorto.Exist(sControl) Then Return NombreControl(sControl)
+
+  Return $aBloques[iBloque - 1] & ": " & $cCorto[sControl]
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida la última búsqueda (otro archivo, otro proyecto). La
+'             memoria del libro no se toca: es un archivo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  $aCambios.Clear()
+  $cFiltrados.Clear()
+  $aCoherencia.Clear()
+  $aBloques.Clear()
+  $aLectura.Clear()
+  $aControles.Clear()
+  $cBloque.Clear()
+  $cNombre.Clear()
+  $cCorto.Clear()
+  $aApagados.Clear()
+
+End
+
+' ============================================
+' Función   : RutaMemoria
+' Propósito : El archivo con lo descartado y lo apagado en el proyecto abierto
+' Parámetros: ninguno
+' Retorna   : String — la ruta; el archivo puede no existir todavía
+' ============================================
+Private Function RutaMemoria() As String
+
+  Return m_InicioCierre.RutaProyectoEnCurso &/ ARCHIVO_MEMORIA
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Corre el script sobre el texto del editor y deja los casos, la
+'             lista de controles y el informe del libro
+' Parámetros: sTexto As String — el texto del editor, tal como está
+'             sIdioma As String — el idioma de la pieza abierta
+' Retorna   : Boolean — True si el script corrió; si no, el motivo en
+'             UltimoError
+' ============================================
+Public Function Buscar(sTexto As String, sIdioma As String) As Boolean
+
+  Dim sArchivo As String
+  Dim sErrores As String
+  Dim aArgumentos As String[]
+  Dim sSalida As String
+  Dim sDetalle As String
+  Dim iCodigo As Integer
+  Dim oCambio As CCambioTexto
+
+  ' --- 1. INICIALIZACIÓN Y VALIDACIÓN ---
+  $sUltimoError = ""
+  Limpiar()
+  ' EN MODO PARCIAL NO HAY CARPETA DEL PROYECTO (SC-06), Y SIN ELLA NO HAY
+  ' DÓNDE GUARDAR LO DESCARTADO
+  If m_InicioCierre.IdProyectoEnCurso <= 0 Or If m_InicioCierre.RutaProyectoEnCurso = "" Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El editor está vacío."
+    Return False
+  Endif
+  ' LAS REGLAS SON LAS DEL ESPAÑOL: EN OTRO IDIOMA CAMBIAN HASTA LAS COMILLAS
+  If sIdioma <> "" And If Left(sIdioma, 2) <> "es" Then
+    $sUltimoError = "Esta pieza está en otro idioma («" & sIdioma & "»): los controles son los del español."
+    Return False
+  Endif
+
+  ' --- 2. EL TEXTO DEL EDITOR, CON LO NO GUARDADO (LAS POSICIONES SON LAS
+  ' DEL EDITOR) ---
+  sArchivo = Temp$("ortotipografia-texto") & ".md"
+  sErrores = Temp$("ortotipografia-errores") & ".txt"
+  Try File.Save(sArchivo, sTexto)
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  ' --- 3. EL SCRIPT; LOS DEMÁS .md DEL LIBRO, SOLO PARA EL INFORME ---
+  ' EL MOTIVO DE UN FALLO SALE POR stderr, Y Exec … To NO LO CAPTURA (GV-20):
+  ' SE DESVÍA A UN ARCHIVO CON EL PATRÓN DE PARÁMETROS POSICIONALES (GV-06),
+  ' SIN ARMAR NUNCA LA LÍNEA CON LAS RUTAS (SC-05). -CSA: TODO EN UTF-8
+  aArgumentos = ["sh", "-c", "e=\"$1\"; shift; exec \"$@\" 2>\"$e\"", "sh", sErrores,
+    "perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT, sArchivo,
+    "--memoria", RutaMemoria(), "--abierto", FMain.sRutaArchivoAbierto]
+  aArgumentos.Insert(m_VincularCitas.OtrosArchivos())
+  Try Exec aArgumentos To sSalida
+  If Error Then
+    $sUltimoError = "No se pudo lanzar " & SCRIPT & ": " & Error.Text
+    Return False
+  Endif
+  iCodigo = Process.LastValue
+  Try sDetalle = Trim(File.Load(sErrores))
+  Try Kill sArchivo
+  Try Kill sErrores
+  If iCodigo <> 0 Then
+    ' EL SCRIPT ESCRIBE EL MOTIVO EN LENGUAJE DE OFICIO; SIN ÉL, EL CÓDIGO
+    $sUltimoError = If(sDetalle <> "", sDetalle, SCRIPT & " terminó con el código " & iCodigo & ".")
+    Return False
+  Endif
+
+  ' --- 4. LECTURA DE LA SALIDA; EL ANCLA ES EL TEXTO REAL DEL EDITOR ---
+  ' EL SCRIPT CUENTA EN CARACTERES, COMO String.Mid (RC-GM-21)
+  LeerSalida(sSalida)
+  For Each oCambio In $aCambios
+    oCambio.Texto = String.Mid(sTexto, oCambio.Inicio + 1, oCambio.Largo)
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerSalida
+' Propósito : Lee los registros B, K, C, Z y H del script
+' Parámetros: sSalida As String — lo que escribió el script
+' Retorna   : nada
+' ============================================
+Private Sub LeerSalida(sSalida As String)
+
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim oCambio As CCambioTexto
+
+  For Each sLinea In Split(sSalida, "\n", "", True)
+    aCampos = Split(sLinea, "\t", "", False, True)
+    Select Case aCampos[0]
+      ' UN BLOQUE: B numero nombre queda_para_la_lectura
+      Case "B"
+        If aCampos.Count < 4 Then Continue
+        $aBloques.Add(aCampos[2])
+        $aLectura.Add(aCampos[3])
+      ' UN CONTROL: K clave bloque nombre activo nombre_corto
+      Case "K"
+        If aCampos.Count < 6 Then Continue
+        $aControles.Add(aCampos[1])
+        $cBloque[aCampos[1]] = CInt(aCampos[2])
+        $cNombre[aCampos[1]] = aCampos[3]
+        $cCorto[aCampos[1]] = aCampos[5]
+        If aCampos[4] = "0" Then $aApagados.Add(aCampos[1])
+      ' UN CASO: C inicio largo parrafo_inicio parrafo_largo control tipo
+      ' propuesta motivo sugerencias memoria
+      Case "C"
+        If aCampos.Count < 11 Then Continue
+        oCambio = New CCambioTexto
+        oCambio.Inicio = CInt(aCampos[1])
+        oCambio.Largo = CInt(aCampos[2])
+        oCambio.ParrafoInicio = CInt(aCampos[3])
+        oCambio.ParrafoLargo = CInt(aCampos[4])
+        oCambio.Norma = aCampos[5]
+        oCambio.Tipo = aCampos[6]
+        oCambio.Propuesta = aCampos[7]
+        oCambio.Motivo = aCampos[8]
+        oCambio.Sugerencias = Split(aCampos[9], "|", "", True)
+        oCambio.Recordar = aCampos[10]
+        $aCambios.Add(oCambio)
+      ' LO QUE NO SE MUESTRA: Z motivo cantidad
+      Case "Z"
+        If aCampos.Count < 3 Then Continue
+        $cFiltrados[aCampos[1]] = CInt(aCampos[2])
+      ' EL LIBRO: H titulo detalle
+      Case "H"
+        If aCampos.Count < 3 Then Continue
+        $aCoherencia.Add(aCampos[1] & "\t" & aCampos[2])
+    End Select
+  Next
+
+End
+
+' ============================================
+' Función   : UbicarAncla
+' Propósito : Dónde está ahora el texto del caso. Usa la búsqueda de
+'             m_EspacioFijo y, si el texto empieza o termina con una letra,
+'             pide que sea una palabra entera: «etc» no puede caer en
+'             «etcétera»
+' Parámetros: oCambio As CCambioTexto — el caso
+'             sTexto As String — el texto del editor ahora
+' Retorna   : Integer — la posición desde 0; -1 si no está o es ambigua
+' ============================================
+Public Function UbicarAncla(oCambio As CCambioTexto, sTexto As String) As Integer
+
+  Dim iPos As Integer
+
+  iPos = m_EspacioFijo.UbicarAncla(oCambio, sTexto)
+  ' SIN MOVERSE, EL TEXTO ES EL QUE ELIGIÓ EL SCRIPT: NO HAY NADA QUE DUDAR
+  If iPos < 0 Or If iPos = oCambio.Inicio Then Return iPos
+  If EsLetraEn(sTexto, iPos + 1) And If EsLetraEn(sTexto, iPos) Then Return -1
+  If EsLetraEn(sTexto, iPos + oCambio.Largo) And If EsLetraEn(sTexto, iPos + oCambio.Largo + 1) Then Return -1
+
+  Return iPos
+
+End
+
+' ============================================
+' Función   : EsLetraEn
+' Propósito : Si en una posición del texto hay una letra
+' Parámetros: sTexto As String — el texto
+'             iPos As Integer — la posición, desde 1; 0 o más allá del final
+'             no es una letra
+' Retorna   : Boolean — True si es una letra
+' ============================================
+Private Function EsLetraEn(sTexto As String, iPos As Integer) As Boolean
+
+  Dim sCaracter As String
+
+  If iPos < 1 Then Return False
+  sCaracter = String.Mid(sTexto, iPos, 1)
+  If sCaracter = "" Then Return False
+
+  Return m_FuncionesGenericas.EsLetra(String.Code(sCaracter))
+
+End
+
+' ============================================
+' Función   : Descartar
+' Propósito : La persona dice que está bien así: se anota en la memoria del
+'             libro y se descartan todos los casos iguales a la vista
+' Parámetros: oCambio As CCambioTexto — el caso
+' Retorna   : Boolean — True si quedó anotado
+' ============================================
+Public Function Descartar(oCambio As CCambioTexto) As Boolean
+
+  If Not EscribirMemoria(oCambio.Recordar, True) Then Return False
+  CambiarEstado(oCambio.Recordar, "pendiente", "descartada")
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Recuperar
+' Propósito : Deshace un descarte: sale de la memoria del libro y los casos
+'             vuelven a quedar pendientes
+' Parámetros: oCambio As CCambioTexto — un caso descartado
+' Retorna   : Boolean — True si se quitó
+' ============================================
+Public Function Recuperar(oCambio As CCambioTexto) As Boolean
+
+  If Not EscribirMemoria(oCambio.Recordar, False) Then Return False
+  CambiarEstado(oCambio.Recordar, "descartada", "pendiente")
+
+  Return True
+
+End
+
+' ============================================
+' Función   : CambiarEstado
+' Propósito : Pasa de un estado a otro todos los casos con el mismo recuerdo
+' Parámetros: sRecordar As String — «control: texto»
+'             sDe As String — el estado que tienen que tener
+'             sA As String — el estado que toman
+' Retorna   : nada
+' ============================================
+Private Sub CambiarEstado(sRecordar As String, sDe As String, sA As String)
+
+  Dim oCambio As CCambioTexto
+
+  For Each oCambio In $aCambios
+    If oCambio.Recordar = sRecordar And If oCambio.Estado = sDe Then oCambio.Estado = sA
+  Next
+
+End
+
+' ============================================
+' Función   : Apagar
+' Propósito : El control no se revisa más en este libro: se anota en la
+'             memoria y sus casos pendientes salen de la lista
+' Parámetros: sControl As String — la clave del control
+' Retorna   : Boolean — True si quedó anotado; si no, el motivo en UltimoError
+' ============================================
+Public Function Apagar(sControl As String) As Boolean
+
+  Dim i As Integer
+
+  ' --- 1. LA MEMORIA DEL LIBRO ---
+  If Not EscribirMemoria("@" & sControl, True) Then Return False
+  If $aApagados.Find(sControl) < 0 Then $aApagados.Add(sControl)
+
+  ' --- 2. SUS CASOS, DE ATRÁS PARA ADELANTE; LO YA DECIDIDO QUEDA A LA VISTA ---
+  For i = $aCambios.Max DownTo 0
+    If $aCambios[i].Norma = sControl And If $aCambios[i].Estado = "pendiente" Then $aCambios.Remove(i)
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Encender
+' Propósito : El control se vuelve a revisar en este libro, desde la próxima
+'             búsqueda
+' Parámetros: sControl As String — la clave del control
+' Retorna   : Boolean — True si se quitó; si no, el motivo en UltimoError
+' ============================================
+Public Function Encender(sControl As String) As Boolean
+
+  Dim iPos As Integer
+
+  If Not EscribirMemoria("@" & sControl, False) Then Return False
+  iPos = $aApagados.Find(sControl)
+  If iPos >= 0 Then $aApagados.Remove(iPos)
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EscribirMemoria
+' Propósito : Agrega o quita una línea de ortotipografia.txt. Se lee de nuevo cada
+'             vez: pudo llegar otra versión con git. Las líneas van ordenadas,
+'             para que dos equipos que agregan casos choquen lo menos
+'             posible
+' Parámetros: sLinea As String — «control: texto», o «@control»
+'             bAgregar As Boolean — True agrega, False quita
+' Retorna   : Boolean — True si se escribió; si no, el motivo en UltimoError
+' ============================================
+Private Function EscribirMemoria(sLinea As String, bAgregar As Boolean) As Boolean
+
+  Dim aLineas As New String[]
+  Dim sContenido As String
+  Dim sLeida As String
+
+  ' --- 1. LO QUE HAY AHORA, SIN EL ENCABEZADO ---
+  $sUltimoError = ""
+  If Exist(RutaMemoria()) Then
+    Try sContenido = File.Load(RutaMemoria())
+    If Error Then
+      $sUltimoError = "No se pudo leer " & ARCHIVO_MEMORIA & ": " & Error.Text
+      Return False
+    Endif
+  Endif
+  For Each sLeida In Split(sContenido, "\n", "", True)
+    sLeida = Trim(sLeida)
+    If sLeida = "" Or If Left(sLeida, 1) = "#" Or If sLeida = sLinea Then Continue
+    aLineas.Add(sLeida)
+  Next
+
+  ' --- 2. EL CAMBIO, EN ORDEN ---
+  If bAgregar Then aLineas.Add(sLinea)
+  aLineas.Sort()
+
+  ' --- 3. ARCHIVO, CON SU EXPLICACIÓN PARA QUIEN LO ABRA ---
+  Try File.Save(RutaMemoria(), "# Ortotipografía: lo que en este libro está bien así.\n" &
+    "# Lo escribe gbpublisher con «Descartar» y «Corregir» («Asistente», tarea «Ortotipografía»).\n" &
+    "# Un caso por línea; una línea con @ apaga un control entero. Para que se vuelva a avisar, borrá la línea.\n" & If(aLineas.Count = 0, "", aLineas.Join("\n") & "\n"))
+  If Error Then
+    $sUltimoError = "No se pudo escribir " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : NombreFiltro
+' Propósito : Un motivo de filtrado dicho para la persona
+' Parámetros: sMotivo As String — el nombre del script
+' Retorna   : String — el nombre en el informe
+' ============================================
+Public Function NombreFiltro(sMotivo As String) As String
+
+  Select Case sMotivo
+    Case "memoria"
+      Return "Ya descartados en este libro (" & ARCHIVO_MEMORIA & ")"
+    Case "encimados"
+      Return "Encimados con otro caso del mismo lugar: salen al buscar de nuevo, después de resolverlo"
+  End Select
+  Return sMotivo
+
+End

@@ -41,6 +41,12 @@
 ' DEMÁS DEL ARCHIVO, QUE SE IMPRIMEN IGUAL QUE ANTES (DECIDIDO POR ALBERTO: ES
 ' LA ÚNICA EXCEPCIÓN A «DE A UNA»). «Descartar» VALE PARA TODO EL LIBRO Y
 ' «Corregir» ELIGE LA ENTRADA DEL CATÁLOGO O LA DA DE ALTA
+'
+' QUINTA TAREA (29/12/2026): «Ortotipografía», CON SU LÓGICA EN
+' m_Ortotipografia. TAMBIÉN MECÁNICA. LA GRILLA VIENE AGRUPADA POR LOS OCHO
+' BLOQUES DE LA CORRECCIÓN; «Descartar» VALE PARA TODO EL LIBRO, Y «Corregir»
+' SUMA A LAS SUGERENCIAS APAGAR UN CONTROL ENTERO EN EL LIBRO, O VOLVER A
+' ENCENDERLO. EL INFORME DICE, BLOQUE POR BLOQUE, LO QUE QUEDA PARA LA LECTURA
 ' ==============================================================================
 
 ' LAS TAREAS, EN EL ORDEN DE cmbTareaIA
@@ -48,6 +54,7 @@ Private Const TAREA_VINCULAR As Integer = 0
 Private Const TAREA_ESPACIO As Integer = 1
 Private Const TAREA_ORTOGRAFIA As Integer = 2
 Private Const TAREA_SIGLAS As Integer = 3
+Private Const TAREA_ORTOTIPOGRAFIA As Integer = 4
 ' LA TAREA DE LOS RESULTADOS QUE ESTÁN A LA VISTA
 Private $iTarea As Integer
 
@@ -93,7 +100,7 @@ Private $sArchivoBuscado As String
 ' --- «Corregir»: EL MENÚ Y LA LLAMADA A LA QUE SE APLICA ---
 Private $hMenuCorregir As Menu
 Private $oCorrigiendo As CLlamadaCita
-' EL MISMO MENÚ EN «Ortografía» Y EN «Siglas»: LA FILA A LA QUE SE APLICA
+' EL MISMO MENÚ EN «Ortografía», «Siglas» Y «Ortotipografía»: LA FILA A LA QUE SE APLICA
 Private $oCorrigiendoAviso As CCambioTexto
 
 ' ============================================
@@ -114,7 +121,7 @@ Public Sub InicializarTab()
   ' LA GRILLA SE ARMA ANTES: ELEGIR LA TAREA PUEDE DISPARAR cmbTareaIA_Click,
   ' Y Reiniciar LES PONE TÍTULO A LAS COLUMNAS
   DisenarGrid()
-  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas"]
+  FMain.cmbTareaIA.List = ["Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía"]
   FMain.cmbTareaIA.Index = TAREA_VINCULAR
   FMain.cmbAlcanceIA.List = ["Archivo abierto"]
   FMain.cmbAlcanceIA.Index = 0
@@ -187,6 +194,8 @@ End
 ' ============================================
 Private Sub Reiniciar()
 
+  Dim iAnchoTexto As Integer
+
   ' --- 1. LA TAREA ELEGIDA ES LA DE LOS RESULTADOS QUE VENGAN ---
   $iTarea = FMain.cmbTareaIA.Index
   If $iTarea < 0 Then $iTarea = TAREA_VINCULAR
@@ -196,6 +205,7 @@ Private Sub Reiniciar()
   m_EspacioFijo.Limpiar()
   m_Ortografia.Limpiar()
   m_MarcarSiglas.Limpiar()
+  m_Ortotipografia.Limpiar()
   $oCorrigiendo = Null
   $oCorrigiendoAviso = Null
   FMain.gvPropuestasIA.Rows.Count = 0
@@ -220,6 +230,11 @@ Private Sub Reiniciar()
     FMain.lblEstadoIA.Text = "Busca las siglas escritas a mano y propone la marca que pone F2 (SC-78)"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
+  Else If $iTarea = TAREA_ORTOTIPOGRAFIA Then
+    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+    FMain.lblEstadoIA.Text = "Signos, espacios, comillas, cifras y mayúsculas, según la RAE, FundéuRAE y las normas de la casa"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
   Else
     FMain.txaSalidaIA.Text = " Sale: nada. «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
     FMain.lblEstadoIA.Text = "Busca las llamadas escritas a mano («Thompson (1963)») y propone vincularlas con la bibliografía del proyecto"
@@ -227,7 +242,8 @@ Private Sub Reiniciar()
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Llamada"
   Endif
 
-  ' EN «Ortografía» Y EN «Siglas», EL BOTÓN DICE LO QUE HACE: VALE PARA TODO EL LIBRO
+  iAnchoTexto = 300
+  ' EN LAS QUE RECUERDAN LO DESCARTADO, EL BOTÓN DICE LO QUE HACE: VALE PARA TODO EL LIBRO
   If $iTarea = TAREA_ORTOGRAFIA Then
     FMain.btnRechazarIA.Text = "Descartar"
     FMain.btnRechazarIA.ToolTip = "Está bien escrito: no avisarlo más en este libro. En una fila descartada, lo deshace"
@@ -236,11 +252,19 @@ Private Sub Reiniciar()
     FMain.btnRechazarIA.Text = "Descartar"
     FMain.btnRechazarIA.ToolTip = "Esta sigla va sin marca en todo el libro: no se propone más. En una fila descartada, lo deshace"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 130
+  Else If $iTarea = TAREA_ORTOTIPOGRAFIA Then
+    FMain.btnRechazarIA.Text = "Descartar"
+    FMain.btnRechazarIA.ToolTip = "Está bien así: no avisarlo más en este libro. En una fila descartada, lo deshace"
+    ' EL BLOQUE Y EL CONTROL: «Puntuación: raya sin cerrar (?)». LOS TRAMOS SON
+    ' CORTOS: EL LUGAR SALE DE «Texto», PARA QUE «Propuesta» SIGA A LA VISTA
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 215
+    iAnchoTexto = 190
   Else
     FMain.btnRechazarIA.Text = "Rechazar"
     FMain.btnRechazarIA.ToolTip = "Descartar este cambio: el texto queda como está"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 80
   Endif
+  FMain.gvPropuestasIA.Columns[COL_TEXTO].Width = iAnchoTexto
 
   ' --- 4. BOTONES EN SU ESTADO INICIAL ---
   FMain.btnAceptarNormaIA.Enabled = False
@@ -491,6 +515,13 @@ Private Sub Buscar()
       FMain.lblEstadoIA.Text = m_MarcarSiglas.UltimoError()
       Return
     Endif
+  Else If $iTarea = TAREA_ORTOTIPOGRAFIA Then
+    FMain.lblEstadoIA.Text = "Revisando la ortotipografía…"
+    If Not m_Ortotipografia.Buscar(m_EditorPrincipal.Texto(), m_Cuadros.IdiomaPiezaEnCurso()) Then
+      m_Sonido.sonar("Warning")
+      FMain.lblEstadoIA.Text = m_Ortotipografia.UltimoError()
+      Return
+    Endif
   Else
     FMain.lblEstadoIA.Text = "Buscando llamadas…"
     If Not m_VincularCitas.Buscar(m_EditorPrincipal.Texto()) Then
@@ -517,7 +548,7 @@ Private Sub Buscar()
   Select Case $iTarea
     Case TAREA_ESPACIO
       sQue = " cambio(s)"
-    Case TAREA_ORTOGRAFIA
+    Case TAREA_ORTOGRAFIA, TAREA_ORTOTIPOGRAFIA
       sQue = " aviso(s)"
     Case TAREA_SIGLAS
       sQue = " aparición(es) de siglas"
@@ -1051,7 +1082,7 @@ Public Sub Rechazar()
     DecidirCambio(False)
     Return
   Endif
-  If $iTarea = TAREA_ORTOGRAFIA Then
+  If $iTarea = TAREA_ORTOGRAFIA Or $iTarea = TAREA_ORTOTIPOGRAFIA Then
     DescartarAviso()
     Return
   Endif
@@ -1137,6 +1168,10 @@ Public Sub Corregir()
   Endif
   If $iTarea = TAREA_SIGLAS Then
     CorregirSigla()
+    Return
+  Endif
+  If $iTarea = TAREA_ORTOTIPOGRAFIA Then
+    CorregirOrtotipografia()
     Return
   Endif
 
@@ -1246,6 +1281,10 @@ Private Sub ArmarInforme()
     ArmarInformeSiglas()
     Return
   Endif
+  If $iTarea = TAREA_ORTOTIPOGRAFIA Then
+    ArmarInformeOrtotipografia()
+    Return
+  Endif
 
   ' --- 1. LAS CUENTAS ---
   For Each sOrigen In ["script", "modelo", "persona", "a decidir", "aceptada", "rechazada", "consulta"]
@@ -1315,11 +1354,11 @@ End
 ' Propósito : Si los resultados a la vista son de una tarea mecánica: cambios
 '             (CCambioTexto) que no pasan nunca por el modelo
 ' Parámetros: ninguno
-' Retorna   : Boolean — True en «Espacio fijo», «Ortografía» y «Siglas»
+' Retorna   : Boolean — True en todas menos «Vincular citas»
 ' ============================================
 Private Function EsMecanica() As Boolean
 
-  Return $iTarea = TAREA_ESPACIO Or $iTarea = TAREA_ORTOGRAFIA Or $iTarea = TAREA_SIGLAS
+  Return $iTarea = TAREA_ESPACIO Or $iTarea = TAREA_ORTOGRAFIA Or $iTarea = TAREA_SIGLAS Or $iTarea = TAREA_ORTOTIPOGRAFIA
 
 End
 
@@ -1333,6 +1372,7 @@ Private Function CambiosDeTarea() As CCambioTexto[]
 
   If $iTarea = TAREA_ORTOGRAFIA Then Return m_Ortografia.Cambios()
   If $iTarea = TAREA_SIGLAS Then Return m_MarcarSiglas.Cambios()
+  If $iTarea = TAREA_ORTOTIPOGRAFIA Then Return m_Ortotipografia.Cambios()
   Return m_EspacioFijo.Cambios()
 
 End
@@ -1347,6 +1387,7 @@ Private Function UbicarCambio(oCambio As CCambioTexto) As Integer
 
   If $iTarea = TAREA_ORTOGRAFIA Then Return m_Ortografia.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
   If $iTarea = TAREA_SIGLAS Then Return m_MarcarSiglas.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
+  If $iTarea = TAREA_ORTOTIPOGRAFIA Then Return m_Ortotipografia.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
   Return m_EspacioFijo.UbicarAncla(oCambio, m_EditorPrincipal.Texto())
 
 End
@@ -1385,6 +1426,9 @@ Private Sub PintarCambio(iFila As Integer)
   ' EN «Ortografía», LA CLASE DEL AVISO; «(?)» SI ES DUDOSO
   If $iTarea = TAREA_ORTOGRAFIA Then
     FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = oCambio.Norma & If(oCambio.Tipo = "segura", "", " (?)")
+  Else If $iTarea = TAREA_ORTOTIPOGRAFIA Then
+    ' EN «Ortotipografía», EL BLOQUE ADELANTE: LAS FILAS VIENEN EN ESE ORDEN
+    FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = m_Ortotipografia.NombreConBloque(oCambio.Norma) & If(oCambio.Tipo = "segura", "", " (?)")
   Else If $iTarea = TAREA_SIGLAS Then
     ' EN «Siglas», QUÉ LUGAR OCUPA: SOLO «primer uso» CAMBIA LO IMPRESO
     sTipo = "sigue"
@@ -1525,7 +1569,7 @@ Private Sub DecidirCambio(bAceptar As Boolean)
   If Not MismoArchivo() Then Return
   ' EN «Ortografía» PUEDE NO HABER UNA PROPUESTA CONFIABLE
   If oCambio.Propuesta = "" Then
-    FMain.lblEstadoIA.Text = If(oCambio.Tipo = "marcado", "Tiene marcado adentro: corregila a mano en el editor.", "Sin propuesta: usá «Corregir», o «Descartar» si está bien.")
+    FMain.lblEstadoIA.Text = If(oCambio.Tipo = "marcado", AvisoAMano(), "Sin propuesta: usá «Corregir», o «Descartar» si está bien.")
     Return
   Endif
 
@@ -1654,8 +1698,8 @@ End
 
 ' ============================================
 ' Función   : DescartarAviso
-' Propósito : «Descartar» en «Ortografía»: está bien escrito y no se avisa más
-'             en el libro. En una fila ya descartada, lo deshace
+' Propósito : «Descartar» en «Ortografía» y en «Ortotipografía»: está bien y
+'             no se avisa más en el libro. En una fila ya descartada, lo deshace
 ' Parámetros: ninguno
 ' Retorna   : nada
 ' ============================================
@@ -1664,6 +1708,7 @@ Private Sub DescartarAviso()
   Dim oAviso As CCambioTexto
   Dim bRecuperar As Boolean
   Dim bHecho As Boolean
+  Dim sFallo As String
 
   ' --- 1. EL AVISO: PENDIENTE O DESCARTADO ---
   oAviso = AvisoElegido()
@@ -1671,15 +1716,23 @@ Private Sub DescartarAviso()
   bRecuperar = (oAviso.Estado = "descartada")
   If Not bRecuperar And If oAviso.Estado <> "pendiente" Then Return
 
-  ' --- 2. LA MEMORIA DEL LIBRO (ortografia.txt) ---
-  If bRecuperar Then
+  ' --- 2. LA MEMORIA DEL LIBRO (ortografia.txt U ortotipografia.txt) ---
+  If $iTarea = TAREA_ORTOTIPOGRAFIA Then
+    If bRecuperar Then
+      bHecho = m_Ortotipografia.Recuperar(oAviso)
+    Else
+      bHecho = m_Ortotipografia.Descartar(oAviso)
+    Endif
+    sFallo = m_Ortotipografia.UltimoError()
+  Else If bRecuperar Then
     bHecho = m_Ortografia.Recuperar(oAviso)
   Else
     bHecho = m_Ortografia.Descartar(oAviso)
   Endif
   If Not bHecho Then
+    If $iTarea = TAREA_ORTOGRAFIA Then sFallo = m_Ortografia.UltimoError()
     m_Sonido.sonar("Error")
-    FMain.lblEstadoIA.Text = m_Ortografia.UltimoError()
+    FMain.lblEstadoIA.Text = sFallo
     Return
   Endif
 
@@ -1750,7 +1803,7 @@ Public Sub mnuSugerenciaIA_Click()
   If Not $oCorrigiendoAviso Then Return
   sNueva = Last.Tag
   If sNueva = "" Then
-    sNueva = Trim(InputBox("Cómo tiene que quedar:", "Ortografía", $oCorrigiendoAviso.Texto))
+    sNueva = Trim(InputBox("Cómo tiene que quedar:", FMain.cmbTareaIA.Text, $oCorrigiendoAviso.Texto))
     ' CANCELAR, O DEJARLA IGUAL, NO CAMBIA NADA
     If sNueva = "" Or If sNueva = $oCorrigiendoAviso.Texto Then Return
   Endif
@@ -1770,7 +1823,7 @@ Private Sub ElegirSugerencia(oAviso As CCambioTexto, sNueva As String)
   Dim iFila As Integer
 
   oAviso.Propuesta = sNueva
-  iFila = m_Ortografia.Cambios().Find(oAviso)
+  iFila = CambiosDeTarea().Find(oAviso)
   If iFila < 0 Then Return
   PintarFila(iFila)
   MostrarPropuesta(iFila)
@@ -1830,6 +1883,213 @@ Private Sub ArmarInformeOrtografia()
 
   ' --- 4. EL LÍMITE, DICHO: UN INFORME LIMPIO NO ES UN TEXTO SIN ERRORES ---
   sHtml &= "<br><i>Un corrector no ve una palabra que existe pero no va ahí («límites habitaciones»). La lectura sigue haciendo falta.</i>"
+  FMain.txaInformeIA.RichText = sHtml
+
+End
+
+' ============================================
+' Función   : AvisoAMano
+' Propósito : Por qué una fila «marcado» no se escribe desde la grilla: cada
+'             tarea la usa para otra cosa
+' Parámetros: ninguno
+' Retorna   : String — el aviso para el pie
+' ============================================
+Private Function AvisoAMano() As String
+
+  If $iTarea = TAREA_ORTOTIPOGRAFIA Then Return "Dónde va el signo se decide leyendo: corregilo a mano en el editor, o «Descartar» si está bien."
+  Return "Tiene marcado adentro: corregila a mano en el editor."
+
+End
+
+' ============================================
+' Función   : CorregirOrtotipografia
+' Propósito : «Corregir» en «Ortotipografía»: las otras formas del caso,
+'             «Escribir otra…», apagar su control en este libro y volver a
+'             encender los apagados
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CorregirOrtotipografia()
+
+  Dim oCaso As CCambioTexto
+  Dim iFila As Integer
+  Dim hOpcion As Menu
+  Dim sSugerencia As String
+  Dim sControl As String
+
+  ' --- 1. SIN FILA TAMBIÉN SE ABRE: CON TODO APAGADO NO HAY FILAS, Y HAY QUE
+  ' PODER ENCENDER ---
+  iFila = FMain.gvPropuestasIA.Row
+  If iFila >= 0 And If iFila < CambiosDeTarea().Count Then oCaso = CambiosDeTarea()[iFila]
+  If Not oCaso And If m_Ortotipografia.Apagados().Count = 0 Then
+    FMain.lblEstadoIA.Text = "Elegí una fila de la lista."
+    Return
+  Endif
+  If $hMenuCorregir Then $hMenuCorregir.Delete()
+  $hMenuCorregir = New Menu(FMain, True)
+  $oCorrigiendoAviso = oCaso
+
+  ' --- 2. LAS FORMAS DEL CASO, SI SIGUE PENDIENTE Y SE PUEDE REEMPLAZAR ---
+  If oCaso And If oCaso.Estado = "pendiente" And If oCaso.Tipo <> "marcado" Then
+    For Each sSugerencia In oCaso.Sugerencias
+      hOpcion = New Menu($hMenuCorregir) As "mnuSugerenciaIA"
+      hOpcion.Text = sSugerencia
+      hOpcion.Tag = sSugerencia
+    Next
+    hOpcion = New Menu($hMenuCorregir) As "mnuSugerenciaIA"
+    hOpcion.Text = "Escribir otra…"
+    hOpcion.Tag = ""
+  Endif
+
+  ' --- 3. LOS CONTROLES ENTEROS: EL DE LA FILA SE APAGA; LOS APAGADOS SE
+  ' ENCIENDEN. LA ACCIÓN VA EN Tag, DELANTE DE LA CLAVE ---
+  If oCaso And If m_Ortotipografia.Apagados().Find(oCaso.Norma) < 0 Then
+    hOpcion = New Menu($hMenuCorregir) As "mnuControlIA"
+    hOpcion.Text = "No revisar «" & m_Ortotipografia.NombreControl(oCaso.Norma) & "» en este libro"
+    hOpcion.Tag = "-" & oCaso.Norma
+  Endif
+  For Each sControl In m_Ortotipografia.Apagados()
+    hOpcion = New Menu($hMenuCorregir) As "mnuControlIA"
+    hOpcion.Text = "Volver a revisar «" & m_Ortotipografia.NombreControl(sControl) & "»"
+    hOpcion.Tag = "+" & sControl
+  Next
+
+  ' --- 4. SE ABRE DONDE ESTÁ EL PUNTERO ---
+  $hMenuCorregir.Popup()
+
+End
+
+' ============================================
+' Función   : mnuControlIA_Click
+' Propósito : Apaga un control de «Ortotipografía» en este libro, o lo vuelve
+'             a encender
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub mnuControlIA_Click()
+
+  Dim sControl As String
+  Dim bApagar As Boolean
+  Dim bHecho As Boolean
+  Dim iFila As Integer
+
+  ' --- 1. LA ACCIÓN Y EL CONTROL ---
+  sControl = Mid(Last.Tag, 2)
+  bApagar = (Left(Last.Tag, 1) = "-")
+  If bApagar Then
+    bHecho = m_Ortotipografia.Apagar(sControl)
+  Else
+    bHecho = m_Ortotipografia.Encender(sControl)
+  Endif
+  If Not bHecho Then
+    m_Sonido.sonar("Error")
+    FMain.lblEstadoIA.Text = m_Ortotipografia.UltimoError()
+    Return
+  Endif
+
+  ' --- 2. ENCENDERLO NO TRAE SUS CASOS: HAY QUE BUSCAR ---
+  If Not bApagar Then
+    ArmarInforme()
+    FMain.lblEstadoIA.Text = "«" & m_Ortotipografia.NombreControl(sControl) & "» se vuelve a revisar: usá «Buscar» para ver sus casos."
+    Return
+  Endif
+
+  ' --- 3. APAGADO: SUS FILAS SALIERON DE LA LISTA; QUEDA ELEGIDA LA QUE OCUPA
+  ' EL LUGAR ---
+  iFila = FMain.gvPropuestasIA.Row
+  LlenarGrid()
+  ArmarInforme()
+  If iFila >= CantidadFilas() Then iFila = CantidadFilas() - 1
+  If iFila >= 0 Then
+    FMain.gvPropuestasIA.Row = iFila
+    MostrarPropuesta(iFila)
+  Else
+    FMain.txaDiffIA.Text = ""
+    FMain.txaMotivoIA.Text = ""
+  Endif
+  FMain.lblEstadoIA.Text = "«" & m_Ortotipografia.NombreControl(sControl) & "» no se revisa más en este libro. Se vuelve a encender con «Corregir»."
+
+End
+
+' ============================================
+' Función   : ArmarInformeOrtotipografia
+' Propósito : La solapa «Informe» de «Ortotipografía»: bloque por bloque, los
+'             casos de cada control y lo que queda para la lectura; después,
+'             lo que el libro escribe de más de una manera
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ArmarInformeOrtotipografia()
+
+  Dim oCaso As CCambioTexto
+  Dim cCuenta As New Collection
+  Dim cEstado As New Collection
+  Dim sClave As String
+  Dim sControl As String
+  Dim sLinea As String
+  Dim sTitulo As String
+  Dim sHtml As String
+  Dim aPartes As String[]
+  Dim aCampos As String[]
+  Dim iFiltrados As Integer
+  Dim iDudosos As Integer
+  Dim i As Integer
+
+  ' --- 1. LAS CUENTAS: POR CONTROL Y POR ESTADO ---
+  For Each sClave In m_Ortotipografia.Controles()
+    cCuenta[sClave] = 0
+  Next
+  For Each sClave In ["pendiente", "aceptada", "descartada", "caida"]
+    cEstado[sClave] = 0
+  Next
+  For Each oCaso In m_Ortotipografia.Cambios()
+    If cCuenta.Exist(oCaso.Norma) Then cCuenta[oCaso.Norma] = cCuenta[oCaso.Norma] + 1
+    If cEstado.Exist(oCaso.Estado) Then cEstado[oCaso.Estado] = cEstado[oCaso.Estado] + 1
+    If oCaso.Tipo <> "segura" Then Inc iDudosos
+  Next
+
+  ' --- 2. EL ARCHIVO ABIERTO ---
+  sHtml = "<b>Ortotipografía</b> — " & Html$(File.Name($sArchivoBuscado)) & "<br><br>"
+  sHtml &= "Casos: " & m_Ortotipografia.Cambios().Count & If(iDudosos > 0, ", " & iDudosos & " con (?): hay que leerlos en su párrafo", "") & "<br>"
+  sHtml &= "Aceptados: " & cEstado["aceptada"] & " · Descartados: " & cEstado["descartada"] & " · Caídos: " & cEstado["caida"] & " · Sin decidir: " & cEstado["pendiente"] & "<br>"
+
+  ' --- 3. LOS OCHO BLOQUES, SIEMPRE TODOS. UN BLOQUE SIN CASOS NO ESTÁ LEÍDO:
+  ' LO QUE NINGÚN CONTROL MIRA SE DICE EN CADA UNO ---
+  For i = 0 To m_Ortotipografia.Bloques().Max
+    aPartes = New String[]
+    For Each sControl In m_Ortotipografia.Controles()
+      If m_Ortotipografia.BloqueDe(sControl) <> i + 1 Then Continue
+      If m_Ortotipografia.Apagados().Find(sControl) >= 0 Then
+        aPartes.Add(m_Ortotipografia.NombreControl(sControl) & ": apagado en este libro")
+      Else If cCuenta[sControl] > 0 Then
+        aPartes.Add(m_Ortotipografia.NombreControl(sControl) & ": " & cCuenta[sControl])
+      Endif
+    Next
+    sHtml &= "<br><b>" & CStr(i + 1) & ". " & Html$(m_Ortotipografia.Bloques()[i]) & "</b> — " & If(aPartes.Count = 0, "sin casos", Html$(aPartes.Join(" · "))) & "<br>"
+    sHtml &= "<i>Queda para la lectura: " & Html$(m_Ortotipografia.Lectura()[i]) & ".</i><br>"
+  Next
+
+  ' --- 4. EL LIBRO ENTERO: LO QUE APARECE DE MÁS DE UNA MANERA ---
+  sHtml &= "<br><b>En todo el libro</b> (cuál es la buena lo decidís vos; se busca con Ctrl+F en cada archivo)<br>"
+  If m_Ortotipografia.Coherencia().Count = 0 Then sHtml &= "Nada escrito de dos maneras entre lo que se compara.<br>"
+  For Each sLinea In m_Ortotipografia.Coherencia()
+    aCampos = Split(sLinea, "\t")
+    ' EL TÍTULO, UNA VEZ: LAS LÍNEAS DEL MISMO VIENEN JUNTAS
+    If aCampos[0] <> sTitulo Then
+      sTitulo = aCampos[0]
+      sHtml &= "<u>" & Html$(sTitulo) & "</u><br>"
+    Endif
+    sHtml &= Html$(aCampos[1]) & "<br>"
+  Next
+
+  ' --- 5. LO QUE NO SE MUESTRA, Y LO QUE NO SE MIRA ---
+  If m_Ortotipografia.Filtrados().Count > 0 Then
+    sHtml &= "<br><b>No se muestran</b><br>"
+    For Each iFiltrados In m_Ortotipografia.Filtrados()
+      sHtml &= Html$(m_Ortotipografia.NombreFiltro(m_Ortotipografia.Filtrados().Key)) & ": " & iFiltrados & "<br>"
+    Next
+  Endif
+  sHtml &= "<br><i>No se mira lo que está en código, direcciones web, matemática, órdenes de LaTeX, claves de cita, cuadros y texto en otro idioma. En las citas y los testimonios se avisan solo signos y espacios.</i>"
   FMain.txaInformeIA.RichText = sHtml
 
 End
