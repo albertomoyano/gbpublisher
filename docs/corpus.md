@@ -7969,6 +7969,8 @@ Medido (29/12/2026, gpt-6.1-terra): encuentra de 17 a 18 de 20 errores sembrados
 
 EL ENVÍO ES COMÚN con «Vincular citas» (`Postear`). Hasta la 0.0.519 esa tarea mandaba la consulta a la dirección de `UrlModelo`, que pregunta si un modelo existe, y no a la del chat (`Proveedor/Url`).
 
+EL RELOJ AL ENVIAR (pedido de Alberto, 29/12/2026): hasta la 0.0.519 se iba apenas salía la consulta (GV-100). Ahora `Ejecutar` espera con `Wait` hasta la última respuesta, y el reloj queda durante todas las partes. Se va al terminar, con un error, sin conexión o al vencer el plazo. La ventana sigue respondiendo.
+
 **Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267,vinculo:GV-269
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
@@ -11050,6 +11052,13 @@ Es un cursor de anulación de Qt: vale para todas las ventanas y queda puesto ha
 `Message` (`comp/src/gb.gui.base/.src/Message/FMessage.class`) guarda `Application.Busy`, lo pone en 0 mientras muestra el diálogo y lo restaura al cerrarlo: el cuadro aparece con el puntero normal sin que el llamador haga nada.
 
 En el proyecto ya se usaba alrededor de bloques que no ceden el control (FInformesBase, que reemplazó a FEstadisticas en SC-113, m_Estructura, CVisorResaltado); en la lanzadora se usa por primera vez durante una espera con `Wait` (SC-53).
+
+NO SOBREVIVE AL MANEJADOR QUE LO PUSO (leído en `gbx_api.c`, `leave_event`, y en `gb.qt4/src/main.cpp`, `hook_return`; medido el 29/12/2026 con Gambas 3.22.1 y gb.qt6). Cuando el manejador de evento más externo termina y nadie espera con `Wait`, Gambas pone `Application.Busy` en 0.
+
+    Exec o un trabajo que bloquea      el reloj se ve hasta el final
+    HttpClient u otro proceso async    el reloj se va al terminar el manejador, con la consulta en curso
+
+Para una espera asíncrona, el manejador se queda en un ciclo con `Wait` hasta que llega la respuesta (`m_Lanzadora`, `m_PestanaIA.Ejecutar`), y el ciclo vuelve a poner `Busy` si otro evento lo dejó en 0. Un Timer que lo reponga no sirve: al terminar su propio manejador pasa lo mismo.
 
 **Relaciones:** apoya:SC-53,vinculo:GV-17
 

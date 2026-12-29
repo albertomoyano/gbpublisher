@@ -473,8 +473,18 @@ Public Sub Ejecutar()
   Endif
   If Error Then sFallo = Error.Text & " (" & Error.Where & ")"
 
-  ' --- 3. ÚNICO FINAL: EL PUNTERO VUELVE. SI QUEDÓ UNA CONSULTA EN VUELO, EL
-  ' RELOJ SIGUE POR ELLA (PonerEnVuelo) ---
+  ' --- 3. SI SALIÓ UNA CONSULTA, SE ESPERA ACÁ HASTA LA ÚLTIMA RESPUESTA ---
+  ' CUANDO UN MANEJADOR DE EVENTO TERMINA, GAMBAS PONE Application.Busy EN 0
+  ' (hook_return, 3.22.1): SI ESTE TERMINARA AL ENVIAR, EL RELOJ SE IRÍA CON LA
+  ' CONSULTA EN VUELO. CON Wait LA VENTANA SIGUE RESPONDIENDO (GV-17), COMO EN
+  ' m_Lanzadora. EL PLAZO LO PONE HttpClient: ERROR, CORTE O FIN APAGAN $bEnVuelo
+  While $bEnVuelo
+    ' UN Shell O UN Exec CON Wait EN OTRO EVENTO TAMBIÉN LO PONE EN 0
+    If Application.Busy = 0 Then Application.Busy = 1
+    Wait 0.05
+  Wend
+
+  ' --- 4. ÚNICO FINAL: EL PUNTERO VUELVE ---
   Dec Application.Busy
   $bTrabajando = False
   If sFallo <> "" Then
@@ -487,21 +497,14 @@ End
 
 ' ============================================
 ' Función   : PonerEnVuelo
-' Propósito : Anota que salió o que terminó una consulta al modelo, con el
-'             reloj en el puntero hasta que llega la respuesta (GV-100)
+' Propósito : Anota que salió o que terminó una consulta al modelo. El reloj lo
+'             mantiene Ejecutar mientras dure
 ' Parámetros: bEnVuelo As Boolean — True: salió; False: terminó
 ' Retorna   : nada
 ' ============================================
 Private Sub PonerEnVuelo(bEnVuelo As Boolean)
 
-  ' SIN CAMBIO NO SE CUENTA DOS VECES: Inc Y Dec TIENEN QUE QUEDAR A LA PAR
-  If bEnVuelo = $bEnVuelo Then Return
   $bEnVuelo = bEnVuelo
-  If bEnVuelo Then
-    Inc Application.Busy
-  Else
-    Dec Application.Busy
-  Endif
 
 End
 
@@ -819,6 +822,7 @@ Private Sub Postear(sConsulta As String, sEstado As String)
 
   Dim sCuerpo As String
   Dim fPlazo As Float
+  Dim sFallo As String
 
   ' COMO FRespuestaLLM
   sCuerpo = m_LLM.ArmarCuerpo($hProveedor, $sPrompt, sConsulta, $rModelo!modelo)
@@ -833,7 +837,13 @@ Private Sub Postear(sConsulta As String, sEstado As String)
   $hHttp.Timeout = fPlazo
   FMain.lblEstadoIA.Text = sEstado
   PonerEnVuelo(True)
-  $hHttp.Post("application/json", sCuerpo, m_LLM.Encabezados($hProveedor))
+  Try $hHttp.Post("application/json", sCuerpo, m_LLM.Encabezados($hProveedor))
+  ' SI NO LLEGÓ A SALIR NO HABRÁ EVENTO QUE APAGUE EL RELOJ
+  If Error Then
+    sFallo = Error.Text
+    PonerEnVuelo(False)
+    Error.Raise(sFallo)
+  Endif
 
 End
 
