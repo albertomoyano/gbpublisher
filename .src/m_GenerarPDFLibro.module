@@ -87,6 +87,13 @@ Private Const ZONA_BACK As Integer = 4
 ' DA 175×245, QUE ES LA PRÁCTICA CORRIENTE.
 Public Const MARGEN_MONTAJE As Float = 1.25
 
+' LA AUTORÍA DE LA PÁGINA PAR (SC-135), POR CANTIDAD DE PERSONAS:
+'   HASTA AUTORIA_NOMBRES     NOMBRE Y APELLIDO DE CADA UNA
+'   HASTA AUTORIA_APELLIDOS   SOLO LOS APELLIDOS
+'   MÁS                       NOMBRE Y APELLIDO DE LA PRIMERA Y «et al.»
+Private Const AUTORIA_NOMBRES As Integer = 2
+Private Const AUTORIA_APELLIDOS As Integer = 4
+
 ' ============================================
 ' Función   : EscaparTeX
 ' Propósito : Escapa los diez caracteres activos de LaTeX en un texto que
@@ -1046,13 +1053,9 @@ Private Function MarcasDePieza(sTipo As String, sTitulo As String, sAutoria As S
     ' LAS DOS LISTAS NO SE TITULAN CON EL DATO DE LA BASE: EL TÍTULO DE LA
     ' PÁGINA LO PONE babel, Y LA CABECERA TIENE QUE DECIR LO MISMO
     Case "lista_figuras"
-      Return EmitirMarcas("\\listfigurename", "")
+      Return EmitirMarcas("\\listfigurename", sAutoria)
     Case "lista_tablas"
-      Return EmitirMarcas("\\listtablename", "")
-
-    ' UN ÍNDICE Y LA BIBLIOGRAFÍA NO TIENEN AUTOR: LA PAR LLEVA SOLO EL FOLIO
-    Case "indice_onomastico", "indice_concepto", "indice_autores", "bibliografia"
-      Return EmitirMarcas(sTitulo, "")
+      Return EmitirMarcas("\\listtablename", sAutoria)
 
     ' LAS PRIMERAS Y EL COLOFÓN VAN SIN CABECERA
     Case "portadilla", "portada", "creditos", "colofon"
@@ -1071,12 +1074,12 @@ End
 '             pieza declarada: sin marcas propias, de la segunda página en
 '             adelante salía sin título, y la última con el de la pieza
 '             siguiente.
-' Parámetros: —
+' Parámetros: sAutoriaLibro As String — autoría del libro, ya en LaTeX
 ' Retorna   : String
 ' ============================================
-Private Function EmitirSumario() As String
+Private Function EmitirSumario(sAutoriaLibro As String) As String
 
-  Return EmitirMarcas("\\contentsname", "") & "\\tableofcontents" & gb.NewLine
+  Return EmitirMarcas("\\contentsname", sAutoriaLibro) & "\\tableofcontents" & gb.NewLine
 
 End
 
@@ -1587,7 +1590,7 @@ Public Function ArmarInsumosLaTeX() As Boolean
   ' LA AUTORÍA DEL LIBRO SE LEE UNA SOLA VEZ Y SE USA COMO RESPALDO PARA TODA
   ' PIEZA SIN AUTORES PROPIOS. EN UNA MONOGRAFÍA NINGUNA PIEZA TIENE AUTORÍA
   ' PROPIA Y TODAS CAEN ACÁ, QUE ES LO CORRECTO.
-  sAutoriaLibro = EscaparTeX(NombreDirectoAutoriaLibro(iIdLibro))
+  sAutoriaLibro = AutoriaFolioLibro(iIdLibro)
 
   For Each hPiezas
     aNombre.Add(Trim(hPiezas["nombre_archivo"]))
@@ -1749,7 +1752,7 @@ Public Function ArmarInsumosLaTeX() As Boolean
       ' VA AL CERRAR LA ZONA
       If iZonaActual = ZONA_FRONT Then
         If Not bSumario Then
-          s &= EmitirSumario()
+          s &= EmitirSumario(sAutoriaLibro)
           bSumario = True
         Endif
       Endif
@@ -1769,7 +1772,7 @@ Public Function ArmarInsumosLaTeX() As Boolean
       If Not bSumario Then
         If Not m_PrimerasLibro.EsPrimera(sTipo) Then
           If Not m_OrdenPiezas.EnEspacioReservado(sNombre) Then
-            s &= EmitirSumario()
+            s &= EmitirSumario(sAutoriaLibro)
             bSumario = True
           Endif
         Endif
@@ -1837,7 +1840,7 @@ Public Function ArmarInsumosLaTeX() As Boolean
       ' UN LIBRO QUE SOLO TIENE PRELIMINARES Y TODAS SON PRIMERAS
       If iZonaActual = ZONA_FRONT Then
         If Not bSumario Then
-          s &= EmitirSumario()
+          s &= EmitirSumario(sAutoriaLibro)
           bSumario = True
         Endif
       Endif
@@ -1854,7 +1857,7 @@ Public Function ArmarInsumosLaTeX() As Boolean
     If Not bHayBibliografia Then
       ' SIN PIEZA NO HAY TÍTULO EN LA BASE: LA CABECERA ES EL MISMO \bibname
       ' QUE bibintoc PONE EN LA PÁGINA Y EN EL SUMARIO
-      s &= EmitirMarcas("\\bibname", "")
+      s &= EmitirMarcas("\\bibname", sAutoriaLibro)
       s &= "\\printbibliography[heading=bibintoc]" & gb.NewLine
     Endif
   Endif
@@ -2121,23 +2124,22 @@ Private Function RutaLogo(vNombre As Variant, sCual As String) As String
 End
 
 ' ============================================
-' Función   : NombreDirectoAutoriaLibro
-' Propósito : Autoría del libro en forma directa, para el folio corriente de
-'             las piezas que no tienen autoría propia.
+' Función   : AutoriaFolioLibro
+' Propósito : La autoría del libro para la página par: la llevan el sumario y
+'             toda pieza sin autores propios. En una obra de autor, los
+'             autores; en una colectiva, quienes la compilan, coordinan o
+'             editan.
 ' Parámetros: iIdLibro As Integer — libros_md.id_libro
-' Retorna   : String — sin escapar; el llamador escapa
+' Retorna   : String — ya en LaTeX, con la forma de FormaAutoriaFolio
 ' Nota      : ObtenerAutoresLibro TAMBIÉN DEVUELVE LA FORMA DIRECTA, PERO
 '             COMPLETA Y SEPARADA POR COMAS, PORQUE VA A pdfauthor Y ESA ES LA
 '             SINTAXIS DE LISTA DE hyperxmp. EL FOLIO SE LEE: BARRAS Y CORTE.
-'             MISMA REGLA DE CORTE QUE EN LA AUTORÍA DE CAPÍTULO: HASTA TRES
-'             SEPARADOS POR BARRA, CUATRO O MÁS EL PRIMERO Y «et al.».
 ' ============================================
-Private Function NombreDirectoAutoriaLibro(iIdLibro As Integer) As String
+Private Function AutoriaFolioLibro(iIdLibro As Integer) As String
 
   Dim hRes As Result
   Dim hLibro As Result
   Dim sSQL As String
-  Dim aNombres As New String[]
 
   ' EL TIPO DE LIBRO DECIDE QUÉ ROLES CUENTAN COMO AUTORÍA: EN UNA
   ' COMPILACIÓN FIRMA QUIEN EDITA, NO QUIEN ESCRIBIÓ CADA CAPÍTULO.
@@ -2157,16 +2159,58 @@ Private Function NombreDirectoAutoriaLibro(iIdLibro As Integer) As String
   Try hRes = m_ConexionBD.mConn.Exec(sSQL, iIdLibro)
 
   If Error Then Return ""
-  If Not hRes.Available Then Return ""
 
+  Return FormaAutoriaFolio(hRes)
+
+End
+
+' ============================================
+' Función   : FormaAutoriaFolio
+' Propósito : La forma de la autoría en la página par, una sola para el libro
+'             y para las piezas con autores propios (norma de Alberto,
+'             29/12/2026, SC-135).
+' Parámetros: hRes As Result — nombre y apellidos, en el orden de autoría
+' Retorna   : String — ya en LaTeX; vacía si no hay nadie
+'
+' FORMA
+'   Alberto Moyano
+'   Alberto Moyano | Juan Sotelo
+'   Moyano | Sotelo | Campanaro
+'   Moyano | Sotelo | Campanaro | Pérez
+'   Alberto Moyano \emph{et al.}              (CINCO O MÁS)
+'
+' LA BARRA EVITA TENER QUE DECIDIR DÓNDE VA LA CONJUNCIÓN, QUE EN UN FOLIO DE
+' UNA LÍNEA ES RUIDO. EL «et al.» VA EN BASTARDILLA, COMO EN LA BIBLIOGRAFÍA.
+'
+' NOMBRE DIRECTO —«Alberto Moyano»— Y NO INVERTIDO: EL FOLIO SE LEE, NO SE
+' ALFABETIZA. LA FORMA INVERTIDA ES DE LA BIBLIOGRAFÍA Y DE LOS METADATOS.
+' ============================================
+Private Function FormaAutoriaFolio(hRes As Result) As String
+
+  ' --- 1. INICIALIZACIÓN ---
+  Dim aNombres As New String[]
+  Dim aApellidos As New String[]
+  Dim sNombre As String
+  Dim sApellidos As String
+
+  ' --- 2. LOS NOMBRES ---
+  ' SE ESCAPA CADA UNO POR SEPARADO: NUNCA PASA POR EL ESCAPE UN TEXTO QUE YA
+  ' TIENE MARCADO. UN AUTOR CORPORATIVO LLEVA TODO EN apellidos: EL Trim DE
+  ' AFUERA SACA EL ESPACIO QUE DEJA EL NOMBRE VACÍO
   For Each hRes
-    aNombres.Add(Trim(hRes["nombre"]) & " " & Trim(hRes["apellidos"]))
+    sNombre = Trim(NuloAVacio(hRes["nombre"]))
+    sApellidos = Trim(NuloAVacio(hRes["apellidos"]))
+    aNombres.Add(EscaparTeX(Trim(sNombre & " " & sApellidos)))
+    If sApellidos = "" Then sApellidos = sNombre
+    aApellidos.Add(EscaparTeX(sApellidos))
   Next
 
+  ' --- 3. LA FORMA, POR CANTIDAD ---
   If aNombres.Count = 0 Then Return ""
-  If aNombres.Count >= 4 Then Return aNombres[0] & " et al."
+  If aNombres.Count <= AUTORIA_NOMBRES Then Return aNombres.Join(" | ")
+  If aNombres.Count <= AUTORIA_APELLIDOS Then Return aApellidos.Join(" | ")
 
-  Return aNombres.Join(" | ")
+  Return aNombres[0] & " \\emph{et al.}"
 
 End
 
@@ -2486,29 +2530,17 @@ End
 
 ' ============================================
 ' Función   : AutoriaFolio
-' Propósito : Autoría que va en el folio corriente de una pieza.
+' Propósito : La autoría de una pieza para la página par: la propia si tiene
+'             autores declarados, sea del tipo que sea; si no, la del libro.
 ' Parámetros: iIdCapitulo As Integer — capitulos.id_capitulo
-'             sAutoriaLibro As String — se usa si el capítulo no tiene autores
-' Retorna   : String — ya escapado para LaTeX
-'
-' FORMA
-'   Alberto Moyano
-'   Alberto Moyano | Juan Sotelo
-'   Alberto Moyano | Juan Sotelo | Marcelo Campanaro
-'   Alberto Moyano \emph{et al.}
-'
-' LA BARRA EVITA TENER QUE DECIDIR DÓNDE VA LA CONJUNCIÓN, QUE EN UN FOLIO DE
-' UNA LÍNEA ES RUIDO. EL «et al.» VA EN BASTARDILLA, COMO EN LA BIBLIOGRAFÍA.
-'
-' NOMBRE DIRECTO —«Alberto Moyano»— Y NO INVERTIDO: EL FOLIO SE LEE, NO SE
-' ALFABETIZA. LA FORMA INVERTIDA ES DE LA BIBLIOGRAFÍA Y DE LOS METADATOS.
-'
-' SOLO EL ROL «autor»: UN TRADUCTOR NO FIRMA EL FOLIO.
+'             sAutoriaLibro As String — la del libro, ya en LaTeX
+' Retorna   : String — ya en LaTeX, con la forma de FormaAutoriaFolio
+' Nota      : SOLO EL ROL «autor»: UN TRADUCTOR NO FIRMA EL FOLIO.
 ' ============================================
 Private Function AutoriaFolio(iIdCapitulo As Integer, sAutoriaLibro As String) As String
 
   Dim hRes As Result
-  Dim aNombres As New String[]
+  Dim sPropia As String
 
   Try hRes = m_ConexionBD.mConn.Exec(
     "SELECT a.nombre, a.apellidos " &
@@ -2518,31 +2550,10 @@ Private Function AutoriaFolio(iIdCapitulo As Integer, sAutoriaLibro As String) A
     "ORDER BY ca.orden_autoria", iIdCapitulo)
 
   If Error Then Return sAutoriaLibro
-  If Not hRes.Available Then Return sAutoriaLibro
 
-  For Each hRes
-    aNombres.Add(Trim(hRes["nombre"]) & " " & Trim(hRes["apellidos"]))
-  Next
+  sPropia = FormaAutoriaFolio(hRes)
+  If sPropia = "" Then Return sAutoriaLibro
 
-  If aNombres.Count = 0 Then Return sAutoriaLibro
-
-  ' CUATRO O MÁS: EL PRIMERO Y «et al.». EL \emph VA SIN ESCAPAR PORQUE ES
-  ' VOCABULARIO NUESTRO, NO TEXTO DEL USUARIO; EL NOMBRE SÍ SE ESCAPA.
-  If aNombres.Count >= 4 Then
-    Return EscaparTeX(aNombres[0]) & " \\emph{et al.}"
-  Endif
-
-  ' HASTA TRES: TODOS, SEPARADOS POR BARRA.
-  ' SE ESCAPA CADA NOMBRE POR SEPARADO Y SE UNE DESPUÉS: SI SE ESCAPARA LA
-  ' CADENA YA UNIDA, LA BARRA SOBREVIVE IGUAL —NO ES CARÁCTER ACTIVO— PERO EL
-  ' CRITERIO ES NO PASAR NUNCA POR EL ESCAPE UN TEXTO QUE YA TIENE MARCADO.
-  Dim i As Integer
-  Dim aEscapados As New String[]
-
-  For i = 0 To aNombres.Max
-    aEscapados.Add(EscaparTeX(aNombres[i]))
-  Next
-
-  Return aEscapados.Join(" | ")
+  Return sPropia
 
 End
