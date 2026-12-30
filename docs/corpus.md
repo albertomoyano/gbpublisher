@@ -6061,6 +6061,8 @@ La 1.23.0, que repone los disparadores después de restaurar un respaldo de la a
 
 La tabla `consultas` se retiró en la 2.6.0. Los informes de bibliografía son ahora archivos del paquete (SC-113): las cuatro consultas de toda la base que reescribió la 2.0.0 siguen como informes, y las de calidad pasan a trabajar sobre el proyecto en curso.
 
+SIN LÍMITE DE LARGO EN EL FORMULARIO (30/12/2026). `bibtex_campo.valor` es `text`, pero cinco controles de «Biblio» conservaban un `MaxLength`: 255 en `txtAuthor`, `book_author`, `txtEditor` y `txtBookTitle`, y 500 en `txtTitle`. Al abrir una referencia con más, el control cortaba el valor sin avisar, y guardarla escribía el corte en la base. Medido con 409 caracteres de autores: quedaban 255. Se quitaron. Un control de «Biblio» no lleva `MaxLength` si el campo puede superarlo.
+
 **Relaciones:** vinculo:SC-22,apoya:GV-217,vinculo:RC-BL-01,vinculo:SC-58,vinculo:GV-58,vinculo:GV-173,vinculo:RC-GM-15,vinculo:GV-67,vinculo:SC-81,vinculo:SC-113
 
 **PENDIENTE:** Aplicar en Mint:
@@ -6204,7 +6206,13 @@ De `FAnalizarDOI`: tres `Shell "curl …"` con el DOI entre comillas simples, `P
 
 Probado por Alberto en Mint (22/11/2026): los tres modos a mano contra los servicios reales; en la aplicación, «Analizar DOI» con y sin proyecto, el clic en una URL, el cierre bloqueado durante la consulta, los dos botones de Crossref y «Aplicar»; `m_DOI`, `m_Orcid` y el aviso legal.
 
-**Relaciones:** vinculo:SC-13,vinculo:SC-53,vinculo:GV-06,vinculo:GV-20,vinculo:GV-43,vinculo:GV-98,vinculo:SC-95,apoya:GV-221,vinculo:SC-113
+UN SEGUNDO SCRIPT (30/12/2026). `engine/completar_referencias.sh` consulta Crossref y OpenAlex por todas las referencias de un proyecto, para la tarea «Completar referencias» (SC-129). Es otro script porque el trabajo es otro: una lista entera, con ritmo, reintentos y lo ya consultado guardado. Respeta lo mismo que este: sin mailto, el mismo agente, por la lanzadora, salida a un temporal que se mueve al final. Una consulta suelta por DOI o por título sigue siendo de `consultar_doi.sh`.
+
+EL AÑO EN «Chequear Crossref» (30/12/2026). Mira `year` y, si está vacío, `date`; «Aplicar» lo escribe en el campo que la referencia ya usa. Antes miraba solo `year`: con `date` cargado mostraba la base vacía y, al aplicar, dejaba los dos campos.
+
+LA LISTA DE AUTORES ENTERA (30/12/2026). En el modo `crossref`, la clave `autor` trae a todos, en la forma de biblatex («Apellido, Nombre and Apellido, Nombre»). Antes traía solo al primero, y «Aplicar» lo escribía sobre `author`: se perdían los demás. Una institución con varias palabras va entre llaves, para que biblatex no la parta; un autor repetido va una vez. El modo `titulo` sigue mostrando el primero: ahí solo sirve para reconocer la obra. En `FAplicarCrossRef`, un dato que Crossref no trajo no se puede tildar: aplicarlo borraba el cargado.
+
+**Relaciones:** vinculo:SC-13,vinculo:SC-53,vinculo:GV-06,vinculo:GV-20,vinculo:GV-43,vinculo:GV-98,vinculo:SC-95,apoya:GV-221,vinculo:SC-113,vinculo:SC-129,vinculo:GV-271
 
 ### SC-106 — La credencial de app_user sale del código: ~/.gbpublisher/conexion.conf por usuario, configurar-conexion.sh y sin contraseña de respaldo
 
@@ -8006,7 +8014,23 @@ Medido (30/12/2026, gpt-6.1-terra, 24 pares de dominio público con 14 desvíos 
 
 «TRADUCIR» (`FTraducir`, Azure) respeta «admite modelo externo» desde el 30/12/2026: el texto de un libro sin ese permiso no se envía.
 
-**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267,vinculo:GV-269,vinculo:SC-136,vinculo:GV-270
+COMPLETAR REFERENCIAS (novena tarea de «Asistente», decisiones de Alberto del 30/12/2026)
+
+Busca en catálogos de la red los datos que les faltan a las referencias del proyecto y los que son distintos. Es de `m_CompletarReferencias` y `m_PestanaIA`, con `engine/completar_referencias.sh` (y `.py`) y `prompt-misma-obra.txt`.
+
+1. SOLO CATÁLOGOS. Los datos los dan Crossref y OpenAlex, nunca el modelo. El modelo no busca en la red ni propone datos: solo dice si dos fichas dudosas son la misma obra, con su motivo. La respuesta queda a la vista y decide la persona.
+2. SOBRE LA BASE, NO SOBRE EL ARCHIVO ABIERTO: todas las referencias del proyecto. «Aceptar» escribe un solo campo de `bibtex_campo`, y solo si ahí sigue lo que había al buscar. Si no, la fila queda en «cambió» y no se toca.
+3. CAMPO POR CAMPO. Uno vacío es «falta»; uno cargado con otro valor es «distinto».
+4. EL AÑO Y LAS PERSONAS SON SIEMPRE UNA DUDA: cambian la cita en todo el libro, y el catálogo no sabe qué edición usó el autor. Si una persona de la base no está en el catálogo, no se propone nada. Una fecha completa no se reemplaza por un año.
+5. SIN ISBN NI ISSN: se imprimirían en unas referencias sí y en otras no.
+6. LA EXPLICACIÓN LA ARMA LA APLICACIÓN: catálogo, enlace y fecha de la consulta.
+7. EL PERMISO DEL LIBRO NO CUENTA: salen datos bibliográficos, nada del texto.
+8. LO DESCARTADO se recuerda en el libro, en `completar-referencias.txt`; lo consultado, 30 días en `~/.gbpublisher/asistente/`. Lo que falló se vuelve a pedir.
+9. Si la referencia está abierta en «Biblio», el dato aceptado se pone también en el formulario: guardarlo reescribe todos los campos y lo volvería atrás.
+
+Medido con las 104 referencias de l-DUEK (30/12/2026, sin modelo, 7 minutos): 32 encontradas, casi todas artículos, y 40 datos para decidir; de los 35 libros, ninguno. Una sola ficha dudosa para el modelo. Open Library se probó y no dio ningún dato nuevo: no se usa.
+
+**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267,vinculo:GV-269,vinculo:SC-136,vinculo:GV-270,vinculo:SC-102,vinculo:SC-105,vinculo:GV-271
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
 
@@ -14486,6 +14510,24 @@ Probado el 30/12/2026 con Perl 5.38.2 y `use utf8`:
 En `citas_traduccion.pl` hacía pasar por alemán una cita en francés o en inglés con «ss». La ß se busca sin /i.
 
 **Relaciones:** apoya:SC-129
+
+### GV-271 — Crossref sin identificarse: una búsqueda por segundo y una a la vez; y tres datos suyos que engañan
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** api.crossref.org / Python 3 / Linux · **Verificado:** 2026-12
+
+Medido el 30/12/2026 contra api.crossref.org, sin mailto.
+
+EL LÍMITE. Las búsquedas (`/works?query…`) responden con `x-api-pool: public-array`, `x-rate-limit-limit: 1`, `x-rate-limit-interval: 1s` y `x-concurrency-limit: 1`. Con una consulta a la vez, 104 referencias tardaron 7 minutos y salieron todas.
+
+LO QUE ENGAÑA, visto en las referencias de l-DUEK:
+
+- El DOI que aparece al buscar un libro suele ser el de su reseña: tipo `journal-article`, con el título del libro. Hay que comparar el tipo.
+- El año puede ser el de la carga en la red: un artículo de 2022 figura con 2025. `published-print`, `published-online` e `issued` pueden diferir.
+- La lista de autores puede venir repetida entera.
+
+Los títulos traen a veces etiquetas y entidades HTML.
+
+**Relaciones:** apoya:SC-105,apoya:SC-129
 
 ---
 

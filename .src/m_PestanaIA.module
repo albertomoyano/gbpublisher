@@ -68,6 +68,13 @@
 ' CONSULTA AL AUTOR EN LA NOTA AL PIE. EN UNA FILA QUE YA LA TIENE, «Aceptar»
 ' LA QUITA CUANDO EL AUTOR CONTESTÓ. MIENTRAS HAYA UNA, NO SE GENERAN LAS
 ' SALIDAS FINALES (m_ConsultasAutor)
+'
+' NOVENA TAREA (30/12/2026): «Completar referencias», CON SU LÓGICA EN
+' m_CompletarReferencias. NO TRABAJA SOBRE EL ARCHIVO ABIERTO SINO SOBRE LAS
+' REFERENCIAS DEL PROYECTO EN LA BASE: EL EDITOR NO SE TOCA Y MismoArchivo NO
+' CORRE. LOS DATOS LOS DAN CATÁLOGOS DE LA RED; EL MODELO SOLO DICE SI UNA FICHA
+' DUDOSA ES LA MISMA OBRA. «Aceptar» ESCRIBE UN CAMPO DE LA BASE, Y EL PERMISO
+' DEL LIBRO NO CUENTA, PORQUE NO SALE NADA DE SU TEXTO
 ' ==============================================================================
 
 ' LAS TAREAS, EN EL ORDEN DE cmbTareaIA
@@ -79,6 +86,7 @@ Private Const TAREA_SIGLAS As Integer = 4
 Private Const TAREA_ORTOTIPOGRAFIA As Integer = 5
 Private Const TAREA_SENTIDO As Integer = 6
 Private Const TAREA_TRADUCCIONES As Integer = 7
+Private Const TAREA_COMPLETAR As Integer = 8
 ' EL CUADRO DE ARRIBA ANTES DE «Buscar». LO IMPORTANTE VA ADELANTE: «Sale: nada»
 ' SE LEÍA COMO «ESTE LIBRO NO TIENE PERMISO» (Alberto, 30/12/2026)
 Private Const TEXTO_MECANICA As String = " Tocá «Buscar» para revisar el archivo abierto. Esta tarea no usa ningún modelo"
@@ -147,6 +155,7 @@ Private $oCorrigiendo As CLlamadaCita
 ' EL MISMO MENÚ EN «Ortografía», «Siglas» Y «Ortotipografía»: LA FILA A LA QUE SE APLICA
 Private $oCorrigiendoAviso As CCambioTexto
 Private $oCorrigiendoCita As CCitaTraducida
+Private $oCorrigiendoDato As CDatoReferencia
 
 ' ============================================
 ' Función   : InicializarTab
@@ -166,7 +175,7 @@ Public Sub InicializarTab()
   ' LA GRILLA SE ARMA ANTES: ELEGIR LA TAREA PUEDE DISPARAR cmbTareaIA_Click,
   ' Y Reiniciar LES PONE TÍTULO A LAS COLUMNAS
   DisenarGrid()
-  FMain.cmbTareaIA.List = ["[ia] Cotejar citas con la lista del autor", "[ia] Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía", "[ia] Errores de sentido", "[ia] Traducciones de citas"]
+  FMain.cmbTareaIA.List = ["[ia] Cotejar citas con la lista del autor", "[ia] Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía", "[ia] Errores de sentido", "[ia] Traducciones de citas", "[ia] Completar referencias"]
   FMain.cmbTareaIA.Index = TAREA_VINCULAR
   FMain.cmbAlcanceIA.List = ["Archivo abierto"]
   FMain.cmbAlcanceIA.Index = 0
@@ -256,9 +265,11 @@ Private Sub Reiniciar()
   m_Ortotipografia.Limpiar()
   m_ErroresSentido.Limpiar()
   m_TraduccionCitas.Limpiar()
+  m_CompletarReferencias.Limpiar()
   $oCorrigiendo = Null
   $oCorrigiendoAviso = Null
   $oCorrigiendoCita = Null
+  $oCorrigiendoDato = Null
   FMain.gvPropuestasIA.Rows.Count = 0
   FMain.txaDiffIA.Text = ""
   FMain.txaMotivoIA.Text = ""
@@ -266,6 +277,9 @@ Private Sub Reiniciar()
   FMain.txaRespuestaIA.Text = ""
 
   ' --- 3. LOS TEXTOS Y LOS TÍTULOS DE LA GRILLA, SEGÚN LA TAREA ---
+  FMain.gvPropuestasIA.Columns[COL_PROPUESTA].Title = If($iTarea = TAREA_COMPLETAR, "En la red", "Propuesta")
+  FMain.cmbAlcanceIA.List = [If($iTarea = TAREA_COMPLETAR, "Todas las referencias", "Archivo abierto")]
+  FMain.cmbAlcanceIA.Index = 0
   If $iTarea = TAREA_ESPACIO Then
     FMain.txaSalidaIA.Text = TEXTO_MECANICA
     FMain.lblEstadoIA.Text = "Busca «nº 1», «n°1», «siglo XX»… y propone n\\sptext{o}¬1 y siglo¬XX (SC-62, SC-68)"
@@ -296,6 +310,11 @@ Private Sub Reiniciar()
     FMain.lblEstadoIA.Text = "Busca las citas en otro idioma, compara su traducción con el original y propone una si falta. Escribe consultas al autor"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Cita"
+  Else If $iTarea = TAREA_COMPLETAR Then
+    FMain.txaSalidaIA.Text = " Tocá «Buscar» para comparar las referencias del proyecto con Crossref y OpenAlex. La primera vez tarda unos 4 segundos por referencia"
+    FMain.lblEstadoIA.Text = "Busca en catálogos de la red los datos que faltan o que son distintos. Cada dato se acepta de a uno y va a la base"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Campo"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "En la base"
   Else If $iTarea = TAREA_COTEJAR Then
     FMain.txaSalidaIA.Text = TEXTO_CON_MODELO
     FMain.lblEstadoIA.Text = "Compara las citas del archivo con la lista del autor (referencias.rtf o .html). No escribe claves"
@@ -333,6 +352,11 @@ Private Sub Reiniciar()
     FMain.btnRechazarIA.Text = "Descartar"
     FMain.btnRechazarIA.ToolTip = "No hay nada que consultar: no avisarlo más en este libro mientras diga lo mismo. En una fila descartada, lo deshace"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 170
+  Else If $iTarea = TAREA_COMPLETAR Then
+    FMain.btnRechazarIA.Text = "Descartar"
+    FMain.btnRechazarIA.ToolTip = "Dejar el dato como está y no proponerlo más en este libro. En la fila de la referencia, descarta la ficha entera. En una fila descartada, lo deshace"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 190
+    iAnchoTexto = 260
   Else If $iTarea = TAREA_COTEJAR Then
     FMain.btnRechazarIA.Text = "Descartar"
     FMain.btnRechazarIA.ToolTip = "No es una cita, o no hay que mirarla: sale de la cuenta. El texto queda como está"
@@ -438,7 +462,7 @@ Public Sub ElegirModelo()
   m_LLM.RecordarModelo(m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index))
   MostrarEstadoModelo()
   ' CON OTRO MODELO CAMBIA QUÉ SALE Y A DÓNDE (UNO LOCAL NO PIDE LA MARCA)
-  If m_VincularCitas.Llamadas().Count > 0 Or m_ErroresSentido.Partes().Count > 0 Or m_TraduccionCitas.Citas().Count > 0 Then
+  If m_VincularCitas.Llamadas().Count > 0 Or m_ErroresSentido.Partes().Count > 0 Or m_TraduccionCitas.Citas().Count > 0 Or m_CompletarReferencias.Filas().Count > 0 Then
     If Not $bEnVuelo Then PrepararSalida()
   Endif
 
@@ -574,6 +598,10 @@ Private Sub Buscar()
   Endif
   If FMain.cmbTareaIA.Index = TAREA_TRADUCCIONES Then
     BuscarCitas()
+    Return
+  Endif
+  If FMain.cmbTareaIA.Index = TAREA_COMPLETAR Then
+    BuscarReferencias()
     Return
   Endif
 
@@ -720,6 +748,10 @@ Private Sub PrepararSalida()
     PrepararSalidaCitas()
     Return
   Endif
+  If $iTarea = TAREA_COMPLETAR Then
+    PrepararSalidaReferencias()
+    Return
+  Endif
   If EsMecanica() Then
     FMain.txaSalidaIA.Text = If($iTarea = TAREA_SIGLAS, " Al aceptar el primer uso de una sigla se marcan también las demás del archivo. Esta tarea no usa ningún modelo", " Cada cambio se acepta o se rechaza de a uno. Esta tarea no usa ningún modelo")
     PonerFase(FASE_BUSCAR)
@@ -797,6 +829,10 @@ Public Sub VerSalida()
     VerSalidaCitas()
     Return
   Endif
+  If $iTarea = TAREA_COMPLETAR Then
+    VerSalidaReferencias()
+    Return
+  Endif
   If $aEnvio.Count = 0 Then Return
   If Not MismoArchivo() Then Return
   sPrompt = m_LLM.ArmarPrompt(If($iTarea = TAREA_COTEJAR, m_VincularCitas.TAREA_LISTA, m_VincularCitas.TAREA))
@@ -820,7 +856,10 @@ Private Sub EnviarAlModelo()
   Dim iEstado As Integer
 
   ' --- 0. LOS PÁRRAFOS QUE SALEN SON DEL ARCHIVO BUSCADO ---
-  If Not MismoArchivo() Then Return
+  ' «Completar referencias» NO SALE DE NINGÚN ARCHIVO
+  If $iTarea <> TAREA_COMPLETAR Then
+    If Not MismoArchivo() Then Return
+  Endif
 
   ' --- 1. EL MODELO Y SU PROVEEDOR ---
   iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
@@ -872,6 +911,7 @@ Private Sub EnviarAlModelo()
     m_TraduccionCitas.EmpezarEnvio($rModelo!nombre)
     $iPartesTotal = m_TraduccionCitas.PrepararLotes().Count
   Endif
+  If $iTareaEnvio = TAREA_COMPLETAR Then $sFallaEnvio = ""
   EnviarLote()
 
 End
@@ -881,7 +921,8 @@ End
 ' Propósito : El nombre de la tarea de la consulta, para el prompt y para el
 '             registro del gasto
 ' Parámetros: ninguno
-' Retorna   : String — «cotejo», «vincular», «sentido», «comparar» o «traducir»
+' Retorna   : String — «cotejo», «vincular», «sentido», «comparar», «traducir» o
+'             «misma-obra»
 ' ============================================
 Private Function NombreTareaEnvio() As String
 
@@ -891,6 +932,7 @@ Private Function NombreTareaEnvio() As String
     If $oLoteEnvio Then Return $oLoteEnvio.Tarea
     Return m_TraduccionCitas.TAREA_COMPARAR
   Endif
+  If $iTareaEnvio = TAREA_COMPLETAR Then Return m_CompletarReferencias.TAREA
   If $iTareaEnvio = TAREA_COTEJAR Then Return m_VincularCitas.TAREA_LISTA
   Return m_VincularCitas.TAREA
 
@@ -930,6 +972,16 @@ Private Sub EnviarLote()
       Return
     Endif
     Postear(m_TraduccionCitas.ArmarConsulta($oLoteEnvio), "Consultando a " & $rModelo!nombre & ": envío " & ($iPartesTotal - m_TraduccionCitas.LotesRestantes()) & " de " & $iPartesTotal & If($oLoteEnvio.Tarea = m_TraduccionCitas.TAREA_COMPARAR, ", comparando…", ", traduciendo…"))
+    Return
+  Endif
+
+  ' --- 0c. FICHAS DUDOSAS («Completar referencias») ---
+  If $iTareaEnvio = TAREA_COMPLETAR Then
+    If m_CompletarReferencias.ProximoLote() = 0 Then
+      TerminarEnvioReferencias()
+      Return
+    Endif
+    Postear(m_CompletarReferencias.ArmarConsulta(), "Consultando a " & $rModelo!nombre & " por las fichas dudosas…")
     Return
   Endif
 
@@ -1027,6 +1079,11 @@ Public Sub hHttpIA_Error()
     TerminarEnvioCitas()
     Return
   Endif
+  If $iTareaEnvio = TAREA_COMPLETAR Then
+    $sFallaEnvio = "Error de conexión con el modelo: " & $hHttp.ErrorText
+    TerminarEnvioReferencias()
+    Return
+  Endif
   m_Sonido.sonar("Error")
   $aEnvio.Clear()
   TerminarEnvio()
@@ -1068,6 +1125,11 @@ Public Sub hHttpIA_Finished()
       TerminarEnvioCitas()
       Return
     Endif
+    If $iTareaEnvio = TAREA_COMPLETAR Then
+      $sFallaEnvio = "Error HTTP " & $hHttp.Code & " " & $hHttp.Reason & ". " & m_LLM.UltimoError()
+      TerminarEnvioReferencias()
+      Return
+    Endif
     m_Sonido.sonar("Error")
     $aEnvio.Clear()
     TerminarEnvio()
@@ -1084,6 +1146,10 @@ Public Sub hHttpIA_Finished()
   Endif
   If $iTareaEnvio = TAREA_TRADUCCIONES Then
     RecibirLote(sContenido)
+    Return
+  Endif
+  If $iTareaEnvio = TAREA_COMPLETAR Then
+    RecibirFichas(sContenido)
     Return
   Endif
   If sContenido = "" Then
@@ -1198,6 +1264,10 @@ Private Sub PintarFila(iFila As Integer)
     PintarCita(iFila)
     Return
   Endif
+  If $iTarea = TAREA_COMPLETAR Then
+    PintarDato(iFila)
+    Return
+  Endif
 
   ' --- 2. UNA LLAMADA DE «Vincular citas» ---
   oLlamada = m_VincularCitas.Llamadas()[iFila]
@@ -1235,6 +1305,10 @@ Public Sub MostrarPropuesta(iFila As Integer)
   Endif
   If $iTarea = TAREA_TRADUCCIONES Then
     MostrarCita(iFila)
+    Return
+  Endif
+  If $iTarea = TAREA_COMPLETAR Then
+    MostrarDato(iFila)
     Return
   Endif
   If iFila < 0 Or iFila >= m_VincularCitas.Llamadas().Count Then Return
@@ -1430,6 +1504,10 @@ Public Sub Aceptar()
     ConsultarCita()
     Return
   Endif
+  If $iTarea = TAREA_COMPLETAR Then
+    AceptarDato()
+    Return
+  Endif
   oLlamada = LlamadaElegida()
   If Not oLlamada Then Return
   If oLlamada.Estado <> "pendiente" Then Return
@@ -1471,6 +1549,10 @@ Public Sub Rechazar()
   Endif
   If $iTarea = TAREA_TRADUCCIONES Then
     DescartarCita()
+    Return
+  Endif
+  If $iTarea = TAREA_COMPLETAR Then
+    DescartarDato()
     Return
   Endif
   oLlamada = LlamadaElegida()
@@ -1564,6 +1646,10 @@ Public Sub Corregir()
   Endif
   If $iTarea = TAREA_TRADUCCIONES Then
     CorregirCita()
+    Return
+  Endif
+  If $iTarea = TAREA_COMPLETAR Then
+    CorregirDato()
     Return
   Endif
 
@@ -1698,6 +1784,10 @@ Private Sub ArmarInforme()
     FMain.txaInformeIA.RichText = m_TraduccionCitas.Informe(File.Name($sArchivoBuscado))
     Return
   Endif
+  If $iTarea = TAREA_COMPLETAR Then
+    FMain.txaInformeIA.RichText = m_CompletarReferencias.Informe()
+    Return
+  Endif
 
   ' --- 1. LAS CUENTAS ---
   For Each sOrigen In ["script", "modelo", "persona", "a decidir", "aceptada", "rechazada", "consulta"]
@@ -1746,6 +1836,7 @@ Private Function CantidadFilas() As Integer
 
   If EsDeCambios() Then Return CambiosDeTarea().Count
   If $iTarea = TAREA_TRADUCCIONES Then Return m_TraduccionCitas.Citas().Count
+  If $iTarea = TAREA_COMPLETAR Then Return m_CompletarReferencias.Filas().Count
   Return m_VincularCitas.Llamadas().Count
 
 End
@@ -1760,6 +1851,7 @@ Private Function EstadoFila(iFila As Integer) As String
 
   If EsDeCambios() Then Return CambiosDeTarea()[iFila].Estado
   If $iTarea = TAREA_TRADUCCIONES Then Return m_TraduccionCitas.Citas()[iFila].Estado
+  If $iTarea = TAREA_COMPLETAR Then Return m_CompletarReferencias.EstadoFila(m_CompletarReferencias.Filas()[iFila])
   Return m_VincularCitas.Llamadas()[iFila].Estado
 
 End
@@ -1782,8 +1874,8 @@ End
 '             que comparten la grilla y el visor: las mecánicas y «Errores de
 '             sentido», aunque ahí los proponga el modelo
 ' Parámetros: ninguno
-' Retorna   : Boolean — True en todas menos «Cotejar citas», «Vincular citas» y
-'             «Traducciones de citas»
+' Retorna   : Boolean — True en todas menos «Cotejar citas», «Vincular citas»,
+'             «Traducciones de citas» y «Completar referencias»
 ' ============================================
 Private Function EsDeCambios() As Boolean
 
@@ -1832,7 +1924,7 @@ End
 ' ============================================
 Private Function SinEsaDecision(sBoton As String) As Boolean
 
-  If Not EsDeCambios() Then Return False
+  If Not EsDeCambios() And $iTarea <> TAREA_COMPLETAR Then Return False
   FMain.lblEstadoIA.Text = "«" & sBoton & "» no se usa en esta tarea."
   Return True
 
@@ -4186,5 +4278,429 @@ Private Sub CorregirCita()
   PintarFila(FMain.gvPropuestasIA.Row)
   MostrarPropuesta(FMain.gvPropuestasIA.Row)
   FMain.lblEstadoIA.Text = "Corregido. «Aceptar» lo escribe en la nota."
+
+End
+
+' ============================================
+' Función   : BuscarReferencias
+' Propósito : «Buscar» en «Completar referencias»: compara las referencias del
+'             proyecto con los catálogos. Lo ya consultado no se vuelve a pedir
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub BuscarReferencias()
+
+  Dim bHecho As Boolean
+
+  ' --- 1. LA BÚSQUEDA. PUEDE TARDAR MINUTOS: EL AVANCE SE VE EN LA TERMINAL ---
+  Reiniciar()
+  FMain.lblEstadoIA.Text = "Buscando en los catálogos… el avance se ve en la terminal. Ctrl+C ahí la corta sin perder lo consultado."
+  FMain.btnEjecutarIA.Enabled = False
+  bHecho = m_CompletarReferencias.Buscar()
+  FMain.btnEjecutarIA.Enabled = True
+  ' LA LANZADORA PASA A LA TERMINAL («Proyecto»): SE VUELVE, SALGA BIEN O MAL
+  FMain.tsPrincipal.Index = m_Constantes.PESTANA_ASISTENTE
+
+  ' --- 2. MIENTRAS TANTO SE PUDO ELEGIR OTRA TAREA: SUS TEXTOS NO SE PISAN ---
+  If $iTarea <> TAREA_COMPLETAR Then
+    m_CompletarReferencias.Limpiar()
+    Return
+  Endif
+  If Not bHecho Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = m_CompletarReferencias.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. RESULTADOS ---
+  MostrarReferencias()
+  m_Sonido.sonar("Info")
+  If m_CompletarReferencias.SinConsultar() > 0 Then
+    FMain.lblEstadoIA.Text = "Quedaron " & m_CompletarReferencias.SinConsultar() & " referencia(s) sin consultar. El motivo está en «Informe»."
+  Else If m_CompletarReferencias.Pendientes() = 0 Then
+    FMain.lblEstadoIA.Text = "No hay datos nuevos para decidir. El detalle está en «Informe»."
+  Else
+    FMain.lblEstadoIA.Text = m_CompletarReferencias.Pendientes() & " dato(s) para decidir en la solapa «Cambios». Todavía no se escribió nada."
+  Endif
+
+End
+
+' ============================================
+' Función   : MostrarReferencias
+' Propósito : La grilla, el informe y lo que saldría al modelo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarReferencias()
+
+  LlenarGrid()
+  ArmarInforme()
+  PrepararSalida()
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
+  If FMain.gvPropuestasIA.Rows.Count > 0 Then
+    FMain.gvPropuestasIA.Row = 0
+    MostrarPropuesta(0)
+  Endif
+
+End
+
+' ============================================
+' Función   : PrepararSalidaReferencias
+' Propósito : Dice qué saldría al modelo en «Completar referencias» y a qué costo.
+'             La marca del proyecto no cuenta: son fichas bibliográficas, no el
+'             texto del libro (SC-129)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub PrepararSalidaReferencias()
+
+  Dim iId As Integer
+  Dim iDudosas As Integer
+  Dim rModelo As Result
+  Dim fCosto As Float
+  Dim sTexto As String
+
+  ' --- 1. NADA PARA PREGUNTAR ---
+  PonerFase(FASE_BUSCAR)
+  iDudosas = m_CompletarReferencias.PorEnviar().Count
+  ' UN CATÁLOGO CAÍDO: EL BOTÓN SIGUE EN «Buscar», QUE ES LO QUE HACE FALTA
+  If m_CompletarReferencias.SinConsultar() > 0 Then
+    FMain.txaSalidaIA.Text = " Quedaron " & m_CompletarReferencias.SinConsultar() & " referencia(s) sin consultar: «Buscar» pregunta solo por esas. Lo que ya se encontró se puede decidir ahora"
+    Return
+  Endif
+  If iDudosas = 0 Then
+    FMain.txaSalidaIA.Text = " Cada dato se acepta o se descarta de a uno. No hay fichas dudosas para preguntarle al modelo"
+    Return
+  Endif
+
+  ' --- 2. EL MODELO ELEGIDO Y SI SE PUEDE USAR ---
+  sTexto = " Hay " & iDudosas & " ficha(s) que no es seguro que sean la misma obra: las podés decidir a mano"
+  iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
+  If iId > 0 Then rModelo = m_IAControl.LeerModelo(iId)
+  If Not rModelo Then
+    FMain.txaSalidaIA.Text = sTexto
+    Return
+  Endif
+  If m_LLM.MotivoModelo(rModelo) <> "" Then
+    FMain.txaSalidaIA.Text = sTexto & ". No se puede usar el modelo elegido: " & m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. LO QUE SALE, A DÓNDE Y A QUÉ COSTO ---
+  sTexto &= " o preguntarle a " & rModelo!nombre & ". Saldrían los datos de esas fichas, nada del texto del libro"
+  If rModelo!es_local Then
+    sTexto &= ". Local, sin costo"
+  Else
+    fCosto = m_CompletarReferencias.CostoAproximado(rModelo)
+    ' MENOS DE UN CENTAVO SE DICE COMO UN CENTAVO
+    If fCosto > 0 Then sTexto &= ". Costo aproximado: hasta USD " & Format$(Max(fCosto, 0.01), "0.00")
+  Endif
+  FMain.txaSalidaIA.Text = sTexto & ". Todavía no se envió"
+  PonerFase(FASE_ENVIAR)
+
+End
+
+' ============================================
+' Función   : VerSalidaReferencias
+' Propósito : En la solapa «Consulta», el texto exacto del próximo envío
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub VerSalidaReferencias()
+
+  ' CON UN ENVÍO EN CURSO, EL LOTE APARTADO ES EL QUE ESTÁ EN VUELO
+  If $bEnVuelo Then Return
+  If m_CompletarReferencias.ProximoLote() = 0 Then Return
+  FMain.txaRespuestaIA.Text = "INSTRUCCIONES" & gb.NewLine & gb.NewLine & m_LLM.ArmarPrompt(m_CompletarReferencias.TAREA) & gb.NewLine & gb.NewLine &
+    "FICHAS" & gb.NewLine & gb.NewLine & m_CompletarReferencias.ArmarConsulta()
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_CONSULTA
+
+End
+
+' ============================================
+' Función   : RecibirFichas
+' Propósito : Llegó la respuesta del modelo sobre las fichas dudosas. Si no se
+'             puede leer, se corta: esas fichas se deciden a mano
+' Parámetros: sContenido As String — el texto del modelo; vacío si no trajo
+' Retorna   : nada
+' ============================================
+Private Sub RecibirFichas(sContenido As String)
+
+  If sContenido = "" Then
+    $sFallaEnvio = m_LLM.UltimoError()
+  Else If Not m_CompletarReferencias.AplicarRespuesta(sContenido) Then
+    $sFallaEnvio = m_CompletarReferencias.UltimoError() & " Está en la solapa «Consulta»."
+    FMain.txaRespuestaIA.Text = sContenido
+  Endif
+  If $sFallaEnvio <> "" Then
+    TerminarEnvioReferencias()
+  Else
+    EnviarLote()
+  Endif
+
+End
+
+' ============================================
+' Función   : TerminarEnvioReferencias
+' Propósito : Terminó el envío: la opinión del modelo queda en cada ficha dudosa.
+'             Las filas no se mueven, porque la persona pudo seguir decidiendo
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub TerminarEnvioReferencias()
+
+  RepintarFilas()
+  ArmarInforme()
+  PrepararSalida()
+  MostrarEstadoModelo()
+  MostrarPropuesta(FMain.gvPropuestasIA.Row)
+  If $sFallaEnvio <> "" Then
+    m_Sonido.sonar("Warning")
+    ' SI NO, EL BOTÓN QUEDARÍA EN «Enviar al modelo» Y NO HABRÍA CÓMO VOLVER A BUSCAR
+    PonerFase(FASE_BUSCAR)
+    FMain.lblEstadoIA.Text = $sFallaEnvio & " Decidí a mano, o tocá «Buscar» para volver a intentarlo."
+  Else
+    m_Sonido.sonar("Info")
+    FMain.lblEstadoIA.Text = "El modelo ya opinó sobre las fichas dudosas. Decidís vos: «Aceptar» si es la misma obra, «Descartar» si no."
+  Endif
+  If $sAvisoSaldo <> "" Then FMain.lblEstadoIA.Text &= " " & $sAvisoSaldo
+
+End
+
+' ============================================
+' Función   : PintarDato
+' Propósito : Escribe una fila de «Completar referencias». La de la referencia va
+'             en negrita y con fondo: separa un grupo de datos del siguiente
+' Parámetros: iFila As Integer — la fila
+' Retorna   : nada
+' ============================================
+Private Sub PintarDato(iFila As Integer)
+
+  Dim oFila As CDatoReferencia
+  Dim aTextos As String[]
+  Dim i As Integer
+
+  oFila = m_CompletarReferencias.Filas()[iFila]
+  aTextos = m_CompletarReferencias.TextosDeFila(oFila)
+  For i = 0 To COLUMNAS - 1
+    FMain.gvPropuestasIA[iFila, i].Text = aTextos[i]
+    If oFila.Campo = "" Then
+      FMain.gvPropuestasIA[iFila, i].Font = Font["Bold"]
+      FMain.gvPropuestasIA[iFila, i].Background = &HE8E8E8
+    Else
+      ' AL INTERCALAR FILAS, LA CELDA PUDO SER ANTES LA DE UNA REFERENCIA
+      FMain.gvPropuestasIA[iFila, i].Font = Null
+      FMain.gvPropuestasIA[iFila, i].Background = Color.Default
+    Endif
+  Next
+
+End
+
+' ============================================
+' Función   : MostrarDato
+' Propósito : En el visor, el cambio y las dos fichas; abajo, de dónde salió
+' Parámetros: iFila As Integer — la fila
+' Retorna   : nada
+' ============================================
+Private Sub MostrarDato(iFila As Integer)
+
+  Dim oFila As CDatoReferencia
+
+  If iFila < 0 Or iFila >= m_CompletarReferencias.Filas().Count Then Return
+  oFila = m_CompletarReferencias.Filas()[iFila]
+  FMain.txaDiffIA.RichText = m_CompletarReferencias.Visor(oFila)
+  FMain.txaMotivoIA.Text = " " & m_CompletarReferencias.Explicacion(oFila)
+
+End
+
+' ============================================
+' Función   : DatoElegido
+' Propósito : La fila elegida en «Completar referencias»
+' Parámetros: ninguno
+' Retorna   : CDatoReferencia — la fila, o Null
+' ============================================
+Private Function DatoElegido() As CDatoReferencia
+
+  Dim iFila As Integer
+
+  iFila = FMain.gvPropuestasIA.Row
+  If iFila < 0 Or iFila >= m_CompletarReferencias.Filas().Count Then Return Null
+  Return m_CompletarReferencias.Filas()[iFila]
+
+End
+
+' ============================================
+' Función   : AceptarDato
+' Propósito : «Aceptar»: en un dato, lo escribe en la base; en una ficha dudosa,
+'             dice que es la misma obra y muestra lo que trae
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub AceptarDato()
+
+  Dim oFila As CDatoReferencia
+
+  oFila = DatoElegido()
+  If Not oFila Then Return
+
+  ' --- 1. LA FILA DE LA REFERENCIA ---
+  If oFila.Campo = "" Then
+    If oFila.Ficha.Estado <> "pendiente" Then
+      FMain.lblEstadoIA.Text = "Los datos se aceptan de a uno, en las filas de abajo."
+      Return
+    Endif
+    m_CompletarReferencias.AceptarFicha(oFila.Ficha)
+    LlenarGrid()
+    If Not $bEnVuelo Then PrepararSalida()
+    Avanzar()
+    FMain.lblEstadoIA.Text = "Es la misma obra: abajo están los datos que trae. Todavía no se escribió nada."
+    Return
+  Endif
+
+  ' --- 2. UN DATO ---
+  If oFila.Estado <> "pendiente" Then Return
+  If Not m_CompletarReferencias.Aplicar(oFila) Then
+    m_Sonido.sonar("Error")
+    PintarFila(FMain.gvPropuestasIA.Row)
+    FMain.lblEstadoIA.Text = m_CompletarReferencias.UltimoError()
+    Return
+  Endif
+  Avanzar()
+  If m_CompletarReferencias.UltimoError() <> "" Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = m_CompletarReferencias.UltimoError()
+  Else
+    FMain.lblEstadoIA.Text = oFila.Ficha.Clave & ": " & m_CompletarReferencias.NombreCampo(oFila.Campo) & " guardado en la base."
+  Endif
+
+End
+
+' ============================================
+' Función   : DescartarDato
+' Propósito : «Descartar»: el dato, o la ficha entera, no se propone más en este
+'             libro. En una fila descartada, lo deshace
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub DescartarDato()
+
+  Dim oFila As CDatoReferencia
+  Dim oFicha As CFichaCatalogo
+  Dim bVolver As Boolean
+  Dim iFila As Integer
+
+  ' --- 1. LO QUE SE PUEDE DESCARTAR ---
+  oFila = DatoElegido()
+  If Not oFila Then Return
+  oFicha = oFila.Ficha
+  If oFila.Campo <> "" And If oFila.Estado <> "pendiente" And oFila.Estado <> "descartada" Then Return
+  bVolver = m_CompletarReferencias.EstadoFila(oFila) = "descartada"
+
+  ' --- 2. LA MEMORIA DEL LIBRO ---
+  If Not m_CompletarReferencias.Descartar(oFila) Then
+    m_Sonido.sonar("Error")
+    FMain.lblEstadoIA.Text = m_CompletarReferencias.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. LA GRILLA. UNA FICHA ENTERA CAMBIA LAS FILAS: SI SE RECUPERA, SE LA
+  ' SIGUE A SU LUGAR NUEVO; SI SE DESCARTA, QUEDA LA QUE OCUPÓ EL SUYO ---
+  If oFila.Campo = "" Then
+    iFila = FMain.gvPropuestasIA.Row
+    LlenarGrid()
+    If bVolver Then
+      For iFila = 0 To m_CompletarReferencias.Filas().Max
+        If m_CompletarReferencias.Filas()[iFila].Ficha = oFicha Then Break
+      Next
+    Endif
+    FMain.gvPropuestasIA.Row = Min(iFila, FMain.gvPropuestasIA.Rows.Count - 1)
+    ArmarInforme()
+    MostrarPropuesta(FMain.gvPropuestasIA.Row)
+    If Not $bEnVuelo Then PrepararSalida()
+    FMain.lblEstadoIA.Text = If(bVolver, "La ficha se vuelve a proponer.", "Ficha descartada: no se propone más en este libro. Quedó al final de la grilla.")
+  Else If bVolver Then
+    PintarFila(FMain.gvPropuestasIA.Row)
+    ArmarInforme()
+    FMain.lblEstadoIA.Text = "El dato se vuelve a proponer."
+  Else
+    Avanzar()
+    FMain.lblEstadoIA.Text = "El dato queda como está y no se propone más en este libro."
+  Endif
+
+End
+
+' ============================================
+' Función   : CorregirDato
+' Propósito : «Corregir»: un menú para escribir otro valor o ver la ficha del
+'             catálogo en el navegador
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CorregirDato()
+
+  Dim oFila As CDatoReferencia
+
+  oFila = DatoElegido()
+  If Not oFila Then Return
+  $oCorrigiendoDato = oFila
+  If $hMenuCorregir Then $hMenuCorregir.Delete()
+  $hMenuCorregir = New Menu(FMain, True)
+  If oFila.Campo <> "" And If oFila.Estado = "pendiente" Then AgregarOpcionDato("Escribir otro valor…", "valor")
+  AgregarOpcionDato("Ver la ficha de " & oFila.Ficha.Fuente & " en el navegador", "ficha")
+  $hMenuCorregir.Popup()
+
+End
+
+' ============================================
+' Función   : AgregarOpcionDato
+' Propósito : Una opción en el menú de «Completar referencias»
+' Parámetros: sTexto As String — lo que dice
+'             sAccion As String — lo que hace (mnuDatoIA_Click)
+' Retorna   : nada
+' ============================================
+Private Sub AgregarOpcionDato(sTexto As String, sAccion As String)
+
+  Dim hOpcion As Menu
+
+  hOpcion = New Menu($hMenuCorregir) As "mnuDatoIA"
+  hOpcion.Text = sTexto
+  hOpcion.Tag = sAccion
+
+End
+
+' ============================================
+' Función   : mnuDatoIA_Click
+' Propósito : La persona eligió una opción en el menú de «Completar referencias»
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub mnuDatoIA_Click()
+
+  Dim sAccion As String
+  Dim sEnlace As String
+  Dim sNuevo As String
+
+  If Not $oCorrigiendoDato Then Return
+  sAccion = Last.Tag
+
+  ' --- 1. LA FICHA. SOLO UNA DIRECCIÓN WEB: EL ENLACE VIENE DE LA RED ---
+  If sAccion = "ficha" Then
+    sEnlace = $oCorrigiendoDato.Ficha.Enlace
+    If Left(sEnlace, 8) <> "https://" And If Left(sEnlace, 7) <> "http://" Then
+      FMain.lblEstadoIA.Text = "La ficha no trae una dirección para abrir."
+      Return
+    Endif
+    Try Desktop.Open(sEnlace)
+    If Error Then FMain.lblEstadoIA.Text = "No se pudo abrir " & sEnlace & ": " & Error.Text
+    Return
+  Endif
+
+  ' --- 2. OTRO VALOR. LA PREGUNTA ES HTML Y DA EL ANCHO ---
+  sNuevo = Trim(InputBox("En la base: «" & Html$($oCorrigiendoDato.Actual) & "»<br><br>" & m_CompletarReferencias.NombreCampo($oCorrigiendoDato.Campo) & " que se va a guardar:", FMain.cmbTareaIA.Text, If($oCorrigiendoDato.Hallado = "", $oCorrigiendoDato.Actual, $oCorrigiendoDato.Hallado)))
+  If sNuevo = "" Or If sNuevo = $oCorrigiendoDato.Hallado Then Return
+  m_CompletarReferencias.PonerValor($oCorrigiendoDato, sNuevo)
+  PintarFila(FMain.gvPropuestasIA.Row)
+  MostrarPropuesta(FMain.gvPropuestasIA.Row)
+  FMain.lblEstadoIA.Text = "Valor corregido. «Aceptar» lo guarda en la base."
 
 End

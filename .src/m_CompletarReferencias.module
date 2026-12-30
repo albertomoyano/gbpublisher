@@ -1,0 +1,1247 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_CompletarReferencias
+' ------------------------------------------------------------------------------
+' LA LÓGICA DE «Completar referencias» DE «Asistente» (SC-129, PEDIDO DE ALBERTO,
+' 30/12/2026): LOS DATOS QUE LES FALTAN A LAS REFERENCIAS DEL PROYECTO Y LOS QUE
+' UN CATÁLOGO DE LA RED TIENE DISTINTOS. LA PANTALLA ES DE m_PestanaIA.
+'
+' QUIÉN HACE QUÉ:
+'   LOS CATÁLOGOS   DAN LOS DATOS (engine/completar_referencias.sh, SC-13)
+'   EL MODELO       SOLO DICE SI DOS FICHAS DUDOSAS SON LA MISMA OBRA. NO BUSCA EN
+'                   LA RED NI PROPONE DATOS, Y SU RESPUESTA NO DECIDE NADA
+'   LA PERSONA      ACEPTA O DESCARTA CADA DATO, DE A UNO
+'   ESTE MÓDULO     ESCRIBE EL DATO ACEPTADO EN LA BASE
+'
+' LAS REFERENCIAS NO DEPENDEN DE «admite modelo externo»: SON DATOS PÚBLICOS, NO
+' TEXTO DEL LIBRO.
+' ==============================================================================
+
+' LA TAREA: EL SUFIJO DEL PROMPT (prompt-misma-obra.txt) Y EL NOMBRE EN llm_consumo
+Public Const TAREA As String = "misma-obra"
+' LO DESCARTADO EN ESTE LIBRO, EN LA CARPETA DEL PROYECTO
+Public Const ARCHIVO_MEMORIA As String = "completar-referencias.txt"
+Private Const SCRIPT As String = "completar_referencias.sh"
+Private Const ARCHIVO_ENTRADA As String = "completar-referencias-entrada.tsv"
+Private Const ARCHIVO_SALIDA As String = "completar-referencias.tsv"
+' LO YA CONSULTADO, EN EL EQUIPO
+Private Const DIR_GUARDADO As String = ".gbpublisher/asistente"
+' SEGUNDOS POR REFERENCIA, TIRANDO A MÁS: 4,1 MEDIDOS CON 104 (30/12/2026)
+Private Const SEGUNDOS_POR_REFERENCIA As Integer = 8
+Private Const FICHAS_POR_CONSULTA As Integer = 15
+
+Private $aFichas As New CFichaCatalogo[]
+' LO QUE MUESTRA LA GRILLA: LA FICHA Y SUS DATOS
+Private $aFilas As New CDatoReferencia[]
+Private $aLote As New CFichaCatalogo[]
+' LAS CLAVES DE LAS QUE NO TIENEN FICHA, POR ESTADO: sin | falla | aparte
+Private $cSinFicha As New Collection
+' LOS CATÁLOGOS QUE NO RESPONDIERON A TODO: «Crossref no respondió…»
+Private $aServicios As New String[]
+Private $iReferencias As Integer
+Private $iProyecto As Integer
+Private $sUltimoError As String
+
+' ============================================
+' Función   : UltimoError
+' Propósito : Motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — vacío si no hubo
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Filas
+' Propósito : Las filas de la grilla de la última búsqueda
+' Parámetros: ninguno
+' Retorna   : CDatoReferencia[] — una por fila
+' ============================================
+Public Function Filas() As CDatoReferencia[]
+
+  Return $aFilas
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida los resultados
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  $aFichas.Clear()
+  $aFilas.Clear()
+  $aLote.Clear()
+  $cSinFicha.Clear()
+  $aServicios.Clear()
+  $iReferencias = 0
+  $iProyecto = 0
+  $sUltimoError = ""
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Lleva las referencias del proyecto al script, espera y lee lo que
+'             encontró. No escribe nada en la base
+' Parámetros: ninguno
+' Retorna   : Boolean — True si hay resultados; si no, el motivo en UltimoError
+' ============================================
+Public Function Buscar() As Boolean
+
+  Dim cReferencias As Collection
+  Dim sTmp As String
+  Dim sGuardado As String
+  Dim aArgumentos As New String[]
+  Dim iResultado As Integer
+  Dim iProyecto As Integer
+
+  ' --- 1. INICIALIZACIÓN ---
+  Limpiar()
+  iProyecto = m_InicioCierre.IdProyectoEnCurso
+  If iProyecto <= 0 Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+
+  ' --- 2. LAS REFERENCIAS DE LA BASE, AL ARCHIVO QUE LEE EL SCRIPT ---
+  sTmp = m_InicioCierre.RutaProyectoEnCurso &/ "tmp"
+  Try Mkdir sTmp
+  cReferencias = LeerReferencias(iProyecto, sTmp &/ ARCHIVO_ENTRADA)
+  If Not cReferencias Then Return False
+  If cReferencias.Count = 0 Then
+    $sUltimoError = "Este proyecto todavía no tiene referencias."
+    Return False
+  Endif
+
+  ' --- 3. LA BÚSQUEDA, EN LA TERMINAL DEL PROYECTO (SC-53) ---
+  sGuardado = User.Home &/ DIR_GUARDADO &/ File.Name(m_InicioCierre.RutaProyectoEnCurso) & "--referencias.json"
+  aArgumentos.Add(sTmp &/ ARCHIVO_ENTRADA)
+  aArgumentos.Add(sTmp &/ ARCHIVO_SALIDA)
+  aArgumentos.Add(sGuardado)
+  iResultado = m_Lanzadora.EjecutarScript(SCRIPT, aArgumentos, 120 + cReferencias.Count * SEGUNDOS_POR_REFERENCIA, "Buscando datos de las referencias")
+
+  ' --- 4. MIENTRAS TANTO SE PUDO CAMBIAR DE PROYECTO (RC-GM-16) ---
+  If m_InicioCierre.IdProyectoEnCurso <> iProyecto Then
+    $sUltimoError = "Se cambió de proyecto durante la búsqueda: no se muestra nada. Lo consultado quedó guardado."
+    Return False
+  Endif
+  Select Case iResultado
+    Case m_Lanzadora.SALIDA_OK, m_Lanzadora.SALIDA_AVISOS
+      $iProyecto = iProyecto
+      $iReferencias = cReferencias.Count
+      Return LeerSalida(sTmp &/ ARCHIVO_SALIDA, cReferencias)
+    Case m_Lanzadora.SALIDA_INTERRUMPIDA
+      $sUltimoError = "Búsqueda interrumpida. Lo consultado quedó guardado: «Buscar» sigue desde ahí."
+    Case m_Lanzadora.RESULTADO_EN_CURSO
+      $sUltimoError = "Hay otro trabajo corriendo en la terminal. Esperá a que termine."
+    Case m_Lanzadora.RESULTADO_NO_LANZADO
+      $sUltimoError = "No se pudo empezar la búsqueda."
+    Case Else
+      $sUltimoError = "La búsqueda no terminó. El motivo está en la terminal."
+  End Select
+
+  Return False
+
+End
+
+' ============================================
+' Función   : LeerReferencias
+' Propósito : Las referencias del proyecto con todos sus campos. Las deja además
+'             en el archivo de entrada del script
+' Parámetros: iProyecto As Integer — el proyecto
+'             sArchivo As String — el archivo que se escribe
+' Retorna   : Collection — id → CFichaCatalogo con la parte de la base; Null si
+'             falló (motivo en UltimoError)
+' ============================================
+Private Function LeerReferencias(iProyecto As Integer, sArchivo As String) As Collection
+
+  Dim rPares As Result
+  Dim cReferencias As New Collection
+  Dim oReferencia As CFichaCatalogo
+  Dim aLineas As New String[]
+  Dim sId As String
+  Dim sValor As String
+
+  ' --- 1. CONSULTA. EL Commit FUERZA UNA LECTURA NUEVA: OTRA PERSONA PUDO
+  ' CAMBIAR UNA REFERENCIA (VER m_Bibtex.VerificarCambiosReferencias) ---
+  Try m_ConexionBD.mConn.Commit()
+  Try rPares = m_ConexionBD.mConn.Exec("SELECT b.id, b.clave_bibtex, b.tipo_de_entrada, c.campo, c.valor " &
+    "FROM bibtex b JOIN bibtex_campo c ON c.id_bibtex = b.id WHERE b.id_proyecto = &1 ORDER BY b.clave_bibtex, b.id", iProyecto)
+  If Error Then
+    $sUltimoError = "No se pudieron leer las referencias: " & m_RedServidor.Explicar(Error.Text)
+    Return Null
+  Endif
+
+  ' --- 2. UN RENGLÓN POR DATO ---
+  While rPares.Available
+    sId = CStr(rPares!id)
+    If Not cReferencias.Exist(sId) Then
+      oReferencia = New CFichaCatalogo
+      oReferencia.IdBibtex = rPares!id
+      oReferencia.Clave = rPares!clave_bibtex
+      oReferencia.Tipo = rPares!tipo_de_entrada
+      oReferencia.Campos = New Collection
+      cReferencias[sId] = oReferencia
+    Endif
+    sValor = EnUnRenglon(rPares!valor)
+    cReferencias[sId].Campos[CStr(rPares!campo)] = sValor
+    aLineas.Add([sId, EnUnRenglon(rPares!clave_bibtex), EnUnRenglon(rPares!tipo_de_entrada), CStr(rPares!campo), sValor].Join("\t"))
+    rPares.MoveNext
+  Wend
+
+  ' --- 3. ARCHIVO ---
+  Try File.Save(sArchivo, aLineas.Join("\n") & "\n")
+  If Error Then
+    $sUltimoError = "No se pudo escribir en tmp/ del proyecto: " & Error.Text
+    Return Null
+  Endif
+
+  Return cReferencias
+
+End
+
+' ============================================
+' Función   : EnUnRenglon
+' Propósito : Un valor sin tabulaciones ni saltos, como lo compara el script
+' Parámetros: sValor As String — el valor
+' Retorna   : String
+' ============================================
+Private Function EnUnRenglon(sValor As String) As String
+
+  Return Trim(Replace(Replace(Replace(sValor, "\t", " "), "\r", ""), "\n", " "))
+
+End
+
+' ============================================
+' Función   : LeerSalida
+' Propósito : Lee el TSV del script (su formato está en completar_referencias.py)
+'             y arma las filas. Lo descartado en el libro vuelve descartado
+' Parámetros: sArchivo As String — el TSV
+'             cReferencias As Collection — id → la referencia de la base
+' Retorna   : Boolean — True si se pudo leer
+' ============================================
+Private Function LeerSalida(sArchivo As String, cReferencias As Collection) As Boolean
+
+  Dim sContenido As String
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim aMemoria As String[]
+  Dim aClaves As String[]
+  Dim oFicha As CFichaCatalogo
+  Dim oDato As CDatoReferencia
+  Dim oReferencia As CFichaCatalogo
+
+  ' --- 1. LOS DOS ARCHIVOS ---
+  Try sContenido = File.Load(sArchivo)
+  If Error Then
+    $sUltimoError = "No se pudo leer el resultado de la búsqueda: " & Error.Text
+    Return False
+  Endif
+  aMemoria = LeerMemoria()
+  If Not aMemoria Then Return False
+
+  ' --- 2. CADA RENGLÓN ES S, R, C O D ---
+  For Each sLinea In Split(sContenido, "\n", "", True)
+    aCampos = Split(sLinea, "\t")
+    Select Case aCampos[0]
+
+      Case "S"
+        If aCampos.Count = 3 Then $aServicios.Add(aCampos[1] & " " & aCampos[2])
+
+      Case "R"
+        If aCampos.Count <> 3 Or If Not cReferencias.Exist(aCampos[1]) Then Continue
+        If ["sin", "falla", "aparte"].Exist(aCampos[2]) Then
+          If Not $cSinFicha.Exist(aCampos[2]) Then $cSinFicha[aCampos[2]] = New String[]
+          aClaves = $cSinFicha[aCampos[2]]
+          aClaves.Add(aCampos[1])
+          $cSinFicha[aCampos[2] & aCampos[1]] = DescribirReferencia(cReferencias[aCampos[1]])
+        Endif
+
+      Case "C"
+        oFicha = Null
+        If aCampos.Count <> 13 Or If Not cReferencias.Exist(aCampos[1]) Then Continue
+        oReferencia = cReferencias[aCampos[1]]
+        oFicha = New CFichaCatalogo
+        oFicha.IdBibtex = oReferencia.IdBibtex
+        oFicha.Clave = oReferencia.Clave
+        oFicha.Tipo = oReferencia.Tipo
+        oFicha.Campos = oReferencia.Campos
+        oFicha.Segura = aCampos[3] = "1"
+        oFicha.Fuente = aCampos[4]
+        oFicha.Enlace = aCampos[5]
+        oFicha.Titulo = aCampos[6]
+        oFicha.Autores = aCampos[7]
+        oFicha.Anio = aCampos[8]
+        oFicha.TipoCatalogo = aCampos[9]
+        oFicha.Donde = aCampos[10]
+        oFicha.Fecha = aCampos[11]
+        oFicha.Porque = aCampos[12]
+        If Not oFicha.Segura Then oFicha.Estado = "pendiente"
+        If aMemoria.Exist(RenglonFicha(oFicha)) Then oFicha.Estado = "descartada"
+        $aFichas.Add(oFicha)
+
+      Case "D"
+        ' LOS DATOS VIENEN DEBAJO DE SU FICHA. UN CAMPO QUE EL CATÁLOGO DE LA
+        ' APLICACIÓN NO CONOCE NO SE PUEDE GUARDAR (bibtex_campo_catalogo)
+        If aCampos.Count <> 8 Or If Not oFicha Then Continue
+        If Not m_Bibtex.EsCampo(aCampos[4]) Then Continue
+        oDato = New CDatoReferencia
+        oDato.Ficha = oFicha
+        oDato.Clase = aCampos[3]
+        oDato.Campo = aCampos[4]
+        oDato.Actual = aCampos[5]
+        oDato.Hallado = aCampos[6]
+        oDato.Motivo = aCampos[7]
+        oDato.Estado = If(aMemoria.Exist(RenglonDato(oDato)), "descartada", "pendiente")
+        oFicha.Datos.Add(oDato)
+    End Select
+  Next
+
+  ' --- 3. LAS FILAS ---
+  ArmarFilas()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : ArmarFilas
+' Propósito : Las filas en el orden de la grilla: primero las fichas que hay que
+'             confirmar, después las que tienen algo para decidir y al final las
+'             descartadas. Una dudosa muestra sus datos cuando se confirma
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ArmarFilas()
+
+  Dim oFicha As CFichaCatalogo
+  Dim oDato As CDatoReferencia
+  Dim iGrupo As Integer
+
+  $aFilas.Clear()
+  For iGrupo = 0 To 2
+    For Each oFicha In $aFichas
+      ' UNA FICHA IGUAL A LA BASE NO TIENE NADA PARA DECIDIR: VA AL INFORME
+      If oFicha.Datos.Count = 0 Then Continue
+      If Grupo(oFicha) <> iGrupo Then Continue
+      oDato = New CDatoReferencia
+      oDato.Ficha = oFicha
+      $aFilas.Add(oDato)
+      If Not SeVenSusDatos(oFicha) Then Continue
+      For Each oDato In oFicha.Datos
+        $aFilas.Add(oDato)
+      Next
+    Next
+  Next
+
+End
+
+' ============================================
+' Función   : Grupo
+' Propósito : El lugar de una ficha en la grilla
+' Parámetros: oFicha As CFichaCatalogo — la ficha
+' Retorna   : Integer — 0 por confirmar, 1 con datos para decidir, 2 al final
+' ============================================
+Private Function Grupo(oFicha As CFichaCatalogo) As Integer
+
+  Dim oDato As CDatoReferencia
+
+  If oFicha.Estado = "pendiente" Then Return 0
+  If oFicha.Estado = "descartada" Then Return 2
+  For Each oDato In oFicha.Datos
+    If oDato.Estado = "pendiente" Then Return 1
+  Next
+
+  Return 2
+
+End
+
+' ============================================
+' Función   : SeVenSusDatos
+' Propósito : Si la ficha muestra sus datos: es segura o la persona la confirmó
+' Parámetros: oFicha As CFichaCatalogo — la ficha
+' Retorna   : Boolean
+' ============================================
+Private Function SeVenSusDatos(oFicha As CFichaCatalogo) As Boolean
+
+  If oFicha.Estado = "descartada" Then Return False
+  Return oFicha.Segura Or oFicha.Estado = "aceptada"
+
+End
+
+' ============================================
+' Función   : EstadoFila
+' Propósito : El estado de una fila, para saber cuál es la próxima por decidir
+' Parámetros: oFila As CDatoReferencia — la fila
+' Retorna   : String — el del dato o, en el encabezado, el de la ficha
+' ============================================
+Public Function EstadoFila(oFila As CDatoReferencia) As String
+
+  If oFila.Campo = "" Then Return oFila.Ficha.Estado
+  Return oFila.Estado
+
+End
+
+' ============================================
+' Función   : Pendientes
+' Propósito : Cuántas decisiones faltan
+' Parámetros: ninguno
+' Retorna   : Integer
+' ============================================
+Public Function Pendientes() As Integer
+
+  Dim oFila As CDatoReferencia
+  Dim iCuenta As Integer
+
+  For Each oFila In $aFilas
+    If EstadoFila(oFila) = "pendiente" Then Inc iCuenta
+  Next
+
+  Return iCuenta
+
+End
+
+' ============================================
+' Función   : TextosDeFila
+' Propósito : Las cuatro columnas de una fila: estado, campo, lo que hay en la
+'             base y lo que hay en la red
+' Parámetros: oFila As CDatoReferencia — la fila
+' Retorna   : String[] — cuatro textos
+' ============================================
+Public Function TextosDeFila(oFila As CDatoReferencia) As String[]
+
+  Dim oFicha As CFichaCatalogo
+  Dim sEstado As String
+  Dim sRed As String
+
+  oFicha = oFila.Ficha
+
+  ' --- 1. EL ENCABEZADO: LA REFERENCIA ---
+  If oFila.Campo = "" Then
+    If oFicha.Estado = "pendiente" Then
+      sEstado = "¿es esta?"
+    Else If oFicha.Estado = "aceptada" Then
+      sEstado = "es esta"
+    Else If oFicha.Estado = "descartada" Then
+      sEstado = "descartada"
+    Endif
+    sRed = oFicha.Fuente & ": " & oFicha.Titulo
+    If oFicha.Estado = "pendiente" And If oFicha.Respuesta <> "" Then sRed = "Según el modelo, " & DecirRespuesta(oFicha.Respuesta) & " · " & sRed
+    Return [sEstado, oFicha.Clave, Valor(oFicha, "title"), sRed]
+  Endif
+
+  ' --- 2. UN DATO ---
+  Select Case oFila.Estado
+    Case "pendiente"
+      sEstado = If(oFila.Clase = "completar", "falta", "distinto")
+    Case "caida"
+      sEstado = "cambió"
+    Case "aceptada"
+      sEstado = "aceptado"
+    Case Else
+      sEstado = "descartado"
+  End Select
+
+  Return [sEstado, NombreCampo(oFila.Campo), If(oFila.Actual = "", "—", oFila.Actual), If(oFila.Hallado = "", "(quitar)", oFila.Hallado)]
+
+End
+
+' ============================================
+' Función   : NombreCampo
+' Propósito : Un campo de biblatex dicho para la persona, con su nombre
+' Parámetros: sCampo As String — el campo
+' Retorna   : String — «Páginas (pages)»
+' ============================================
+Public Function NombreCampo(sCampo As String) As String
+
+  Dim sNombre As String
+
+  Select Case sCampo
+    Case "author"
+      sNombre = "Autores"
+    Case "editor"
+      sNombre = "A cargo del libro"
+    Case "title"
+      sNombre = "Título"
+    Case "year", "date"
+      sNombre = "Año"
+    Case "journaltitle"
+      sNombre = "Revista"
+    Case "booktitle"
+      sNombre = "Libro"
+    Case "volume"
+      sNombre = "Volumen"
+    Case "number"
+      sNombre = "Número"
+    Case "pages"
+      sNombre = "Páginas"
+    Case "eid"
+      sNombre = "Código del artículo"
+    Case "publisher"
+      sNombre = "Editorial"
+    Case "location"
+      sNombre = "Lugar"
+    Case "doi"
+      Return "DOI"
+    Case Else
+      Return sCampo
+  End Select
+
+  Return sNombre & " (" & sCampo & ")"
+
+End
+
+' ============================================
+' Función   : Valor
+' Propósito : Un campo de la referencia de la base
+' Parámetros: oFicha As CFichaCatalogo — la ficha
+'             sCampo As String — el campo
+' Retorna   : String — vacío si no está cargado (GV-98)
+' ============================================
+Private Function Valor(oFicha As CFichaCatalogo, sCampo As String) As String
+
+  If Not oFicha.Campos.Exist(sCampo) Then Return ""
+  Return oFicha.Campos[sCampo]
+
+End
+
+' ============================================
+' Función   : AnioDeBase
+' Propósito : El año de la referencia: el de year o el comienzo de date
+' Parámetros: oFicha As CFichaCatalogo — la ficha
+' Retorna   : String
+' ============================================
+Private Function AnioDeBase(oFicha As CFichaCatalogo) As String
+
+  If Valor(oFicha, "date") <> "" Then Return Left(Valor(oFicha, "date"), 4)
+  Return Valor(oFicha, "year")
+
+End
+
+' ============================================
+' Función   : DondeDeBase
+' Propósito : Revista o libro de la referencia
+' Parámetros: oFicha As CFichaCatalogo — la ficha
+' Retorna   : String
+' ============================================
+Private Function DondeDeBase(oFicha As CFichaCatalogo) As String
+
+  If Valor(oFicha, "journaltitle") <> "" Then Return Valor(oFicha, "journaltitle")
+  Return Valor(oFicha, "booktitle")
+
+End
+
+' ============================================
+' Función   : DescribirReferencia
+' Propósito : La referencia de la base en un renglón
+' Parámetros: oFicha As CFichaCatalogo — la referencia
+' Retorna   : String — «Cerri, Chiara (2016). Título. Revista»
+' ============================================
+Private Function DescribirReferencia(oFicha As CFichaCatalogo) As String
+
+  Dim sQuien As String
+
+  sQuien = Valor(oFicha, "author")
+  If sQuien = "" Then sQuien = Valor(oFicha, "editor")
+
+  Return Trim(Replace(sQuien, " and ", "; ") & " (" & AnioDeBase(oFicha) & "). " & Valor(oFicha, "title") & If(DondeDeBase(oFicha) = "", "", ". " & DondeDeBase(oFicha)))
+
+End
+
+' ============================================
+' Función   : DescribirCatalogo
+' Propósito : La ficha del catálogo en un renglón
+' Parámetros: oFicha As CFichaCatalogo — la ficha
+' Retorna   : String
+' ============================================
+Private Function DescribirCatalogo(oFicha As CFichaCatalogo) As String
+
+  Return Trim(oFicha.Autores & " (" & oFicha.Anio & "). " & oFicha.Titulo & If(oFicha.Donde = "", "", ". " & oFicha.Donde) & " [" & oFicha.TipoCatalogo & "]")
+
+End
+
+' ============================================
+' Función   : Visor
+' Propósito : Lo que muestra el visor de una fila: la referencia de la base, el
+'             cambio (rojo lo que sale, verde lo que entra) y la ficha del catálogo
+' Parámetros: oFila As CDatoReferencia — la fila
+' Retorna   : String — HTML
+' ============================================
+Public Function Visor(oFila As CDatoReferencia) As String
+
+  Dim sHtml As String
+  Dim oFicha As CFichaCatalogo
+
+  oFicha = oFila.Ficha
+
+  ' --- 1. EL CAMBIO DE UN DATO (SC-15: POR HTML) ---
+  If oFila.Campo <> "" Then
+    sHtml = "<b>" & Html$(NombreCampo(oFila.Campo)) & "</b>: "
+    If oFila.Actual <> "" Then sHtml &= "<span style='background-color:#ffd7d7; text-decoration:line-through'>" & Html$(oFila.Actual) & "</span> "
+    If oFila.Hallado <> "" Then
+      sHtml &= "<span style='background-color:#d7f5d7'>" & Html$(oFila.Hallado) & "</span>"
+    Else
+      sHtml &= "<i>quitar el dato</i>"
+    Endif
+    sHtml &= "<br><br>"
+  Else If oFicha.Estado = "pendiente" Then
+    sHtml = "<b>¿Las dos fichas son de la misma obra?</b> No es seguro: " & Html$(oFicha.Porque) & ".<br>«Aceptar»: sí, mostrar los datos que trae. «Descartar»: no, es otra.<br><br>"
+  Endif
+
+  ' --- 2. LAS DOS FICHAS, UNA DEBAJO DE LA OTRA ---
+  sHtml &= "<b>En la base</b> (" & Html$(oFicha.Clave) & ")<br>" & Html$(DescribirReferencia(oFicha)) & "<br><br>"
+  sHtml &= "<b>En " & Html$(oFicha.Fuente) & "</b><br>" & Html$(DescribirCatalogo(oFicha))
+
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : Explicacion
+' Propósito : De dónde salió el dato y qué hay que saber antes de aceptarlo. La
+'             arma la aplicación: no la escribe ningún modelo
+' Parámetros: oFila As CDatoReferencia — la fila
+' Retorna   : String
+' ============================================
+Public Function Explicacion(oFila As CDatoReferencia) As String
+
+  Dim aPartes As New String[]
+  Dim oFicha As CFichaCatalogo
+
+  oFicha = oFila.Ficha
+  If oFila.DePersona Then
+    aPartes.Add("El valor lo escribiste vos")
+  Else
+    aPartes.Add("Encontrado en " & oFicha.Fuente & " el " & oFicha.Fecha & ": " & oFicha.Enlace)
+  Endif
+  If oFila.Motivo <> "" Then aPartes.Add(oFila.Motivo)
+  If oFicha.Respuesta <> "" Then aPartes.Add("Según el modelo, " & DecirRespuesta(oFicha.Respuesta) & ": " & oFicha.Motivo)
+
+  Return aPartes.Join("  ·  ")
+
+End
+
+' ============================================
+' Función   : DecirRespuesta
+' Propósito : La respuesta del modelo dicha para la persona
+' Parámetros: sRespuesta As String — misma, otra o no se sabe
+' Retorna   : String
+' ============================================
+Private Function DecirRespuesta(sRespuesta As String) As String
+
+  If sRespuesta = "misma" Then Return "es la misma obra"
+  If sRespuesta = "otra" Then Return "es otra obra"
+  Return "no se puede saber"
+
+End
+
+' ============================================
+' Función   : AceptarFicha
+' Propósito : La persona dijo que es la misma obra: sus datos pasan a la grilla.
+'             No escribe nada en la base
+' Parámetros: oFicha As CFichaCatalogo — la ficha
+' Retorna   : nada
+' ============================================
+Public Sub AceptarFicha(oFicha As CFichaCatalogo)
+
+  Dim i As Integer
+  Dim iDonde As Integer
+  Dim oDato As CDatoReferencia
+
+  ' LAS DEMÁS FILAS NO SE MUEVEN: LOS DATOS SE INTERCALAN DEBAJO
+  oFicha.Estado = "aceptada"
+  iDonde = -1
+  For i = 0 To $aFilas.Max
+    If $aFilas[i].Ficha = oFicha And If $aFilas[i].Campo = "" Then iDonde = i
+  Next
+  If iDonde < 0 Then Return
+  For Each oDato In oFicha.Datos
+    Inc iDonde
+    $aFilas.Add(oDato, iDonde)
+  Next
+
+End
+
+' ============================================
+' Función   : Aplicar
+' Propósito : Escribe en la base el dato de una fila, solo si ahí sigue lo que
+'             había al buscar. Cambia ese campo y ningún otro
+' Parámetros: oDato As CDatoReferencia — el dato
+' Retorna   : Boolean — True si se escribió; si no, el motivo en UltimoError
+' ============================================
+Public Function Aplicar(oDato As CDatoReferencia) As Boolean
+
+  Dim hConn As Connection
+  Dim rActual As Result
+  Dim sAhora As String
+  Dim iId As Integer
+
+  ' --- 1. VALIDACIÓN: EL PROYECTO DE LA BÚSQUEDA (RC-GM-16) Y LAS ÓRDENES DE
+  ' LaTeX, COMO AL GUARDAR UNA REFERENCIA (SC-58) ---
+  $sUltimoError = ""
+  If m_InicioCierre.IdProyectoEnCurso <> $iProyecto Then
+    $sUltimoError = "La búsqueda es de otro proyecto: volvé a buscar."
+    Return False
+  Endif
+  If oDato.Hallado <> "" And If Not m_Bibtex.EsCampoLiteral(oDato.Campo) Then
+    $sUltimoError = m_Bibtex.ProblemaOrdenesLatex(oDato.Hallado, m_Bibtex.NivelesEnquote(oDato.Campo, oDato.Ficha.Tipo))
+    If $sUltimoError <> "" Then
+      $sUltimoError = "Ese valor no se puede guardar: " & $sUltimoError & ". Usá «Corregir»."
+      Return False
+    Endif
+  Endif
+  iId = oDato.Ficha.IdBibtex
+  hConn = m_ConexionBD.mConn
+
+  ' --- 2. LO QUE HAY AHORA EN LA BASE. FOR UPDATE: NADIE LO CAMBIA EN EL MEDIO ---
+  Try hConn.Begin()
+  If Error Then
+    $sUltimoError = m_RedServidor.Explicar(Error.Text)
+    Return False
+  Endif
+  Try rActual = hConn.Exec("SELECT b.id, c.valor FROM bibtex b LEFT JOIN bibtex_campo c ON c.id_bibtex = b.id AND c.campo = &1 " &
+    "WHERE b.id = &2 AND b.id_proyecto = &3 FOR UPDATE", oDato.Campo, iId, $iProyecto)
+  If Error Then Goto Fallo
+  If Not rActual.Available Then
+    Try hConn.Rollback()
+    oDato.Estado = "caida"
+    $sUltimoError = "La referencia ya no está en el proyecto."
+    Return False
+  Endif
+  If Not IsNull(rActual!valor) Then sAhora = EnUnRenglon(rActual!valor)
+  If sAhora <> oDato.Actual Then
+    Try hConn.Rollback()
+    oDato.Estado = "caida"
+    $sUltimoError = "Ese dato cambió en la base después de la búsqueda: ahora dice «" & sAhora & "». No se tocó."
+    Return False
+  Endif
+
+  ' --- 3. EL CAMPO, Y LA FECHA DE LA REFERENCIA ---
+  ' LA TABLA NO ADMITE VALORES VACÍOS: QUITAR UN DATO ES BORRAR SU FILA (SC-102)
+  If oDato.Hallado = "" Then
+    Try hConn.Exec("DELETE FROM bibtex_campo WHERE id_bibtex = &1 AND campo = &2", iId, oDato.Campo)
+  Else If sAhora = "" Then
+    Try hConn.Exec("INSERT INTO bibtex_campo (id_bibtex, campo, valor) VALUES (&1, &2, &3)", iId, oDato.Campo, oDato.Hallado)
+  Else
+    Try hConn.Exec("UPDATE bibtex_campo SET valor = &3 WHERE id_bibtex = &1 AND campo = &2", iId, oDato.Campo, oDato.Hallado)
+  Endif
+  If Error Then Goto Fallo
+  Try hConn.Exec("UPDATE bibtex SET fecha_modificacion = NOW() WHERE id = &1", iId)
+  If Error Then Goto Fallo
+  Try hConn.Commit()
+  If Error Then Goto Fallo
+
+  ' --- 4. LO QUE SE VE EN «Biblio» ---
+  oDato.Estado = "aceptada"
+  oDato.Ficha.Campos[oDato.Campo] = oDato.Hallado
+  RefrescarBiblio(oDato)
+
+  Return True
+
+  ' EL TEXTO DEL ERROR, ANTES DEL Rollback, QUE PASA POR EL DRIVER (GV-173)
+Fallo:
+  $sUltimoError = "No se pudo escribir en la base: " & m_RedServidor.Explicar(Error.Text)
+  Try hConn.Rollback()
+  Return False
+
+End
+
+' ============================================
+' Función   : RefrescarBiblio
+' Propósito : Si la referencia está abierta en el formulario, le pone el dato
+'             nuevo: guardar el formulario reescribe todos los campos y volvería
+'             atrás lo aceptado. La grilla se recarga si cambió algo que muestra
+' Parámetros: oDato As CDatoReferencia — el dato ya escrito
+' Retorna   : nada
+' ============================================
+Private Sub RefrescarBiblio(oDato As CDatoReferencia)
+
+  Dim sControl As String
+  Dim sEnPantalla As String
+  Dim iId As Integer
+
+  ' --- 1. EL FORMULARIO: SOLO ESE CONTROL, Y SI NO TIENE ALGO SIN GUARDAR ---
+  iId = FMain.id_bibtex.Value
+  If iId = oDato.Ficha.IdBibtex Then
+    sControl = m_Bibtex.ControlDeCampo(oDato.Campo)
+    If sControl <> "" Then
+      sEnPantalla = Object.GetProperty(FMain[sControl], "Text")
+      If EnUnRenglon(sEnPantalla) = oDato.Actual Then
+        Object.SetProperty(FMain[sControl], "Text", oDato.Hallado)
+      Else
+        $sUltimoError = "Esa referencia está abierta en «Biblio» con otro valor sin guardar en ese campo: si la guardás, queda ese."
+      Endif
+    Endif
+  Endif
+
+  ' --- 2. LA GRILLA DE REFERENCIAS ---
+  If ["author", "editor", "title", "year", "date"].Exist(oDato.Campo) Then
+    m_Bibtex.RecargarSoloGridReferencias()
+    m_Bibtex.RestaurarSeleccionReferencia(iId)
+  Endif
+
+End
+
+' ============================================
+' Función   : PonerValor
+' Propósito : La persona escribió otro valor con «Corregir». Falta aceptarlo
+' Parámetros: oDato As CDatoReferencia — el dato
+'             sValor As String — el valor nuevo
+' Retorna   : nada
+' ============================================
+Public Sub PonerValor(oDato As CDatoReferencia, sValor As String)
+
+  oDato.Hallado = EnUnRenglon(sValor)
+  oDato.DePersona = True
+
+End
+
+' ============================================
+' Función   : RenglonDato
+' Propósito : Cómo se anota un dato descartado. Si el catálogo cambia el valor,
+'             se vuelve a proponer
+' Parámetros: oDato As CDatoReferencia — el dato
+' Retorna   : String
+' ============================================
+Private Function RenglonDato(oDato As CDatoReferencia) As String
+
+  Return oDato.Ficha.IdBibtex & " | " & oDato.Campo & " | " & oDato.Hallado
+
+End
+
+' ============================================
+' Función   : RenglonFicha
+' Propósito : Cómo se anota una ficha descartada: no es la misma obra
+' Parámetros: oFicha As CFichaCatalogo — la ficha
+' Retorna   : String
+' ============================================
+Private Function RenglonFicha(oFicha As CFichaCatalogo) As String
+
+  Return oFicha.IdBibtex & " | otra obra | " & oFicha.Enlace
+
+End
+
+' ============================================
+' Función   : Descartar
+' Propósito : No proponer más un dato en este libro o, en el encabezado, ninguno
+'             de esa ficha. En una fila descartada, lo deshace
+' Parámetros: oFila As CDatoReferencia — la fila
+' Retorna   : Boolean — True si se anotó; si no, el motivo en UltimoError
+' ============================================
+Public Function Descartar(oFila As CDatoReferencia) As Boolean
+
+  Dim oFicha As CFichaCatalogo
+  Dim bVolver As Boolean
+
+  oFicha = oFila.Ficha
+
+  ' --- 1. UN DATO ---
+  If oFila.Campo <> "" Then
+    bVolver = oFila.Estado = "descartada"
+    If Not EscribirMemoria(RenglonDato(oFila), Not bVolver) Then Return False
+    oFila.Estado = If(bVolver, "pendiente", "descartada")
+    Return True
+  Endif
+
+  ' --- 2. LA FICHA ENTERA: SUS DATOS SALEN DE LA GRILLA O VUELVEN ---
+  bVolver = oFicha.Estado = "descartada"
+  If Not EscribirMemoria(RenglonFicha(oFicha), Not bVolver) Then Return False
+  oFicha.Estado = If(bVolver, If(oFicha.Segura, "", "pendiente"), "descartada")
+  ArmarFilas()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerMemoria
+' Propósito : Los renglones de lo descartado en el libro
+' Parámetros: ninguno
+' Retorna   : String[] — vacío si no hay; Null si no se pudo leer
+' ============================================
+Private Function LeerMemoria() As String[]
+
+  Dim aLineas As New String[]
+  Dim sContenido As String
+  Dim sLinea As String
+  Dim sRuta As String
+
+  sRuta = m_InicioCierre.RutaProyectoEnCurso &/ ARCHIVO_MEMORIA
+  If Not Exist(sRuta) Then Return aLineas
+  Try sContenido = File.Load(sRuta)
+  If Error Then
+    $sUltimoError = "No se pudo leer " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return Null
+  Endif
+  For Each sLinea In Split(sContenido, "\n", "", True)
+    sLinea = Trim(sLinea)
+    If sLinea = "" Or If Left(sLinea, 1) = "#" Then Continue
+    aLineas.Add(sLinea)
+  Next
+
+  Return aLineas
+
+End
+
+' ============================================
+' Función   : EscribirMemoria
+' Propósito : Agrega o quita un renglón en lo descartado del libro. Lo demás del
+'             archivo se conserva
+' Parámetros: sRenglon As String — el renglón
+'             bAgregar As Boolean — True agrega, False quita
+' Retorna   : Boolean — True si se escribió; si no, el motivo en UltimoError
+' ============================================
+Private Function EscribirMemoria(sRenglon As String, bAgregar As Boolean) As Boolean
+
+  Dim sContenido As String
+  Dim aNuevas As New String[]
+  Dim sLinea As String
+  Dim sRuta As String
+
+  ' --- 1. LO QUE HAY ---
+  $sUltimoError = ""
+  sRuta = m_InicioCierre.RutaProyectoEnCurso &/ ARCHIVO_MEMORIA
+  sContenido = "# Datos de las referencias que no hay que volver a proponer en este libro («Asistente», Completar referencias)"
+  If Exist(sRuta) Then
+    Try sContenido = File.Load(sRuta)
+    If Error Then
+      $sUltimoError = "No se pudo leer " & ARCHIVO_MEMORIA & ": " & Error.Text
+      Return False
+    Endif
+  Endif
+
+  ' --- 2. SIN ESE RENGLÓN, Y AL FINAL SI SE AGREGA ---
+  For Each sLinea In Split(RTrim(sContenido), "\n")
+    If Trim(sLinea) <> Trim(sRenglon) Then aNuevas.Add(sLinea)
+  Next
+  If bAgregar Then aNuevas.Add(Trim(sRenglon))
+  Try File.Save(sRuta, aNuevas.Join("\n") & "\n")
+  If Error Then
+    $sUltimoError = "No se pudo escribir " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : PorEnviar
+' Propósito : Las fichas dudosas por las que todavía no se preguntó
+' Parámetros: ninguno
+' Retorna   : CFichaCatalogo[]
+' ============================================
+Public Function PorEnviar() As CFichaCatalogo[]
+
+  Dim aFichas As New CFichaCatalogo[]
+  Dim oFicha As CFichaCatalogo
+
+  For Each oFicha In $aFichas
+    If oFicha.Estado = "pendiente" And If oFicha.Respuesta = "" Then aFichas.Add(oFicha)
+  Next
+
+  Return aFichas
+
+End
+
+' ============================================
+' Función   : SinConsultar
+' Propósito : Cuántas referencias quedaron sin respuesta de los catálogos
+' Parámetros: ninguno
+' Retorna   : Integer
+' ============================================
+Public Function SinConsultar() As Integer
+
+  Dim aIds As String[]
+
+  If Not $cSinFicha.Exist("falla") Then Return 0
+  aIds = $cSinFicha["falla"]
+
+  Return aIds.Count
+
+End
+
+' ============================================
+' Función   : ProximoLote
+' Propósito : Aparta las fichas de la próxima consulta
+' Parámetros: ninguno
+' Retorna   : Integer — cuántas son; 0 si no queda ninguna
+' ============================================
+Public Function ProximoLote() As Integer
+
+  Dim oFicha As CFichaCatalogo
+
+  $aLote.Clear()
+  For Each oFicha In PorEnviar()
+    If $aLote.Count = FICHAS_POR_CONSULTA Then Break
+    $aLote.Add(oFicha)
+  Next
+
+  Return $aLote.Count
+
+End
+
+' ============================================
+' Función   : ArmarConsulta
+' Propósito : Lo que sale al modelo en el lote apartado. Es lo que muestra «Ver
+'             salida»: los datos de las dos fichas, nada del texto del libro
+' Parámetros: ninguno
+' Retorna   : String — JSON
+' ============================================
+Public Function ArmarConsulta() As String
+
+  Dim aPares As New Variant[]
+  Dim cPar As Collection
+  Dim cBase As Collection
+  Dim cCatalogo As Collection
+  Dim cRaiz As New Collection
+  Dim oFicha As CFichaCatalogo
+  Dim sCampo As String
+  Dim i As Integer
+
+  For Each oFicha In $aLote
+    Inc i
+    cBase = New Collection
+    cBase["tipo"] = oFicha.Tipo
+    For Each sCampo In ["author", "editor", "title", "subtitle", "year", "date", "journaltitle", "booktitle", "publisher", "volume", "number", "pages"]
+      If Valor(oFicha, sCampo) <> "" Then cBase[sCampo] = Valor(oFicha, sCampo)
+    Next
+    cCatalogo = New Collection
+    cCatalogo["catalogo"] = oFicha.Fuente
+    cCatalogo["tipo"] = oFicha.TipoCatalogo
+    cCatalogo["autores"] = oFicha.Autores
+    cCatalogo["titulo"] = oFicha.Titulo
+    cCatalogo["anio"] = oFicha.Anio
+    ' UN VALOR VACÍO NO CREA LA CLAVE (GV-98)
+    If oFicha.Donde <> "" Then cCatalogo["publicado_en"] = oFicha.Donde
+    cPar = New Collection
+    cPar["id"] = i
+    cPar["en_la_base"] = cBase
+    cPar["en_el_catalogo"] = cCatalogo
+    cPar["duda"] = oFicha.Porque
+    aPares.Add(cPar)
+  Next
+  cRaiz["pares"] = aPares
+
+  Return JSON.Encode(cRaiz)
+
+End
+
+' ============================================
+' Función   : CostoAproximado
+' Propósito : Lo que costaría enviar lo que falta, tirando a más: un token cada
+'             tres caracteres, 1.000 del pedido por envío y 120 de cada respuesta
+' Parámetros: rModelo As Result — la fila de llm_modelos (m_IAControl)
+' Retorna   : Float — en USD; 0 si el modelo no tiene precios
+' ============================================
+Public Function CostoAproximado(rModelo As Result) As Float
+
+  Dim iFichas As Integer
+  Dim iLotes As Integer
+
+  iFichas = PorEnviar().Count
+  If ProximoLote() = 0 Then Return 0
+  iLotes = (iFichas + FICHAS_POR_CONSULTA - 1) \ FICHAS_POR_CONSULTA
+
+  Return m_IAControl.CostoConsulta(rModelo, iLotes * (1000 + String.Len(ArmarConsulta()) \ 3), 0, 0, iFichas * 120)
+
+End
+
+' ============================================
+' Función   : AplicarRespuesta
+' Propósito : Lee la respuesta del modelo sobre el lote. GUARDA (SC-129): solo
+'             valen los números que salieron y las tres respuestas pedidas. No
+'             decide nada: queda a la vista en la fila
+' Parámetros: sContenido As String — el texto del modelo (JSON)
+' Retorna   : Boolean — True si se pudo leer; si no, el motivo en UltimoError
+' ============================================
+Public Function AplicarRespuesta(sContenido As String) As Boolean
+
+  Dim aLista As Variant[]
+  Dim vDato As Variant
+  Dim cDato As Collection
+  Dim oFicha As CFichaCatalogo
+  Dim iNumero As Integer
+  Dim sRespuesta As String
+
+  ' --- 1. LA LISTA DE LA RESPUESTA ---
+  aLista = LeerLista(sContenido, "respuestas")
+  If Not aLista Then Return False
+
+  ' --- 2. CADA RESPUESTA, EN SU FICHA ---
+  For Each vDato In aLista
+    ' TypeOf Y Object.Type EN If SEPARADOS (GV-98, RC-GM-17)
+    cDato = Null
+    If TypeOf(vDato) = gb.Object Then
+      If vDato Is Collection Then cDato = vDato
+    Endif
+    If Not cDato Then Continue
+    iNumero = 0
+    Try iNumero = CInt(cDato["id"])
+    If iNumero < 1 Or iNumero > $aLote.Count Then Continue
+    sRespuesta = LCase(Dato(cDato, "respuesta"))
+    If Not ["misma", "otra", "no se sabe"].Exist(sRespuesta) Then Continue
+    $aLote[iNumero - 1].Respuesta = sRespuesta
+    $aLote[iNumero - 1].Motivo = Dato(cDato, "motivo")
+  Next
+
+  ' --- 3. LO QUE NO CONTESTÓ NO SE VUELVE A PREGUNTAR EN ESTE ENVÍO ---
+  For Each oFicha In $aLote
+    If oFicha.Respuesta = "" Then
+      oFicha.Respuesta = "no se sabe"
+      oFicha.Motivo = "no contestó por esta"
+    Endif
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerLista
+' Propósito : Una lista de la respuesta del modelo
+' Parámetros: sContenido As String — el texto del modelo
+'             sNombre As String — el nombre de la lista
+' Retorna   : Variant[] — la lista, que puede estar vacía; Null si la respuesta
+'             no tiene la forma pedida (motivo en UltimoError)
+' ============================================
+Private Function LeerLista(sContenido As String, sNombre As String) As Variant[]
+
+  Dim vRaiz As Variant
+  Dim cRaiz As Collection
+  Dim vLista As Variant
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  ' ALGUNOS MODELOS ENVUELVEN EL JSON EN ```json … ```: VALE DE LA PRIMERA LLAVE
+  ' A LA ÚLTIMA
+  $sUltimoError = "La respuesta del modelo no es JSON válido."
+  iDesde = InStr(sContenido, "{")
+  iHasta = RInStr(sContenido, "}")
+  If iDesde = 0 Or iHasta < iDesde Then Return Null
+  Try vRaiz = JSON.Decode(Mid(sContenido, iDesde, iHasta - iDesde + 1))
+  If Error Then Return Null
+  ' TypeOf Y Object.Type EN If SEPARADOS (GV-98, RC-GM-17)
+  $sUltimoError = "La respuesta del modelo no tiene la forma pedida."
+  If TypeOf(vRaiz) <> gb.Object Then Return Null
+  If Not (vRaiz Is Collection) Then Return Null
+  cRaiz = vRaiz
+  If Not cRaiz.Exist(sNombre) Then Return Null
+  vLista = cRaiz[sNombre]
+  If TypeOf(vLista) <> gb.Object Then Return Null
+  If Not (vLista Is Variant[]) Then Return Null
+  $sUltimoError = ""
+
+  Return vLista
+
+End
+
+' ============================================
+' Función   : Dato
+' Propósito : Un campo de texto de la respuesta (GV-98)
+' Parámetros: cDato As Collection — el elemento
+'             sClave As String — el campo
+' Retorna   : String — en un renglón; vacío si no está
+' ============================================
+Private Function Dato(cDato As Collection, sClave As String) As String
+
+  Dim sValor As String
+
+  If Not cDato.Exist(sClave) Then Return ""
+  Try sValor = CStr(cDato[sClave])
+
+  Return EnUnRenglon(sValor)
+
+End
+
+' ============================================
+' Función   : Informe
+' Propósito : La solapa «Informe»: qué se encontró, qué falta decidir y qué
+'             referencias no están en los catálogos
+' Parámetros: ninguno
+' Retorna   : String — HTML
+' ============================================
+Public Function Informe() As String
+
+  Dim oFicha As CFichaCatalogo
+  Dim oDato As CDatoReferencia
+  Dim cHalladas As New Collection
+  Dim iFaltan As Integer
+  Dim iDistintos As Integer
+  Dim iAceptados As Integer
+  Dim iDescartados As Integer
+  Dim iDudosas As Integer
+  Dim sHtml As String
+  Dim sServicio As String
+
+  ' --- 1. LAS CUENTAS ---
+  For Each oFicha In $aFichas
+    If oFicha.Estado = "pendiente" Then Inc iDudosas
+    If Not SeVenSusDatos(oFicha) Then Continue
+    cHalladas[CStr(oFicha.IdBibtex)] = True
+    For Each oDato In oFicha.Datos
+      Select Case oDato.Estado
+        Case "pendiente"
+          If oDato.Clase = "completar" Then
+            Inc iFaltan
+          Else
+            Inc iDistintos
+          Endif
+        Case "aceptada"
+          Inc iAceptados
+        Case "descartada"
+          Inc iDescartados
+      End Select
+    Next
+  Next
+
+  ' --- 2. LO QUE HAY QUE SABER PRIMERO ---
+  sHtml = "<b>Completar referencias</b><br><br>" & cHalladas.Count & " de las " & $iReferencias & " referencias están en los catálogos.<br>" &
+    "Para decidir: " & iFaltan & " dato(s) que faltan en la base y " & iDistintos & " distinto(s)." &
+    If(iDudosas > 0, " Además, " & iDudosas & " ficha(s) que no es seguro que sean la misma obra.", "") & "<br>" &
+    "Aceptados: " & iAceptados & " · Descartados: " & iDescartados & "<br><br>" &
+    "«Aceptar» escribe el dato en la base; con «Descartar» no se propone más en este libro. Un dato distinto no quiere decir que el de la base esté mal: mirá la ficha antes de aceptar, sobre todo en el año y los autores, que cambian la cita en todo el libro.<br>"
+  For Each sServicio In $aServicios
+    sHtml &= "<br><b>" & Html$(sServicio) & "</b>. Lo que faltó se pide con otro «Buscar».<br>"
+  Next
+
+  ' --- 3. LAS QUE NO TIENEN FICHA ---
+  sHtml &= ListaSinFicha("falla", "Quedaron sin consultar", "«Buscar» de nuevo pregunta solo por estas")
+  sHtml &= ListaSinFicha("sin", "No se encontraron", "es lo esperable en los libros y en muchos capítulos; no quiere decir que estén mal")
+  sHtml &= ListaSinFicha("aparte", "No se buscan", "páginas web y otros tipos que estos catálogos no registran, o sin autor ni título")
+
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : ListaSinFicha
+' Propósito : Una lista del informe, con las referencias de un estado
+' Parámetros: sEstado As String — sin, falla o aparte
+'             sTitulo As String — el título de la lista
+'             sAclaracion As String — qué significa
+' Retorna   : String — HTML; vacío si no hay ninguna
+' ============================================
+Private Function ListaSinFicha(sEstado As String, sTitulo As String, sAclaracion As String) As String
+
+  Dim aIds As String[]
+  Dim sId As String
+  Dim sHtml As String
+
+  If Not $cSinFicha.Exist(sEstado) Then Return ""
+  aIds = $cSinFicha[sEstado]
+  sHtml = "<br><b>" & sTitulo & ": " & aIds.Count & "</b> (" & sAclaracion & ")<br>"
+  For Each sId In aIds
+    sHtml &= Html$($cSinFicha[sEstado & sId]) & "<br>"
+  Next
+
+  Return sHtml
+
+End

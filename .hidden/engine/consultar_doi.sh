@@ -16,7 +16,9 @@
 #             bibtex (btnChequearCrossref). Dos columnas: clave TAB valor,
 #             con las claves de FEstructuraResultados.cValoresAplicar
 #             (doi, titulo, anio, paginas, issn, autor). Un dato que
-#             Crossref no tiene va vacío.
+#             Crossref no tiene va vacío. «autor» trae a todos, en la forma
+#             de biblatex («Apellido, Nombre and Apellido, Nombre»): se
+#             aplica sobre author, y con el primero solo se perdían los demás.
 #   titulo    hasta cinco candidatos de Crossref para un título
 #             (btnCrossrefTitulo). Siete columnas: score, tipo, DOI,
 #             título, año, primer autor, revista.
@@ -311,6 +313,25 @@ def primer_autor(m):
         return familia + ", " + nombre
     return familia or nombre or limpio(a.get("name"))
 
+def autores_biblatex(m):
+    # LA LISTA ENTERA PARA EL CAMPO author. UN NOMBRE SIN APELLIDO Y NOMBRE, O
+    # CON «and» ADENTRO, VA ENTRE LLAVES: biblatex LO PARTIRÍA. HAY REVISTAS QUE
+    # CARGAN LA LISTA DOS VECES: CADA PERSONA VA UNA SOLA VEZ
+    lista = []
+    for a in m.get("author") or []:
+        familia, nombre = limpio(a.get("family")), limpio(a.get("given"))
+        if familia and nombre:
+            uno = familia + ", " + nombre
+            if re.search(r"\band\b", uno):
+                uno = "{" + familia + "}, {" + nombre + "}"
+        else:
+            uno = familia or nombre or limpio(a.get("name"))
+            if re.search(r"\s|,", uno):
+                uno = "{" + uno + "}"
+        if uno and uno not in lista:
+            lista.append(uno)
+    return " and ".join(lista)
+
 filas = []
 
 if modo == "analisis":
@@ -388,7 +409,7 @@ elif modo == "crossref":
         ("anio", anio(m)),
         ("paginas", limpio(m.get("page"))),
         ("issn", limpio(issn[0]) if issn else ""),
-        ("autor", primer_autor(m)),
+        ("autor", autores_biblatex(m)),
     ]
 
 elif modo == "titulo":
