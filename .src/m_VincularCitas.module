@@ -21,11 +21,26 @@
 '   CONSULTAR     AGREGA «**NO LA ENCUENTRO**» DETRÁS DE LA LLAMADA, COMO LO
 '                 HACE HOY ALBERTO A MANO
 ' LA BASE LA LEE ESTE MÓDULO Y SE LA PASA AL SCRIPT EN UN ARCHIVO (SC-13).
+'
+' TAMBIÉN ES DUEÑO DE «Cotejar citas con la lista del autor» (30/12/2026): LA
+' MISMA COMPARACIÓN, CON originales/referencias.rtf|html EN LUGAR DE LA BASE
+' ($bLista). ES EL PASO DE ANTES, CUANDO LAS OBRAS TODAVÍA NO ESTÁN CARGADAS:
+'   LA «CLAVE» ES EL RENGLÓN DE LA LISTA. NO SE ESCRIBE EN EL TEXTO: ACEPTAR
+'              SOLO DA POR BUENA LA COINCIDENCIA
+'   LAS SEGURAS NO VAN A LA GRILLA: SE CUENTAN EN EL INFORME
+'   LO QUE NO TIENE PÁRRAFO EN LA LISTA QUEDA COMO Falta
+'   LAS REPETIDAS («Izquierdo 2008», 40 VECES) VAN AL MODELO UNA SOLA VEZ Y SE
+'              DECIDEN JUNTAS (VER Iguales)
 ' ==============================================================================
 
 ' LA TAREA: EL SUFIJO DE prompt-vincular.txt Y EL NOMBRE EN llm_consumo
 Public Const TAREA As String = "vincular"
 Private Const SCRIPT As String = "vincular_citas.pl"
+' LA TAREA QUE COMPARA CON LA LISTA DEL AUTOR, Y EL SCRIPT QUE LA LEE
+Public Const TAREA_LISTA As String = "cotejo"
+Private Const SCRIPT_LISTA As String = "cotejar_referencias.pl"
+' CUÁNTO DEL PÁRRAFO DE LA LISTA VE EL MODELO POR CANDIDATA
+Private Const REFERENCIA_MAXIMA As Integer = 300
 Private Const MARCA_CONSULTA As String = " **NO LA ENCUENTRO**"
 ' EL PÁRRAFO QUE VE EL MODELO, COMO MUCHO: UN PÁRRAFO LARGO SE RECORTA
 ' ALREDEDOR DE LA LLAMADA
@@ -43,6 +58,14 @@ Private $cEntradas As New Collection
 ' LAS CLAVES EN EL ORDEN DE LA BASE, PARA «Corregir»
 Private $aClaves As New String[]
 Private $sUltimoError As String
+' LA ÚLTIMA BÚSQUEDA FUE CONTRA LA LISTA DEL AUTOR, NO CONTRA LA BASE
+Private $bLista As Boolean
+Private $sNombreLista As String
+' LAS LLAMADAS QUE EL SCRIPT RESOLVIÓ SIN DUDA, QUE NO VAN A LA GRILLA, Y LAS
+' OBRAS DE LA LISTA QUE NOMBRAN (renglón → veces)
+Private $iSeguras As Integer
+Private $iRemisiones As Integer
+Private $cCitadas As New Collection
 
 ' ============================================
 ' Función   : UltimoError
@@ -108,6 +131,11 @@ Public Sub Limpiar()
   $aSospechas.Clear()
   $cEntradas.Clear()
   $aClaves.Clear()
+  $cCitadas.Clear()
+  $bLista = False
+  $sNombreLista = ""
+  $iSeguras = 0
+  $iRemisiones = 0
 
 End
 
@@ -116,10 +144,13 @@ End
 ' Propósito : Corre el script sobre el texto del editor y deja las llamadas
 '             con lo que el script pudo resolver solo
 ' Parámetros: sTexto As String — el texto del editor, tal como está
+'             sLista As String — el texto plano de la lista del autor, para
+'             comparar con ella en lugar de la base; vacío, con la base
+'             sNombreLista As String — el nombre de ese archivo, para mostrarlo
 ' Retorna   : Boolean — True si el script corrió; si no, el motivo en
 '             UltimoError
 ' ============================================
-Public Function Buscar(sTexto As String) As Boolean
+Public Function Buscar(sTexto As String, Optional sLista As String, Optional sNombreLista As String) As Boolean
 
   Dim sEntradas As String
   Dim sArchivo As String
@@ -144,7 +175,13 @@ Public Function Buscar(sTexto As String) As Boolean
   ' DEL EDITOR, CON LOS CAMBIOS SIN GUARDAR INCLUIDOS
   sEntradas = Temp$("citas-entradas") & ".tsv"
   sArchivo = Temp$("citas-texto") & ".md"
-  If Not EscribirEntradas(sEntradas) Then Return False
+  If sLista <> "" Then
+    $bLista = True
+    $sNombreLista = sNombreLista
+    If Not EscribirEntradasDeLista(sEntradas, sLista) Then Return False
+  Else
+    If Not EscribirEntradas(sEntradas) Then Return False
+  Endif
   Try File.Save(sArchivo, sTexto)
   If Error Then
     $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
@@ -154,8 +191,11 @@ Public Function Buscar(sTexto As String) As Boolean
   ' --- 3. EL SCRIPT; LOS DEMÁS .md DEL LIBRO, SOLO PARA LAS ENTRADAS SIN CITAR ---
   ' Exec CON ARRAY, NUNCA Shell (SC-05). -CSA: ARGUMENTOS Y SALIDA EN UTF-8,
   ' COMO leer_volcado.pl
-  aArgumentos = ["perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT, sEntradas, sArchivo]
-  aArgumentos.Insert(OtrosArchivos())
+  aArgumentos = ["perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT]
+  If $bLista Then aArgumentos.Add("--sueltas")
+  aArgumentos.Insert([sEntradas, sArchivo])
+  ' LAS CLAVES DE LOS DEMÁS .md SON DE LA BASE: CON LA LISTA NO DICEN NADA
+  If Not $bLista Then aArgumentos.Insert(OtrosArchivos())
   Try Exec aArgumentos To sSalida
   If Error Then
     $sUltimoError = "No se pudo lanzar " & SCRIPT & ": " & Error.Text
@@ -177,8 +217,244 @@ Public Function Buscar(sTexto As String) As Boolean
   For Each oLlamada In $aLlamadas
     oLlamada.Texto = String.Mid(sTexto, oLlamada.Inicio + 1, oLlamada.Largo)
   Next
+  If $bLista Then SepararSeguras()
 
   Return True
+
+End
+
+' ============================================
+' Función   : EscribirEntradasDeLista
+' Propósito : La lista del autor en el archivo que lee el script, en lugar de
+'             la base. La lee engine/cotejar_referencias.pl --entradas, el
+'             mismo de «Cotejar»: si la lista viene por capítulo, devuelve solo
+'             la sección del archivo abierto. Llena también $cEntradas
+' Parámetros: sRuta As String — el archivo a escribir
+'             sLista As String — el texto plano de la lista
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function EscribirEntradasDeLista(sRuta As String, sLista As String) As Boolean
+
+  Dim sRutaLista As String
+  Dim sSalida As String
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim aLineas As New String[]
+
+  ' --- 1. EL SCRIPT LEE LA LISTA (SC-13, SC-05) ---
+  sRutaLista = Temp$("citas-lista") & ".txt"
+  Try File.Save(sRutaLista, sLista)
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+  ' EL .md VA SOLO POR SU NOMBRE: DICE QUÉ SECCIÓN DE LA LISTA LE TOCA
+  Try Exec ["perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT_LISTA, "--entradas", sRutaLista, FMain.sRutaArchivoAbierto] To sSalida
+  If Error Then
+    $sUltimoError = "No se pudo lanzar " & SCRIPT_LISTA & ": " & Error.Text
+    Return False
+  Endif
+  Try Kill sRutaLista
+  If Process.LastValue <> 0 Then
+    $sUltimoError = SCRIPT_LISTA & " terminó con el código " & Process.LastValue & "."
+    Return False
+  Endif
+
+  ' --- 2. UNA LÍNEA POR OBRA: renglón, autores, año, vacío, título, párrafo ---
+  ' UNA SIGLA ES OTRO RENGLÓN CON LA MISMA CLAVE: CUENTA UNA VEZ
+  For Each sLinea In Split(sSalida, "\n", "", True)
+    aCampos = Split(sLinea, "\t")
+    If aCampos.Count < 6 Then Continue
+    aLineas.Add(aCampos.Copy(0, 5).Join("\t"))
+    If $cEntradas.Exist(aCampos[0]) Then Continue
+    $cEntradas[aCampos[0]] = [aCampos[1], aCampos[2], aCampos[5]]
+    $aClaves.Add(aCampos[0])
+  Next
+  If aLineas.Count = 0 Then
+    $sUltimoError = "No se encontraron referencias en " & $sNombreLista & "."
+    Return False
+  Endif
+
+  ' --- 3. ARCHIVO ---
+  Try File.Save(sRuta, aLineas.Join("\n") & "\n")
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : SepararSeguras
+' Propósito : Al cotejar con la lista, saca de la grilla lo que no hay que
+'             mirar: las llamadas con su obra segura (se cuentan) y los
+'             «ibid.», que dependen de la cita anterior
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub SepararSeguras()
+
+  Dim aRevisar As New CLlamadaCita[]
+  Dim oLlamada As CLlamadaCita
+  Dim oPieza As CPiezaCita
+  Dim bSegura As Boolean
+
+  For Each oLlamada In $aLlamadas
+    If oLlamada.Modo = "contexto" Then
+      Inc $iRemisiones
+      Continue
+    Endif
+    bSegura = True
+    For Each oPieza In oLlamada.Piezas
+      ' SIN CANDIDATAS NO HAY NADA QUE PREGUNTAR: FALTA EN LA LISTA
+      If oPieza.Estado = "sin_entrada" Then
+        oPieza.Falta = True
+        oPieza.Origen = "script"
+        oPieza.Motivo = "Ningún párrafo de la lista se parece."
+      Endif
+      If oPieza.Estado = "unica" Then
+        SumarCitada(oPieza.Clave)
+      Else
+        bSegura = False
+      Endif
+    Next
+    If bSegura Then
+      Inc $iSeguras
+    Else
+      aRevisar.Add(oLlamada)
+    Endif
+  Next
+  $aLlamadas = aRevisar
+
+End
+
+' ============================================
+' Función   : SumarCitada
+' Propósito : Cuenta una vez más una obra de la lista nombrada en el texto
+' Parámetros: sClave As String — el renglón de la lista
+' Retorna   : nada
+' ============================================
+Private Sub SumarCitada(sClave As String)
+
+  Dim iVeces As Integer
+
+  If $cCitadas.Exist(sClave) Then iVeces = $cCitadas[sClave]
+  $cCitadas[sClave] = iVeces + 1
+
+End
+
+' ============================================
+' Función   : EsLista
+' Propósito : Si los resultados son de la comparación con la lista del autor
+' Parámetros: ninguno
+' Retorna   : Boolean — True con la lista; False con la base
+' ============================================
+Public Function EsLista() As Boolean
+
+  Return $bLista
+
+End
+
+' ============================================
+' Función   : NombreLista
+' Propósito : El archivo de la lista con la que se comparó
+' Parámetros: ninguno
+' Retorna   : String — el nombre, sin la ruta
+' ============================================
+Public Function NombreLista() As String
+
+  Return $sNombreLista
+
+End
+
+' ============================================
+' Función   : Seguras
+' Propósito : Cuántas llamadas resolvió el script sin duda con la lista
+' Parámetros: ninguno
+' Retorna   : Integer — la cantidad
+' ============================================
+Public Function Seguras() As Integer
+
+  Return $iSeguras
+
+End
+
+' ============================================
+' Función   : Remisiones
+' Propósito : Cuántos «ibid.» y «op. cit.» quedaron fuera del cotejo
+' Parámetros: ninguno
+' Retorna   : Integer — la cantidad
+' ============================================
+Public Function Remisiones() As Integer
+
+  Return $iRemisiones
+
+End
+
+' ============================================
+' Función   : CitadasDeLaLista
+' Propósito : Las obras de la lista que el archivo nombra sin duda, para el
+'             informe
+' Parámetros: ninguno
+' Retorna   : String[] — el párrafo de la lista y cuántas veces, en su orden
+' ============================================
+Public Function CitadasDeLaLista() As String[]
+
+  Dim aObras As New String[]
+  Dim sClave As String
+
+  For Each sClave In $aClaves
+    If $cCitadas.Exist(sClave) Then aObras.Add(DescribirEntrada(sClave) & " — " & $cCitadas[sClave] & If($cCitadas[sClave] = 1, " vez", " veces"))
+  Next
+  Return aObras
+
+End
+
+' ============================================
+' Función   : Iguales
+' Propósito : Al cotejar con la lista, las llamadas pendientes que son la misma
+'             pregunta (los mismos autores, el mismo año y las mismas
+'             candidatas), con la que se pasa incluida. Lo que se resuelve de
+'             una vale para todas. Con la base, o si no se pudo leer, ella sola
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+' Retorna   : CLlamadaCita[] — la lista, nunca vacía
+' ============================================
+Public Function Iguales(oLlamada As CLlamadaCita) As CLlamadaCita[]
+
+  Dim aIguales As New CLlamadaCita[]
+  Dim oUna As CLlamadaCita
+  Dim sPregunta As String
+
+  aIguales.Add(oLlamada)
+  If Not $bLista Or oLlamada.Modo = "suelta" Then Return aIguales
+  sPregunta = Pregunta(oLlamada)
+  For Each oUna In $aLlamadas
+    If oUna.Id = oLlamada.Id Then Continue
+    If oUna.Estado <> "pendiente" Then Continue
+    If oUna.Modo = "suelta" Then Continue
+    If Pregunta(oUna) = sPregunta Then aIguales.Add(oUna)
+  Next
+  Return aIguales
+
+End
+
+' ============================================
+' Función   : Pregunta
+' Propósito : Lo que hace única a una llamada para el cotejo
+' Parámetros: oLlamada As CLlamadaCita — la llamada
+' Retorna   : String — autores, año y candidatas de cada pieza
+' ============================================
+Private Function Pregunta(oLlamada As CLlamadaCita) As String
+
+  Dim aPartes As New String[]
+  Dim oPieza As CPiezaCita
+
+  For Each oPieza In oLlamada.Piezas
+    aPartes.Add(oPieza.Autores & "|" & oPieza.Anio & "|" & oPieza.Candidatas.Join(","))
+  Next
+  Return aPartes.Join("¦")
 
 End
 
@@ -387,8 +663,16 @@ Public Function Propuesta(oLlamada As CLlamadaCita) As String
 
   ' --- 1. TODAS LAS PIEZAS CON SU ENTRADA ---
   For Each oPieza In oLlamada.Piezas
-    If oPieza.Clave = "" Then Return ""
+    If oPieza.Clave = "" And If Not oPieza.Falta Then Return ""
   Next
+
+  ' --- 1b. CON LA LISTA NO HAY CLAVE QUE ESCRIBIR: QUÉ PÁRRAFO LE TOCA ---
+  If $bLista Then
+    For Each oPieza In oLlamada.Piezas
+      aPartes.Add(If(oPieza.Falta, "No está en la lista", DescribirEntrada(oPieza.Clave)))
+    Next
+    Return aPartes.Join(" / ")
+  Endif
 
   ' --- 2. CADA PIEZA: PREFIJO, CLAVE Y PÁGINAS ---
   ' EN LA NARRATIVA LA CLAVE VA CON «-»: EL NOMBRE YA ESTÁ ESCRITO Y SALE COMO
@@ -423,7 +707,7 @@ Public Function Origen(oLlamada As CLlamadaCita) As String
   Dim sOrigen As String = "script"
 
   For Each oPieza In oLlamada.Piezas
-    If oPieza.Clave = "" Then Return "a decidir"
+    If oPieza.Clave = "" And If Not oPieza.Falta Then Return "a decidir"
     If oPieza.Origen = "persona" Then
       sOrigen = "persona"
     Else If oPieza.Origen = "modelo" And If sOrigen = "script" Then
@@ -448,8 +732,10 @@ Public Function Motivo(oLlamada As CLlamadaCita) As String
   Dim sLinea As String
 
   For Each oPieza In oLlamada.Piezas
-    sLinea = Trim(oPieza.Autores & " " & oPieza.Anio) & ": "
-    If oPieza.Clave <> "" Then sLinea &= oPieza.Clave & " (" & DescribirEntrada(oPieza.Clave) & "). "
+    sLinea = Trim(oPieza.Autores & " " & oPieza.Anio)
+    If sLinea <> "" Then sLinea &= ": "
+    ' EN EL COTEJO, EL PÁRRAFO DE LA LISTA YA ESTÁ EN EL VISOR
+    If oPieza.Clave <> "" And If Not $bLista Then sLinea &= oPieza.Clave & " (" & DescribirEntrada(oPieza.Clave) & "). "
     sLinea &= oPieza.Motivo
     aLineas.Add(sLinea)
   Next
@@ -470,6 +756,8 @@ Public Function DescribirEntrada(sClave As String) As String
 
   If Not $cEntradas.Exist(sClave) Then Return sClave
   aDatos = $cEntradas[sClave]
+  ' DE LA LISTA, EL PÁRRAFO COMO LO ESCRIBIÓ EL AUTOR
+  If $bLista Then Return aDatos[2]
   Return Trim(aDatos[0] & ", " & aDatos[1] & ". " & aDatos[2])
 
 End
@@ -499,6 +787,7 @@ Public Function NecesitaModelo(oLlamada As CLlamadaCita) As Boolean
 
   If oLlamada.Estado <> "pendiente" Then Return False
   For Each oPieza In oLlamada.Piezas
+    If oPieza.Falta Then Continue
     If oPieza.Clave = "" And If oPieza.Candidatas.Count > 0 Then Return True
   Next
   Return False
@@ -536,7 +825,7 @@ Public Function ArmarConsulta(sTexto As String, aLlamadas As CLlamadaCita[]) As 
     aPiezas = New Variant[]
     For Each oPieza In oLlamada.Piezas
       ' SOLO LO QUE FALTA ELEGIR, Y SOLO SUS CANDIDATAS (SC-129)
-      If oPieza.Clave <> "" Then Continue
+      If oPieza.Clave <> "" Or oPieza.Falta Then Continue
       If oPieza.Candidatas.Count = 0 Then Continue
       cPieza = New Collection
       cPieza["n"] = oPieza.N
@@ -551,7 +840,12 @@ Public Function ArmarConsulta(sTexto As String, aLlamadas As CLlamadaCita[]) As 
         cCandidata["clave"] = sClave
         cCandidata["autores"] = If(aDatos[0] = "", "-", aDatos[0])
         cCandidata["anio"] = If(aDatos[1] = "", "-", aDatos[1])
-        cCandidata["titulo"] = If(aDatos[2] = "", "-", aDatos[2])
+        ' DE LA LISTA VA EL PÁRRAFO DEL AUTOR; DE LA BASE, EL TÍTULO
+        If $bLista Then
+          cCandidata["referencia"] = String.Left(aDatos[2], REFERENCIA_MAXIMA)
+        Else
+          cCandidata["titulo"] = If(aDatos[2] = "", "-", aDatos[2])
+        Endif
         aCandidatas.Add(cCandidata)
       Next
       cPieza["candidatas"] = aCandidatas
@@ -611,6 +905,7 @@ Public Function AplicarRespuesta(sContenido As String) As Integer
   Dim sClave As String
   Dim iElegidas As Integer
   Dim iDescartadas As Integer
+  Dim sMotivo As String
 
   ' --- 1. DECODIFICACIÓN: LA RAÍZ TIENE QUE SER UN OBJETO CON «elecciones» ---
   $sUltimoError = ""
@@ -650,8 +945,18 @@ Public Function AplicarRespuesta(sContenido As String) As Integer
     oPieza = BuscarPieza(CInt(cEleccion["id"]), CInt(cEleccion["n"]), ByRef oLlamada)
     If Not oPieza Then Continue
     If oPieza.Clave <> "" Then Continue
+    sMotivo = ""
+    If cEleccion.Exist("motivo") Then Try sMotivo = CStr(cEleccion["motivo"])
     If sClave = "" Then
-      If cEleccion.Exist("motivo") Then oPieza.Motivo = "El modelo no eligió ninguna: " & CStr(cEleccion["motivo"])
+      If sMotivo <> "" Then oPieza.Motivo = "El modelo no eligió ninguna: " & sMotivo
+      ' EN EL COTEJO, «NINGUNA» ES UNA RESPUESTA: NO ESTÁ EN LA LISTA. SIGUE
+      ' PENDIENTE HASTA QUE LA PERSONA LA CONFIRME
+      If $bLista Then
+        oPieza.Falta = True
+        oPieza.Origen = "modelo"
+        CopiarAIguales(oLlamada)
+        Inc iElegidas
+      Endif
       Continue
     Endif
     ' LA GUARDA: SOLO UNA CANDIDATA DE ESA PIEZA
@@ -661,12 +966,39 @@ Public Function AplicarRespuesta(sContenido As String) As Integer
     Endif
     oPieza.Clave = sClave
     oPieza.Origen = "modelo"
-    If cEleccion.Exist("motivo") Then oPieza.Motivo = "El modelo: " & CStr(cEleccion["motivo"])
+    If sMotivo <> "" Then oPieza.Motivo = "El modelo: " & sMotivo
+    If $bLista Then CopiarAIguales(oLlamada)
     Inc iElegidas
   Next
 
   If iDescartadas > 0 Then $sUltimoError = iDescartadas & " elección(es) del modelo fuera de la lista: descartadas."
   Return iElegidas
+
+End
+
+' ============================================
+' Función   : CopiarAIguales
+' Propósito : Lo elegido para una llamada, a las que son la misma pregunta: al
+'             modelo fue una sola. Solo en el cotejo con la lista
+' Parámetros: oLlamada As CLlamadaCita — la llamada ya resuelta
+' Retorna   : nada
+' ============================================
+Public Sub CopiarAIguales(oLlamada As CLlamadaCita)
+
+  Dim oUna As CLlamadaCita
+  Dim oPieza As CPiezaCita
+  Dim i As Integer
+
+  For Each oUna In Iguales(oLlamada)
+    If oUna.Id = oLlamada.Id Then Continue
+    For i = 0 To oUna.Piezas.Max
+      oPieza = oUna.Piezas[i]
+      oPieza.Clave = oLlamada.Piezas[i].Clave
+      oPieza.Falta = oLlamada.Piezas[i].Falta
+      oPieza.Origen = oLlamada.Piezas[i].Origen
+      oPieza.Motivo = oLlamada.Piezas[i].Motivo
+    Next
+  Next
 
 End
 
@@ -732,9 +1064,12 @@ Public Sub Elegir(oLlamada As CLlamadaCita, iN As Integer, sClave As String)
   For Each oPieza In oLlamada.Piezas
     If oPieza.N <> iN Then Continue
     oPieza.Clave = sClave
+    ' SIN CLAVE, LA PERSONA DICE QUE NO ESTÁ EN LA LISTA
+    oPieza.Falta = (sClave = "")
     oPieza.Origen = "persona"
-    oPieza.Motivo = "Elegida a mano."
+    oPieza.Motivo = If(sClave = "", "Marcada a mano: no está en la lista.", "Elegida a mano.")
   Next
+  If $bLista Then CopiarAIguales(oLlamada)
 
 End
 

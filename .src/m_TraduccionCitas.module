@@ -1,0 +1,1878 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_TraduccionCitas
+' ------------------------------------------------------------------------------
+' LA TAREA «Traducciones de citas» DE LA PESTAÑA «Asistente» (SC-129). LA NORMA
+' DE LA CASA: EL ORIGINAL EN EL TEXTO, CON SU REFERENCIA, Y EN LA NOTA AL PIE
+' «traducción» (Nota del autor: la traducción me pertenece).
+'
+' ENGINE/citas_traduccion.pl ENCUENTRA LAS CITAS EN OTRO IDIOMA SIN QUE SALGA
+' NADA. EL MODELO HACE DOS COSAS: COMPARA CADA TRADUCCIÓN CON SU ORIGINAL (LOS
+' SIETE DESVÍOS DE LA LISTA CERRADA) Y PROPONE UNA CUANDO FALTA.
+'
+' DECIDIDO POR ALBERTO (30/12/2026):
+'   1. NADA DE ESTO LO RESUELVE LA EDITORIAL: SE LE CONSULTA AL AUTOR, EN LA NOTA
+'      Y EN NEGRITA, Y ÉL LO LEE EN EL PDF DE REVISIÓN
+'   2. UNA TRADUCCIÓN PROPUESTA LA FIRMA EL AUTOR DESPUÉS DE APROBARLA: LA
+'      FÓRMULA «Nota del autor…» NO SE ESCRIBE ANTES
+'   3. CON UNA CONSULTA SIN RESOLVER NO SE GENERAN LAS SALIDAS FINALES
+'      (m_ConsultasAutor)
+'   4. CADA COMPARACIÓN SE PIDE DOS VECES Y SE JUNTAN LOS AVISOS (EN LA PRUEBA,
+'      12 Y 14 DE 14: NO SIEMPRE VE LOS MISMOS)
+'   5. SI SOLO SE UBICA UNO DE LOS DOS FRAGMENTOS, EL AVISO VA CON (?)
+'
+' ESTE MÓDULO NO HABLA CON EL MODELO NI ESCRIBE EN EL EDITOR: ESO ES DE
+' m_PestanaIA. LO PAGADO SE GUARDA EN EL EQUIPO POR EL TEXTO DE CADA CITA, Y LO
+' DESCARTADO, EN EL LIBRO (traducciones-citas.txt).
+' ==============================================================================
+
+' LOS DOS PEDIDOS: SON TAMBIÉN EL NOMBRE DE SU PROMPT Y EL DEL REGISTRO DEL GASTO
+Public Const TAREA_COMPARAR As String = "comparar"
+Public Const TAREA_TRADUCIR As String = "traducir"
+' LO DESCARTADO EN EL LIBRO, EN LA RAÍZ DEL PROYECTO
+Public Const ARCHIVO_MEMORIA As String = "traducciones-citas.txt"
+' CÓMO EMPIEZA TODA CONSULTA EN LA NOTA; LA BUSCA TAMBIÉN m_ConsultasAutor
+Public Const MARCA_CONSULTA As String = "CONSULTA AL AUTOR"
+' LA FIRMA DE LA TRADUCCIÓN (DECIDIDO EL 20/12/2026); CON VARIOS AUTORES, EN PLURAL
+Public Const FORMULA_AUTOR As String = "Nota del autor: la traducción me pertenece"
+Public Const FORMULA_AUTORES As String = "Nota de los autores: la traducción nos pertenece"
+Private Const SCRIPT As String = "citas_traduccion.pl"
+Private Const DIR_REVISIONES As String = ".gbpublisher/asistente"
+' EN LA PRUEBA, 24 PARES CORTOS POR ENVÍO; DE A 10, UNA CITA LARGA NO MOLESTA
+Private Const CITAS_POR_LOTE As Integer = 10
+Private Const VUELTAS_COMPARAR As Integer = 2
+Private Const MAXIMO_PARRAFO As Integer = 1200
+' EL ÚNICO MODELO MEDIDO PARA ESTA TAREA (30/12/2026)
+Private Const MODELOS_MEDIDOS As String = "gpt-6.1-terra"
+
+Private $aCitas As New CCitaTraducida[]
+Private $aLotes As New CLoteCitas[]
+' LO QUE NO SE MUESTRA, POR MOTIVO
+Private $cFiltrados As New Collection
+' LO YA PAGADO DE ESTE ARCHIVO: Clave(cita) -> LO QUE CONTESTÓ EL MODELO
+Private $cGuardado As New Collection
+Private $sTextoBuscado As String
+Private $sRutaRevision As String
+Private $sModelo As String
+Private $sFecha As String
+Private $bRetomada As Boolean
+Private $sUltimoError As String
+
+' ============================================
+' Función   : UltimoError
+' Propósito : El motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — el motivo; vacío si no hubo error
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Citas
+' Propósito : Las citas en otro idioma, una por fila de la grilla
+' Parámetros: ninguno
+' Retorna   : CCitaTraducida[] — en el orden de la grilla (ver Grupo)
+' ============================================
+Public Function Citas() As CCitaTraducida[]
+
+  Return $aCitas
+
+End
+
+' ============================================
+' Función   : Filtrados
+' Propósito : Lo que no se muestra, por motivo
+' Parámetros: ninguno
+' Retorna   : Collection — motivo -> cantidad
+' ============================================
+Public Function Filtrados() As Collection
+
+  Return $cFiltrados
+
+End
+
+' ============================================
+' Función   : TextoBuscado
+' Propósito : El texto del editor sobre el que corrió «Buscar»
+' Parámetros: ninguno
+' Retorna   : String — el texto; vacío si no se buscó
+' ============================================
+Public Function TextoBuscado() As String
+
+  Return $sTextoBuscado
+
+End
+
+' ============================================
+' Función   : Procedencia
+' Propósito : De qué modelo y de cuándo es lo que contestó
+' Parámetros: ninguno
+' Retorna   : String — «GPT-6.1 Terra, 30/12/2026 18:40»; vacío si no se envió
+' ============================================
+Public Function Procedencia() As String
+
+  If $sModelo = "" Then Return ""
+  Return $sModelo & ", " & $sFecha
+
+End
+
+' ============================================
+' Función   : Retomada
+' Propósito : Si «Buscar» encontró respuestas ya pagadas de este archivo
+' Parámetros: ninguno
+' Retorna   : Boolean — True si alguna cita las usó
+' ============================================
+Public Function Retomada() As Boolean
+
+  Return $bRetomada
+
+End
+
+' ============================================
+' Función   : EstaMedido
+' Propósito : Si se midió el rendimiento de un modelo en esta tarea
+' Parámetros: sModelo As String — el identificador del proveedor
+' Retorna   : Boolean — True si está en la lista de los medidos
+' ============================================
+Public Function EstaMedido(sModelo As String) As Boolean
+
+  Return Split(MODELOS_MEDIDOS, ",").Exist(sModelo)
+
+End
+
+' ============================================
+' Función   : NombreTipo
+' Propósito : Una clase de desvío dicha para la persona
+' Parámetros: sTipo As String — la clave de la lista cerrada
+' Retorna   : String — el nombre; vacío si no es de la lista
+' ============================================
+Public Function NombreTipo(sTipo As String) As String
+
+  Select Case sTipo
+    Case "sentido"
+      Return "Sentido"
+    Case "omision"
+      Return "Omisión"
+    Case "agregado"
+      Return "Agregado"
+    Case "certeza"
+      Return "Certeza"
+    Case "datos"
+      Return "Datos"
+    Case "quien"
+      Return "Quién"
+    Case "termino"
+      Return "Término"
+  End Select
+
+  Return ""
+
+End
+
+' ============================================
+' Función   : NombreIdioma
+' Propósito : El idioma de una cita dicho para la persona
+' Parámetros: sIdioma As String — en | fr | pt | it | de
+' Retorna   : String — el nombre
+' ============================================
+Public Function NombreIdioma(sIdioma As String) As String
+
+  Select Case sIdioma
+    Case "en"
+      Return "inglés"
+    Case "fr"
+      Return "francés"
+    Case "pt"
+      Return "portugués"
+    Case "it"
+      Return "italiano"
+    Case "de"
+      Return "alemán"
+  End Select
+
+  Return sIdioma
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida lo que está a la vista. Lo guardado en el equipo y la
+'             memoria del libro no se tocan
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  $aCitas.Clear()
+  $aLotes.Clear()
+  $cFiltrados.Clear()
+  $cGuardado.Clear()
+  $sTextoBuscado = ""
+  $sRutaRevision = ""
+  $sModelo = ""
+  $sFecha = ""
+  $bRetomada = False
+
+End
+
+' ============================================
+' Función   : Buscar
+' Propósito : Encuentra las citas en otro idioma del texto y reconoce las que
+'             el modelo ya contestó. No sale nada
+' Parámetros: sTexto As String — el texto del editor, tal como está
+'             sIdioma As String — el idioma de la pieza abierta
+'             sArchivo As String — la ruta del archivo abierto
+'             bNueva As Boolean — True: no usar lo ya contestado
+' Retorna   : Boolean — True si terminó; si no, el motivo en UltimoError
+' ============================================
+Public Function Buscar(sTexto As String, sIdioma As String, sArchivo As String, bNueva As Boolean) As Boolean
+
+  Dim sTemporal As String
+  Dim sErrores As String
+  Dim aArgumentos As String[]
+  Dim sSalida As String
+  Dim sDetalle As String
+  Dim iCodigo As Integer
+
+  ' --- 1. VALIDACIÓN: LA MISMA DE LAS DEMÁS TAREAS DE LECTURA ---
+  $sUltimoError = ""
+  Limpiar()
+  ' SIN LA CARPETA DEL PROYECTO (SC-06) NO HAY DÓNDE GUARDAR LO DESCARTADO
+  If m_InicioCierre.IdProyectoEnCurso <= 0 Or If m_InicioCierre.RutaProyectoEnCurso = "" Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El editor está vacío."
+    Return False
+  Endif
+  If sIdioma <> "" And If Left(sIdioma, 2) <> "es" Then
+    $sUltimoError = "Esta pieza está en otro idioma («" & sIdioma & "»): la tarea busca citas en otro idioma dentro de un texto en español."
+    Return False
+  Endif
+
+  ' --- 2. EL SCRIPT, SOBRE UNA COPIA DEL EDITOR CON LO NO GUARDADO ---
+  sTemporal = Temp$("citas-texto") & ".md"
+  sErrores = Temp$("citas-errores") & ".txt"
+  Try File.Save(sTemporal, sTexto)
+  If Error Then
+    $sUltimoError = "No se pudo escribir el archivo temporal: " & Error.Text
+    Return False
+  Endif
+  ' stderr VA A UN ARCHIVO (GV-20) CON PARÁMETROS POSICIONALES (GV-06), SIN
+  ' ARMAR LA LÍNEA CON LAS RUTAS (SC-05). -CSA: TODO EN UTF-8
+  aArgumentos = ["sh", "-c", "e=\"$1\"; shift; exec \"$@\" 2>\"$e\"", "sh", sErrores,
+    "perl", "-CSA", m_InicioCierre.RutaRecursos() &/ "engine" &/ SCRIPT, sTemporal]
+  Try Exec aArgumentos To sSalida
+  If Error Then
+    $sUltimoError = "No se pudo lanzar " & SCRIPT & ": " & Error.Text
+    Return False
+  Endif
+  iCodigo = Process.LastValue
+  Try sDetalle = Trim(File.Load(sErrores))
+  Try Kill sTemporal
+  Try Kill sErrores
+  If iCodigo <> 0 Then
+    $sUltimoError = If(sDetalle <> "", sDetalle, SCRIPT & " terminó con el código " & iCodigo & ".")
+    Return False
+  Endif
+
+  ' --- 3. LAS CITAS, CON LO YA PAGADO Y LO DESCARTADO ---
+  $sTextoBuscado = sTexto
+  $sRutaRevision = User.Home &/ DIR_REVISIONES &/ File.Name(m_InicioCierre.RutaProyectoEnCurso) & "--" & File.BaseName(sArchivo) & "--traducciones.json"
+  LeerSalida(sSalida, sTexto)
+  If Not bNueva Then LeerGuardado()
+  If Not PonerEstados() Then Return False
+  Ordenar()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerSalida
+' Propósito : Los registros del script, como citas. El ancla es el texto real
+'             del editor: el script cuenta en caracteres (RC-GM-21)
+' Parámetros: sSalida As String — lo que escribió el script
+'             sTexto As String — el texto del editor
+' Retorna   : nada
+' ============================================
+Private Sub LeerSalida(sSalida As String, sTexto As String)
+
+  Dim sLinea As String
+  Dim aCampos As String[]
+  Dim oCita As CCitaTraducida
+
+  For Each sLinea In Split(sSalida, "\n", "", True)
+    aCampos = Split(sLinea, "\t")
+    If aCampos[0] = "N" Then $cFiltrados[aCampos[1]] = CInt(aCampos[2])
+    If aCampos[0] <> "C" Or If aCampos.Count < 17 Then Continue
+    oCita = New CCitaTraducida
+    oCita.Inicio = CInt(aCampos[1])
+    oCita.Largo = CInt(aCampos[2])
+    oCita.Texto = String.Mid(sTexto, oCita.Inicio + 1, oCita.Largo)
+    oCita.Idioma = aCampos[3]
+    oCita.Caso = aCampos[4]
+    oCita.EnBloque = (aCampos[5] = "1")
+    oCita.Cola = String.Mid(sTexto, oCita.Inicio + oCita.Largo + 1, CInt(aCampos[8]) - oCita.Inicio - oCita.Largo)
+    oCita.Nota = aCampos[10]
+    oCita.Formula = (aCampos[11] = "1")
+    oCita.Estado = If(aCampos[12] = "1", "consulta", "")
+    oCita.Original = aCampos[13]
+    oCita.Traduccion = aCampos[14]
+    oCita.NotaTexto = LineaDeNota(sTexto, oCita.Nota)
+    oCita.Parrafo = String.Left(aCampos[16], MAXIMO_PARRAFO)
+    $aCitas.Add(oCita)
+  Next
+
+End
+
+' ============================================
+' Función   : LineaDeNota
+' Propósito : El renglón de una nota al pie en un texto: «[^3]: …»
+' Parámetros: sTexto As String — el texto
+'             sNota As String — el identificador, sin [^ ]
+' Retorna   : String — el renglón tal como está; vacío si no hay
+' ============================================
+Public Function LineaDeNota(sTexto As String, sNota As String) As String
+
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  If sNota = "" Then Return ""
+  ' EN BYTES (InStr Y Mid SON DEL MISMO LADO): LA MARCA EMPIEZA EL RENGLÓN
+  iDesde = InStr("\n" & sTexto, "\n[^" & sNota & "]:")
+  If iDesde = 0 Then Return ""
+  iHasta = InStr(sTexto, "\n", iDesde)
+  If iHasta = 0 Then iHasta = Len(sTexto) + 1
+
+  Return Mid(sTexto, iDesde, iHasta - iDesde)
+
+End
+
+' ============================================
+' Función   : PonerEstados
+' Propósito : El estado de cada cita al buscar, con lo que ya contestó el
+'             modelo y con lo descartado en el libro
+' Parámetros: ninguno
+' Retorna   : Boolean — False si no se pudo leer lo descartado
+' ============================================
+Private Function PonerEstados() As Boolean
+
+  Dim aMemoria As String[]
+  Dim oCita As CCitaTraducida
+
+  aMemoria = LeerMemoria()
+  If Not aMemoria Then Return False
+  For Each oCita In $aCitas
+    UsarGuardado(oCita)
+    ' LA CONSULTA YA ESTÁ EN LA NOTA: SE ESPERA AL AUTOR
+    If oCita.Estado = "consulta" Then Continue
+    RevisarCifras(oCita)
+    oCita.Estado = EstadoSegunDatos(oCita)
+    If aMemoria.Exist(Recordar(oCita)) Then oCita.Estado = "descartada"
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EstadoSegunDatos
+' Propósito : El estado de una cita sin decidir, según lo que se sabe de ella
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : String — aviso | pendiente | sin desvíos | por enviar
+' ============================================
+Private Function EstadoSegunDatos(oCita As CCitaTraducida) As String
+
+  Select Case oCita.Caso
+    Case "comparar"
+      If oCita.Desvios.Count > 0 Then Return "pendiente"
+      If oCita.Vueltas > 0 Then Return "sin desvíos"
+    Case "traducir"
+      If oCita.Propuesta <> "" Then Return "pendiente"
+    Case Else
+      Return "aviso"
+  End Select
+
+  Return "por enviar"
+
+End
+
+' ============================================
+' Función   : Clave
+' Propósito : Con qué se reconoce una cita entre una búsqueda y otra: su texto y
+'             el de su traducción. Si uno cambió, hay que volver a mirarla
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : String — la clave
+' ============================================
+Private Function Clave(oCita As CCitaTraducida) As String
+
+  Return If(oCita.Caso = "comparar", oCita.Original & " → " & oCita.Traduccion, oCita.Original)
+
+End
+
+' ============================================
+' Función   : Recordar
+' Propósito : El renglón de una cita en la memoria del libro
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : String — «comparar: original → traducción», «traducir: original»…
+' ============================================
+Private Function Recordar(oCita As CCitaTraducida) As String
+
+  Return oCita.Caso & ": " & Clave(oCita)
+
+End
+
+' ============================================
+' Función   : Grupo
+' Propósito : El bloque de la grilla en que va una cita
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : Integer — 1 desvíos, 2 propuestas, 3 para arreglar a mano, 4 por
+'             enviar, 5 esperando al autor, 6 sin desvíos y lo demás decidido
+' ============================================
+Public Function Grupo(oCita As CCitaTraducida) As Integer
+
+  Select Case oCita.Estado
+    Case "pendiente"
+      Return If(oCita.Caso = "comparar", 1, 2)
+    Case "aviso"
+      Return 3
+    Case "por enviar"
+      Return 4
+    Case "consulta"
+      Return 5
+  End Select
+
+  Return 6
+
+End
+
+' ============================================
+' Función   : Ordenar
+' Propósito : Ordena las citas por grupo y, adentro, por el texto. Por
+'             inserción: son decenas
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Ordenar()
+
+  Dim oCita As CCitaTraducida
+  Dim iMio As Integer
+  Dim iOtro As Integer
+  Dim i As Integer
+  Dim j As Integer
+
+  For i = 1 To $aCitas.Max
+    oCita = $aCitas[i]
+    iMio = Grupo(oCita)
+    j = i
+    While j > 0
+      iOtro = Grupo($aCitas[j - 1])
+      If iOtro < iMio Then Break
+      If iOtro = iMio And If $aCitas[j - 1].Inicio <= oCita.Inicio Then Break
+      $aCitas[j] = $aCitas[j - 1]
+      Dec j
+    Wend
+    $aCitas[j] = oCita
+  Next
+
+End
+
+' ============================================
+' Función   : Contar
+' Propósito : Suma uno a un motivo por el que algo no se muestra
+' Parámetros: sMotivo As String — ver NombreFiltro
+' Retorna   : nada
+' ============================================
+Private Sub Contar(sMotivo As String)
+
+  If Not $cFiltrados.Exist(sMotivo) Then $cFiltrados[sMotivo] = 0
+  $cFiltrados[sMotivo] = $cFiltrados[sMotivo] + 1
+
+End
+
+' ============================================
+' Función   : NombreFiltro
+' Propósito : Un motivo de Contar, o del script, dicho para la persona
+' Parámetros: sMotivo As String — titulo | nota | fragmento | tipo
+' Retorna   : String — el nombre en el informe
+' ============================================
+Public Function NombreFiltro(sMotivo As String) As String
+
+  Select Case sMotivo
+    Case "titulo"
+      Return "Parecen títulos de obras, no citas"
+    Case "nota"
+      Return "Citas en otro idioma dentro de notas al pie, sin traducción revisada"
+    Case "tipo"
+      Return "Avisos del modelo fuera de la lista de desvíos"
+  End Select
+
+  Return "Avisos del modelo con fragmentos que no se pudieron ubicar"
+
+End
+
+' ============================================
+' Función   : NecesitaModelo
+' Propósito : Si el modelo todavía tiene algo que decir de una cita
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : Boolean — True si falta compararla (dos veces) o traducirla
+' ============================================
+Public Function NecesitaModelo(oCita As CCitaTraducida) As Boolean
+
+  If oCita.Estado <> "por enviar" And oCita.Estado <> "pendiente" And oCita.Estado <> "sin desvíos" Then Return False
+  If oCita.Caso = "comparar" Then Return oCita.Vueltas < VUELTAS_COMPARAR
+
+  Return oCita.Caso = "traducir" And oCita.Propuesta = ""
+
+End
+
+' ============================================
+' Función   : PorEnviar
+' Propósito : Cuántas citas saldrían, de cada clase
+' Parámetros: ninguno
+' Retorna   : Integer[] — [0] para comparar, [1] para traducir
+' ============================================
+Public Function PorEnviar() As Integer[]
+
+  Dim oCita As CCitaTraducida
+  Dim aCuenta As Integer[] = [0, 0]
+  Dim i As Integer
+
+  For Each oCita In $aCitas
+    If Not NecesitaModelo(oCita) Then Continue
+    i = If(oCita.Caso = "comparar", 0, 1)
+    aCuenta[i] = aCuenta[i] + 1
+  Next
+
+  Return aCuenta
+
+End
+
+' ============================================
+' Función   : PrepararLotes
+' Propósito : Arma los envíos que faltan: las comparaciones, dos veces, y
+'             después las traducciones
+' Parámetros: ninguno
+' Retorna   : CLoteCitas[] — los lotes, en el orden en que salen
+' ============================================
+Public Function PrepararLotes() As CLoteCitas[]
+
+  Dim iVuelta As Integer
+
+  $aLotes.Clear()
+  ' LA SEGUNDA VUELTA VA DESPUÉS DE LA PRIMERA ENTERA: SI SE CORTA, TODAS LAS
+  ' CITAS TIENEN AL MENOS UNA MIRADA
+  For iVuelta = 1 To VUELTAS_COMPARAR
+    AgregarLotes(TAREA_COMPARAR, iVuelta)
+  Next
+  AgregarLotes(TAREA_TRADUCIR, 1)
+
+  Return $aLotes
+
+End
+
+' ============================================
+' Función   : AgregarLotes
+' Propósito : Reparte en lotes las citas de una clase que faltan enviar
+' Parámetros: sTarea As String — TAREA_COMPARAR o TAREA_TRADUCIR
+'             iVuelta As Integer — la mirada que se arma, desde 1
+' Retorna   : nada
+' ============================================
+Private Sub AgregarLotes(sTarea As String, iVuelta As Integer)
+
+  Dim oCita As CCitaTraducida
+  Dim oLote As CLoteCitas
+
+  For Each oCita In $aCitas
+    If oCita.Caso <> sTarea Then Continue
+    If Not NecesitaModelo(oCita) Or If oCita.Vueltas >= iVuelta Then Continue
+    If oLote And If oLote.Citas.Count >= CITAS_POR_LOTE Then oLote = Null
+    If Not oLote Then
+      oLote = New CLoteCitas
+      oLote.Tarea = sTarea
+      $aLotes.Add(oLote)
+    Endif
+    oLote.Citas.Add(oCita)
+  Next
+
+End
+
+' ============================================
+' Función   : EmpezarEnvio
+' Propósito : La persona pidió enviar: lo que llegue toma nombre y fecha
+' Parámetros: sModelo As String — el nombre del modelo elegido
+' Retorna   : nada
+' ============================================
+Public Sub EmpezarEnvio(sModelo As String)
+
+  $sModelo = sModelo
+  $sFecha = Format$(Now, "dd/mm/yyyy hh:nn")
+
+End
+
+' ============================================
+' Función   : ProximoLote
+' Propósito : El lote que sigue, y lo saca de la fila
+' Parámetros: ninguno
+' Retorna   : CLoteCitas — Null si no queda ninguno
+' ============================================
+Public Function ProximoLote() As CLoteCitas
+
+  Dim oLote As CLoteCitas
+  Dim i As Integer
+
+  While $aLotes.Count > 0
+    oLote = $aLotes[0]
+    $aLotes.Remove(0)
+    ' LO QUE LA PERSONA DECIDIÓ DESPUÉS DE «Enviar» YA NO SE PREGUNTA NI SE PAGA
+    For i = oLote.Citas.Max To 0 Step -1
+      If Not NecesitaModelo(oLote.Citas[i]) Then oLote.Citas.Remove(i)
+    Next
+    If oLote.Citas.Count > 0 Then Return oLote
+  Wend
+
+  Return Null
+
+End
+
+' ============================================
+' Función   : LotesRestantes
+' Propósito : Cuántos envíos quedan en la fila
+' Parámetros: ninguno
+' Retorna   : Integer — la cantidad
+' ============================================
+Public Function LotesRestantes() As Integer
+
+  Return $aLotes.Count
+
+End
+
+' ============================================
+' Función   : ArmarConsulta
+' Propósito : Lo que sale al modelo en un lote. Es lo que muestra «Ver salida»
+' Parámetros: oLote As CLoteCitas — el lote
+' Retorna   : String — JSON
+' ============================================
+Public Function ArmarConsulta(oLote As CLoteCitas) As String
+
+  Dim aLista As New Variant[]
+  Dim cCita As Collection
+  Dim oCita As CCitaTraducida
+  Dim i As Integer
+
+  For Each oCita In oLote.Citas
+    Inc i
+    cCita = New Collection
+    cCita["n"] = i
+    cCita["idioma"] = oCita.Idioma
+    cCita["original"] = oCita.Original
+    If oLote.Tarea = TAREA_COMPARAR Then cCita["traduccion"] = oCita.Traduccion
+    cCita["parrafo"] = oCita.Parrafo
+    aLista.Add(cCita)
+  Next
+
+  Return JSON.Encode(aLista)
+
+End
+
+' ============================================
+' Función   : CostoAproximado
+' Propósito : Lo que costaría enviar lo que falta, tirando a más. Un token cada
+'             tres caracteres, 1.000 del pedido por envío; de salida, 150 por
+'             cita comparada y el largo de la cita en las traducciones
+' Parámetros: rModelo As Result — la fila de llm_modelos (m_IAControl)
+' Retorna   : Float — en USD; 0 si el modelo no tiene precios
+' ============================================
+Public Function CostoAproximado(rModelo As Result) As Float
+
+  Dim oLote As CLoteCitas
+  Dim oCita As CCitaTraducida
+  Dim iEntrada As Integer
+  Dim iSalida As Integer
+
+  For Each oLote In PrepararLotes()
+    iEntrada += 1000 + String.Len(ArmarConsulta(oLote)) \ 3
+    For Each oCita In oLote.Citas
+      iSalida += If(oLote.Tarea = TAREA_COMPARAR, 150, 150 + String.Len(oCita.Original) \ 2)
+    Next
+  Next
+
+  Return m_IAControl.CostoConsulta(rModelo, iEntrada, 0, 0, iSalida)
+
+End
+
+' ============================================
+' Función   : AplicarRespuesta
+' Propósito : Lee la respuesta de un lote. GUARDA (SC-129): solo valen los
+'             números que salieron, los desvíos de la lista y los fragmentos
+'             que están de verdad en la cita o en la traducción
+' Parámetros: oLote As CLoteCitas — el lote que salió
+'             sContenido As String — el texto del modelo (JSON)
+' Retorna   : Boolean — True si se pudo leer; si no, el motivo en UltimoError
+' ============================================
+Public Function AplicarRespuesta(oLote As CLoteCitas, sContenido As String) As Boolean
+
+  Dim aLista As Variant[]
+  Dim vDato As Variant
+  Dim cDato As Collection
+  Dim oCita As CCitaTraducida
+  Dim iNumero As Integer
+
+  ' --- 1. LA LISTA DE LA RESPUESTA ---
+  $sUltimoError = ""
+  aLista = LeerLista(sContenido, If(oLote.Tarea = TAREA_COMPARAR, "desvios", "traducciones"))
+  If Not aLista Then Return False
+
+  ' --- 2. CADA ELEMENTO, EN SU CITA ---
+  For Each vDato In aLista
+    cDato = Null
+    If TypeOf(vDato) = gb.Object Then
+      If vDato Is Collection Then cDato = vDato
+    Endif
+    iNumero = 0
+    If cDato And If cDato.Exist("n") Then Try iNumero = CInt(cDato["n"])
+    If iNumero < 1 Or iNumero > oLote.Citas.Count Then
+      Contar("fragmento")
+      Continue
+    Endif
+    oCita = oLote.Citas[iNumero - 1]
+    If oLote.Tarea = TAREA_COMPARAR Then
+      SumarDesvio(oCita, cDato)
+    Else
+      TomarPropuesta(oCita, cDato)
+    Endif
+  Next
+
+  ' --- 3. LAS CITAS DEL LOTE YA TIENEN UNA MIRADA MÁS; LO PAGADO SE GUARDA YA ---
+  For Each oCita In oLote.Citas
+    Inc oCita.Vueltas
+    ' LO QUE LA PERSONA DECIDIÓ MIENTRAS TANTO NO SE PISA
+    If ["por enviar", "pendiente", "sin desvíos"].Exist(oCita.Estado) Then oCita.Estado = EstadoSegunDatos(oCita)
+  Next
+  Guardar()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerLista
+' Propósito : Una lista de la respuesta del modelo
+' Parámetros: sContenido As String — el texto del modelo
+'             sNombre As String — el nombre de la lista
+' Retorna   : Variant[] — la lista, que puede estar vacía; Null si la respuesta
+'             no tiene la forma pedida (motivo en UltimoError)
+' ============================================
+Private Function LeerLista(sContenido As String, sNombre As String) As Variant[]
+
+  Dim vRaiz As Variant
+  Dim cRaiz As Collection
+  Dim vLista As Variant
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  ' ALGUNOS MODELOS ENVUELVEN EL JSON EN ```json … ```: VALE DE LA PRIMERA LLAVE
+  ' A LA ÚLTIMA
+  iDesde = InStr(sContenido, "{")
+  iHasta = RInStr(sContenido, "}")
+  If iDesde = 0 Or iHasta < iDesde Then
+    $sUltimoError = "La respuesta del modelo no es JSON."
+    Return Null
+  Endif
+  Try vRaiz = JSON.Decode(Mid(sContenido, iDesde, iHasta - iDesde + 1))
+  If Error Then
+    $sUltimoError = "La respuesta del modelo no es JSON válido."
+    Return Null
+  Endif
+  ' TypeOf Y Object.Type EN If SEPARADOS (GV-98, RC-GM-17)
+  $sUltimoError = "La respuesta del modelo no tiene la forma pedida."
+  If TypeOf(vRaiz) <> gb.Object Then Return Null
+  If Not (vRaiz Is Collection) Then Return Null
+  cRaiz = vRaiz
+  If Not cRaiz.Exist(sNombre) Then Return Null
+  vLista = cRaiz[sNombre]
+  If TypeOf(vLista) <> gb.Object Then Return Null
+  If Not (vLista Is Variant[]) Then Return Null
+  $sUltimoError = ""
+
+  Return vLista
+
+End
+
+' ============================================
+' Función   : Dato
+' Propósito : Un campo de texto; uno vacío no crea la clave (GV-98)
+' Parámetros: cDato As Collection — el elemento
+'             sClave As String — el campo
+' Retorna   : String — el valor, en un renglón; vacío si no está
+' ============================================
+Private Function Dato(cDato As Collection, sClave As String) As String
+
+  Dim sValor As String
+
+  If Not cDato.Exist(sClave) Then Return ""
+  Try sValor = CStr(cDato[sClave])
+
+  Return Trim(Replace(Replace(sValor, "\r", ""), "\n", " "))
+
+End
+
+' ============================================
+' Función   : SumarDesvio
+' Propósito : Agrega un desvío a una cita, si pasa los controles. El mismo
+'             desvío visto en las dos vueltas queda una vez
+' Parámetros: oCita As CCitaTraducida — la cita
+'             cDato As Collection — lo que contestó el modelo
+' Retorna   : nada
+' ============================================
+Private Sub SumarDesvio(oCita As CCitaTraducida, cDato As Collection)
+
+  Dim oDesvio As New CDesvioCita
+  Dim oOtro As CDesvioCita
+
+  ' --- 1. UN TIPO DE LA LISTA CERRADA; LA TILDE NO CUENTA ---
+  oDesvio.Tipo = Replace(Replace(Replace(String.LCase(Dato(cDato, "tipo")), "ó", "o"), "é", "e"), "é", "e")
+  If NombreTipo(oDesvio.Tipo) = "" Then
+    Contar("tipo")
+    Return
+  Endif
+
+  ' --- 2. LOS FRAGMENTOS, COMO ESTÁN EN LOS TEXTOS ---
+  oDesvio.Original = Fragmento(oCita.Original, Dato(cDato, "original"))
+  oDesvio.Traduccion = Fragmento(oCita.Traduccion, Dato(cDato, "traduccion"))
+  If oDesvio.Original = "" And oDesvio.Traduccion = "" Then
+    Contar("fragmento")
+    Return
+  Endif
+  Try oDesvio.Seguro = cDato["seguro"]
+  ' CON UNO SOLO UBICADO EL AVISO SIRVE, PERO SE MIRA CON MÁS CUIDADO
+  If oDesvio.Original = "" Or oDesvio.Traduccion = "" Then oDesvio.Seguro = False
+  oDesvio.Motivo = Dato(cDato, "motivo")
+
+  ' --- 3. ¿YA ESTABA? EL MISMO LUGAR EN LA CITA O EN LA TRADUCCIÓN ---
+  For Each oOtro In oCita.Desvios
+    If Not MismoLugar(oOtro, oDesvio) Then Continue
+    ' SI LAS DOS VUELTAS LO VIERON Y UNA ESTÁ SEGURA, ESTÁ SEGURO
+    If oDesvio.Seguro And Not oOtro.Seguro Then
+      oOtro.Seguro = True
+      oOtro.Original = oDesvio.Original
+      oOtro.Traduccion = oDesvio.Traduccion
+      oOtro.Motivo = oDesvio.Motivo
+    Endif
+    Return
+  Next
+  oCita.Desvios.Add(oDesvio)
+
+End
+
+' ============================================
+' Función   : MismoLugar
+' Propósito : Si dos desvíos señalan lo mismo
+' Parámetros: oUno As CDesvioCita — un desvío
+'             oOtro As CDesvioCita — otro
+' Retorna   : Boolean — True si un fragmento contiene al otro, de los dos lados;
+'             un fragmento vacío no se opone
+' ============================================
+Private Function MismoLugar(oUno As CDesvioCita, oOtro As CDesvioCita) As Boolean
+
+  Return UnoEnOtro(oUno.Original, oOtro.Original) And UnoEnOtro(oUno.Traduccion, oOtro.Traduccion)
+
+End
+
+' ============================================
+' Función   : UnoEnOtro
+' Propósito : Si uno de dos fragmentos está dentro del otro
+' Parámetros: sUno As String — un fragmento
+'             sOtro As String — otro
+' Retorna   : Boolean — True si lo está, o si alguno es vacío
+' ============================================
+Private Function UnoEnOtro(sUno As String, sOtro As String) As Boolean
+
+  If sUno = "" Or sOtro = "" Then Return True
+  If InStr(sUno, sOtro) > 0 Then Return True
+
+  Return InStr(sOtro, sUno) > 0
+
+End
+
+' ============================================
+' Función   : Fragmento
+' Propósito : Ubica en un texto el fragmento que citó el modelo: igual o, si no,
+'             sin contar mayúsculas ni comillas en las puntas. El par 22 de la
+'             prueba se perdía por eso
+' Parámetros: sTexto As String — la cita o la traducción
+'             sBuscado As String — lo que copió el modelo
+' Retorna   : String — el fragmento como está en el texto; vacío si no está
+' ============================================
+Private Function Fragmento(sTexto As String, sBuscado As String) As String
+
+  Dim iPos As Integer
+  Dim sPrueba As String
+
+  sPrueba = Trim(sBuscado)
+  If sPrueba = "" Then Return ""
+  If InStr(sTexto, sPrueba) > 0 Then Return sPrueba
+  ' LO QUE SUELE AGREGAR EN LAS PUNTAS: COMILLAS, PUNTOS SUSPENSIVOS, UN PUNTO
+  While String.Len(sPrueba) > 1 And InStr("«»“”\"'….,;: ", String.Left(sPrueba, 1)) > 0
+    sPrueba = String.Mid(sPrueba, 2)
+  Wend
+  While String.Len(sPrueba) > 1 And InStr("«»“”\"'….,;: ", String.Right(sPrueba, 1)) > 0
+    sPrueba = String.Left(sPrueba, -1)
+  Wend
+  iPos = String.InStr(String.LCase(sTexto), String.LCase(sPrueba))
+  If iPos = 0 Then Return ""
+
+  Return String.Mid(sTexto, iPos, String.Len(sPrueba))
+
+End
+
+' ============================================
+' Función   : RevisarCifras
+' Propósito : Control propio, sin modelo: un año o una cifra de tres o más
+'             dígitos que está de un solo lado. Va siempre con (?)
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : nada
+' ============================================
+Private Sub RevisarCifras(oCita As CCitaTraducida)
+
+  Dim oDesvio As CDesvioCita
+  Dim aOriginal As String[]
+  Dim aTraduccion As String[]
+  Dim sCifra As String
+  Dim aFaltan As New String[]
+
+  If oCita.Caso <> "comparar" Then Return
+  For Each oDesvio In oCita.Desvios
+    If oDesvio.Tipo = "datos" Then Return
+  Next
+  aOriginal = Cifras(oCita.Original)
+  aTraduccion = Cifras(oCita.Traduccion)
+  For Each sCifra In aOriginal
+    If Not aTraduccion.Exist(sCifra) Then aFaltan.Add(sCifra & " no está en la traducción")
+  Next
+  For Each sCifra In aTraduccion
+    If Not aOriginal.Exist(sCifra) Then aFaltan.Add(sCifra & " no está en el original")
+  Next
+  If aFaltan.Count = 0 Then Return
+  oDesvio = New CDesvioCita
+  oDesvio.Tipo = "datos"
+  oDesvio.Motivo = "Las cifras no coinciden: " & aFaltan.Join("; ") & "."
+  oCita.Desvios.Add(oDesvio)
+
+End
+
+' ============================================
+' Función   : Cifras
+' Propósito : Los números de tres o más dígitos de un texto. «1,500», «1.500» y
+'             «1 500» son el mismo
+' Parámetros: sTexto As String — el texto
+' Retorna   : String[] — los números, sin separadores
+' ============================================
+Private Function Cifras(sTexto As String) As String[]
+
+  Dim aLista As New String[]
+  Dim sActual As String
+  Dim sLetra As String
+  Dim i As Integer
+
+  ' EL ESPACIO DEL FINAL CIERRA UN NÚMERO QUE ESTÉ AL FINAL DEL TEXTO
+  sTexto = sTexto & "  "
+  For i = 1 To String.Len(sTexto) - 1
+    sLetra = String.Mid(sTexto, i, 1)
+    If IsDigit(sLetra) Then
+      sActual &= sLetra
+    Else If sActual <> "" Then
+      ' UN SEPARADOR ENTRE CIFRAS SOLO SI SIGUEN TRES DÍGITOS JUSTOS
+      If InStr(".,  ", sLetra) > 0 And If IsMillar(String.Mid(sTexto, i + 1, 4)) Then Continue
+      If Len(sActual) >= 3 And If Not aLista.Exist(sActual) Then aLista.Add(sActual)
+      sActual = ""
+    Endif
+  Next
+
+  Return aLista
+
+End
+
+' ============================================
+' Función   : IsMillar
+' Propósito : Si un trozo son tres dígitos y nada más que siga el número
+' Parámetros: sTrozo As String — los cuatro caracteres que siguen al separador
+' Retorna   : Boolean — True si completan un millar
+' ============================================
+Private Function IsMillar(sTrozo As String) As Boolean
+
+  If Not IsDigit(String.Left(sTrozo, 3)) Then Return False
+  If String.Len(String.Left(sTrozo, 3)) < 3 Then Return False
+
+  Return Not IsDigit(String.Mid(sTrozo, 4, 1))
+
+End
+
+' ============================================
+' Función   : TomarPropuesta
+' Propósito : La traducción que propuso el modelo, con la forma de la casa
+' Parámetros: oCita As CCitaTraducida — la cita
+'             cDato As Collection — lo que contestó el modelo
+' Retorna   : nada
+' ============================================
+Private Sub TomarPropuesta(oCita As CCitaTraducida, cDato As Collection)
+
+  oCita.Propuesta = LimpiarPropuesta(Dato(cDato, "traduccion"))
+  oCita.Duda = Dato(cDato, "duda")
+  ' UN INCISO SIN CERRAR SE VE EN EL PDF: SE AVISA, NO SE ADIVINA DÓNDE CIERRA
+  If Split(oCita.Propuesta, "--").Count Mod 2 = 0 Then oCita.Duda = Trim("Hay un inciso con -- que no se cierra. " & oCita.Duda)
+
+End
+
+' ============================================
+' Función   : LimpiarPropuesta
+' Propósito : Una traducción lista para ir entre « »: sin comillas en las
+'             puntas, las de adentro en “ ” y sin signos del marcado
+' Parámetros: sPropuesta As String — lo que contestó el modelo o escribió la
+'             persona
+' Retorna   : String — el texto
+' ============================================
+Public Function LimpiarPropuesta(sPropuesta As String) As String
+
+  Dim sTexto As String
+
+  ' LAS COMILLAS DE LAS PUNTAS LAS PONE LA NOTA
+  sTexto = Trim(Replace(sPropuesta, "\n", " "))
+  If SonUnPar(sTexto) Then sTexto = String.Mid(sTexto, 2, String.Len(sTexto) - 2)
+  If String.Left(sTexto, 1) = "\"" And If String.Right(sTexto, 1) = "\"" Then sTexto = String.Mid(sTexto, 2, String.Len(sTexto) - 2)
+  sTexto = Replace(Replace(sTexto, "«", "“"), "»", "”")
+
+  Return Trim(SinMarcado(sTexto))
+
+End
+
+' ============================================
+' Función   : SonUnPar
+' Propósito : Si un texto está entero entre un solo par de comillas latinas:
+'             «a «b» c» sí; «a» y «b», no
+' Parámetros: sTexto As String — el texto
+' Retorna   : Boolean — True si la primera comilla se cierra recién al final
+' ============================================
+Private Function SonUnPar(sTexto As String) As Boolean
+
+  Dim iNivel As Integer
+  Dim sLetra As String
+  Dim i As Integer
+
+  If String.Left(sTexto, 1) <> "«" Then Return False
+  For i = 1 To String.Len(sTexto)
+    sLetra = String.Mid(sTexto, i, 1)
+    If sLetra = "«" Then Inc iNivel
+    If sLetra = "»" Then Dec iNivel
+    If iNivel = 0 Then Return i = String.Len(sTexto)
+  Next
+
+  Return False
+
+End
+
+' ============================================
+' Función   : SinMarcado
+' Propósito : Un texto sin los signos que Markdown interpreta: dentro de una
+'             nota, un corchete o un asterisco sueltos la romperían
+' Parámetros: sTexto As String — el texto
+' Retorna   : String — el texto en un renglón, con los corchetes como paréntesis
+' ============================================
+Private Function SinMarcado(sTexto As String) As String
+
+  Dim sSigno As String
+
+  sTexto = Replace(Replace(Replace(sTexto, "\r", ""), "\n", " "), "\t", " ")
+  sTexto = Replace(Replace(sTexto, "[", "("), "]", ")")
+  For Each sSigno In ["*", "\\", "`", "<", ">", "#", "_", "{", "}", "$", "^", "~", "|"]
+    sTexto = Replace(sTexto, sSigno, "")
+  Next
+
+  Return sTexto
+
+End
+
+' ============================================
+' Función   : TextoConsulta
+' Propósito : La consulta que se escribe en la nota, sin las negritas. Es lo que
+'             edita «Corregir»
+' Parámetros: oCita As CCitaTraducida — la cita, con desvíos o con propuesta
+' Retorna   : String — «CONSULTA AL AUTOR: …»
+' ============================================
+Public Function TextoConsulta(oCita As CCitaTraducida) As String
+
+  Dim oDesvio As CDesvioCita
+  Dim aFrases As New String[]
+  Dim sFrase As String
+
+  ' --- 1. COMO LA DEJÓ LA PERSONA ---
+  If oCita.Mensaje <> "" Then Return MARCA_CONSULTA & ": " & oCita.Mensaje
+
+  ' --- 2. UNA TRADUCCIÓN PROPUESTA: LA TIENE QUE APROBAR ÉL ---
+  If oCita.Caso = "traducir" Then
+    sFrase = "esta traducción la propuso una IA y la revisó la editorial."
+    If oCita.Duda <> "" Then sFrase &= " " & ConPunto(SinMarcado(oCita.Duda))
+    Return MARCA_CONSULTA & ": " & sFrase & " ¿La aprueba como propia o la cambia?"
+  Endif
+
+  ' --- 3. LOS DESVÍOS: LO QUE DICE CADA UNO Y EL MOTIVO ---
+  For Each oDesvio In oCita.Desvios
+    sFrase = ""
+    If oDesvio.Original <> "" And oDesvio.Traduccion <> "" Then
+      sFrase = "el original dice «" & Internas(oDesvio.Original) & "» y la traducción, «" & Internas(oDesvio.Traduccion) & "»."
+    Else If oDesvio.Original <> "" Then
+      sFrase = "el original dice «" & Internas(oDesvio.Original) & "»."
+    Else If oDesvio.Traduccion <> "" Then
+      sFrase = "la traducción dice «" & Internas(oDesvio.Traduccion) & "»."
+    Endif
+    ' DESDE LA SEGUNDA FRASE, CON MAYÚSCULA
+    If aFrases.Count > 0 And If sFrase <> "" Then sFrase = String.UCase(String.Left(sFrase, 1)) & String.Mid(sFrase, 2)
+    If oDesvio.Motivo <> "" Then sFrase = Trim(sFrase & " " & ConPunto(Internas(oDesvio.Motivo)))
+    aFrases.Add(sFrase)
+  Next
+
+  Return MARCA_CONSULTA & ": " & aFrases.Join(" ") & " ¿La deja así o la cambia?"
+
+End
+
+' ============================================
+' Función   : Internas
+' Propósito : Un fragmento sin marcado, para ir dentro de la consulta
+' Parámetros: sTexto As String — el texto
+' Retorna   : String — el texto limpio
+' ============================================
+Private Function Internas(sTexto As String) As String
+
+  Return Trim(SinMarcado(sTexto))
+
+End
+
+' ============================================
+' Función   : ConPunto
+' Propósito : Una frase con su punto final
+' Parámetros: sTexto As String — la frase
+' Retorna   : String — la frase, con un solo signo de cierre
+' ============================================
+Private Function ConPunto(sTexto As String) As String
+
+  sTexto = Trim(sTexto)
+  If sTexto = "" Then Return ""
+  If InStr(".?!…", String.Right(sTexto, 1)) > 0 Then Return sTexto
+
+  Return sTexto & "."
+
+End
+
+' ============================================
+' Función   : PonerMensaje
+' Propósito : La consulta como la escribió la persona, sin la marca ni signos
+'             del marcado
+' Parámetros: oCita As CCitaTraducida — la cita
+'             sTexto As String — el texto; vacío vuelve a la de la aplicación
+' Retorna   : nada
+' ============================================
+Public Sub PonerMensaje(oCita As CCitaTraducida, sTexto As String)
+
+  sTexto = Trim(SinMarcado(sTexto))
+  If InStr(sTexto, MARCA_CONSULTA) = 1 Then sTexto = Trim(Mid(sTexto, Len(MARCA_CONSULTA) + 1))
+  If Left(sTexto, 1) = ":" Then sTexto = Trim(Mid(sTexto, 2))
+  oCita.Mensaje = sTexto
+  Guardar()
+
+End
+
+' ============================================
+' Función   : PonerPropuesta
+' Propósito : La traducción como la corrigió la persona
+' Parámetros: oCita As CCitaTraducida — la cita
+'             sTexto As String — la traducción
+' Retorna   : nada
+' ============================================
+Public Sub PonerPropuesta(oCita As CCitaTraducida, sTexto As String)
+
+  oCita.Propuesta = LimpiarPropuesta(sTexto)
+  oCita.Duda = ""
+  Guardar()
+
+End
+
+' ============================================
+' Función   : NotaConConsulta
+' Propósito : El renglón de la nota como queda con la consulta
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : String — en una comparación, la nota y al final la consulta; en
+'             una propuesta, la nota nueva, sin su «[^N]: »
+' ============================================
+Public Function NotaConConsulta(oCita As CCitaTraducida) As String
+
+  If oCita.Caso = "traducir" Then Return "«" & SinPuntoFinal(oCita.Propuesta) & "». **" & TextoConsulta(oCita) & "**"
+
+  Return RTrim(oCita.NotaTexto) & " **" & TextoConsulta(oCita) & "**"
+
+End
+
+' ============================================
+' Función   : SinPuntoFinal
+' Propósito : Una traducción sin su punto: en la nota va fuera de las comillas
+' Parámetros: sTexto As String — la traducción
+' Retorna   : String — sin un punto final; los puntos suspensivos quedan
+' ============================================
+Private Function SinPuntoFinal(sTexto As String) As String
+
+  If Right(sTexto, 1) = "." And If Right(sTexto, 3) <> "..." Then Return Left(sTexto, -1)
+  Return sTexto
+
+End
+
+' ============================================
+' Función   : NotaResuelta
+' Propósito : La nota sin la consulta, cuando el autor ya contestó
+' Parámetros: sNota As String — el renglón de la nota, como está ahora
+'             sFormula As String — la fórmula que se agrega; vacía si ya la
+'             tiene o si el libro la declara en otro lado
+' Retorna   : String — el renglón; vacío si la consulta no se pudo reconocer
+' ============================================
+Public Function NotaResuelta(sNota As String, sFormula As String) As String
+
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+  Dim sAntes As String
+  Dim sDespues As String
+
+  ' --- 1. LA CONSULTA, DE ** A ** ---
+  iDesde = InStr(sNota, "**" & MARCA_CONSULTA)
+  If iDesde = 0 Then Return ""
+  iHasta = InStr(sNota, "**", iDesde + 2)
+  If iHasta = 0 Then Return ""
+  sAntes = RTrim(Left(sNota, iDesde - 1))
+  sDespues = Trim(Mid(sNota, iHasta + 2))
+
+  ' --- 2. LA FÓRMULA, ANTES DEL PUNTO: «…» (Nota del autor: …). ---
+  If sFormula <> "" Then
+    If Right(sAntes, 1) = "." Then sAntes = RTrim(Left(sAntes, -1))
+    sAntes &= " (" & sFormula & ")."
+  Endif
+
+  Return RTrim(sAntes & " " & sDespues)
+
+End
+
+' ============================================
+' Función   : TieneFormula
+' Propósito : Si una nota ya dice de quién es la traducción
+' Parámetros: sNota As String — el renglón de la nota
+' Retorna   : Boolean — True si la tiene, en singular o en plural
+' ============================================
+Public Function TieneFormula(sNota As String) As Boolean
+
+  Return InStr(sNota, "la traducción me pertenece") > 0 Or InStr(sNota, "la traducción nos pertenece") > 0
+
+End
+
+' ============================================
+' Función   : Resolver
+' Propósito : El autor contestó. Si dejó la traducción como estaba, se anota en
+'             el libro para no volver a preguntarle lo mismo; si la cambió, la
+'             próxima búsqueda la vuelve a mirar
+' Parámetros: oCita As CCitaTraducida — la cita, con su nota ya resuelta
+' Retorna   : nada
+' ============================================
+Public Sub Resolver(oCita As CCitaTraducida)
+
+  Dim sTraduccion As String
+
+  sTraduccion = If(oCita.Caso = "traducir", SinPuntoFinal(oCita.Propuesta), oCita.Traduccion)
+  If sTraduccion <> "" And If InStr(oCita.NotaTexto, sTraduccion) > 0 Then EscribirMemoria(TAREA_COMPARAR & ": " & oCita.Original & " → " & sTraduccion, True)
+  oCita.Estado = "resuelta"
+
+End
+
+' ============================================
+' Función   : Ubicar
+' Propósito : Dónde está ahora una cita. Si el mismo texto está más de una vez,
+'             vale el más cercano a donde estaba
+' Parámetros: oCita As CCitaTraducida — la cita
+'             sTexto As String — el texto del editor
+' Retorna   : Integer — la posición desde 0, en caracteres; -1 si no está
+' ============================================
+Public Function Ubicar(oCita As CCitaTraducida, sTexto As String) As Integer
+
+  Return MasCercano(sTexto, oCita.Texto, oCita.Inicio)
+
+End
+
+' ============================================
+' Función   : MasCercano
+' Propósito : La aparición de un texto más cercana a un lugar
+' Parámetros: sTexto As String — dónde se busca
+'             sBuscado As String — lo que se busca
+'             iCerca As Integer — el lugar, desde 0
+' Retorna   : Integer — la posición desde 0; -1 si no está
+' ============================================
+Private Function MasCercano(sTexto As String, sBuscado As String, iCerca As Integer) As Integer
+
+  Dim iPos As Integer
+  Dim iMejor As Integer = -1
+
+  If sBuscado = "" Then Return -1
+  iPos = String.InStr(sTexto, sBuscado)
+  While iPos > 0
+    If iMejor < 0 Or If Abs(iPos - 1 - iCerca) < Abs(iMejor - iCerca) Then iMejor = iPos - 1
+    iPos = String.InStr(sTexto, sBuscado, iPos + 1)
+  Wend
+
+  Return iMejor
+
+End
+
+' ============================================
+' Función   : UbicarNota
+' Propósito : Dónde está ahora la nota de una cita, si no cambió desde «Buscar»
+' Parámetros: oCita As CCitaTraducida — la cita
+'             sTexto As String — el texto del editor
+' Retorna   : Integer — la posición desde 0, en caracteres; -1 si no está o si
+'             dice otra cosa
+' ============================================
+Public Function UbicarNota(oCita As CCitaTraducida, sTexto As String) As Integer
+
+  Dim iPos As Integer
+
+  If oCita.NotaTexto = "" Then Return -1
+  If LineaDeNota(sTexto, oCita.Nota) <> oCita.NotaTexto Then Return -1
+  ' CON EL SALTO ADELANTE, LA POSICIÓN DESDE 1 DEL SALTO ES LA DEL RENGLÓN DESDE 0
+  iPos = String.InStr("\n" & sTexto, "\n" & oCita.NotaTexto)
+
+  Return iPos - 1
+
+End
+
+' ============================================
+' Función   : CorrerPosiciones
+' Propósito : Se escribió en el editor: las citas que siguen se corren
+' Parámetros: iDesde As Integer — dónde se escribió
+'             iDiferencia As Integer — cuántos caracteres de más o de menos
+' Retorna   : nada
+' ============================================
+Public Sub CorrerPosiciones(iDesde As Integer, iDiferencia As Integer)
+
+  Dim oCita As CCitaTraducida
+
+  For Each oCita In $aCitas
+    If oCita.Inicio > iDesde Then oCita.Inicio += iDiferencia
+  Next
+
+End
+
+' ============================================
+' Función   : EsLaTraduccion
+' Propósito : La persona dice si la nota de una cita dudosa es la traducción
+' Parámetros: oCita As CCitaTraducida — la cita, con Caso «nota»
+'             bEs As Boolean — True: se compara; False: se pide una propuesta
+' Retorna   : nada
+' ============================================
+Public Sub EsLaTraduccion(oCita As CCitaTraducida, bEs As Boolean)
+
+  Dim iPos As Integer
+  Dim aMemoria As String[]
+
+  If bEs Then
+    ' LA NOTA ENTERA, SIN SU «[^N]: »
+    iPos = InStr(oCita.NotaTexto, "]:")
+    oCita.Traduccion = Trim(Replace(Mid(oCita.NotaTexto, iPos + 2), "*", ""))
+    oCita.Caso = "comparar"
+  Else
+    oCita.Caso = "traducir"
+  Endif
+  oCita.Estado = ""
+  UsarGuardado(oCita)
+  RevisarCifras(oCita)
+  oCita.Estado = EstadoSegunDatos(oCita)
+  aMemoria = LeerMemoria()
+  If aMemoria And If aMemoria.Exist(Recordar(oCita)) Then oCita.Estado = "descartada"
+
+End
+
+' ============================================
+' Función   : Descartar
+' Propósito : No avisar más de una cita en este libro mientras diga lo mismo
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : Boolean — True si se anotó; si no, el motivo en UltimoError
+' ============================================
+Public Function Descartar(oCita As CCitaTraducida) As Boolean
+
+  If Not EscribirMemoria(Recordar(oCita), True) Then Return False
+  oCita.Estado = "descartada"
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Recuperar
+' Propósito : Deshace un descarte
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : Boolean — True si se borró; si no, el motivo en UltimoError
+' ============================================
+Public Function Recuperar(oCita As CCitaTraducida) As Boolean
+
+  If Not EscribirMemoria(Recordar(oCita), False) Then Return False
+  oCita.Estado = EstadoSegunDatos(oCita)
+
+  Return True
+
+End
+
+' ============================================
+' Función   : RutaMemoria
+' Propósito : El archivo con lo descartado en este libro
+' Parámetros: ninguno
+' Retorna   : String — la ruta
+' ============================================
+Private Function RutaMemoria() As String
+
+  Return m_InicioCierre.RutaProyectoEnCurso &/ ARCHIVO_MEMORIA
+
+End
+
+' ============================================
+' Función   : LeerMemoria
+' Propósito : Los renglones de lo descartado en el libro
+' Parámetros: ninguno
+' Retorna   : String[] — vacío si no hay; Null si no se pudo leer
+' ============================================
+Private Function LeerMemoria() As String[]
+
+  Dim aLineas As New String[]
+  Dim sContenido As String
+  Dim sLinea As String
+
+  If Not Exist(RutaMemoria()) Then Return aLineas
+  Try sContenido = File.Load(RutaMemoria())
+  If Error Then
+    $sUltimoError = "No se pudo leer " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return Null
+  Endif
+  For Each sLinea In Split(sContenido, "\n", "", True)
+    sLinea = Trim(sLinea)
+    If sLinea = "" Or If Left(sLinea, 1) = "#" Then Continue
+    aLineas.Add(sLinea)
+  Next
+
+  Return aLineas
+
+End
+
+' ============================================
+' Función   : EscribirMemoria
+' Propósito : Agrega o quita un renglón en lo descartado del libro. Los
+'             comentarios de quien lo haya editado a mano se conservan
+' Parámetros: sRenglon As String — el renglón
+'             bAgregar As Boolean — True agrega, False quita
+' Retorna   : Boolean — True si se escribió; si no, el motivo en UltimoError
+' ============================================
+Private Function EscribirMemoria(sRenglon As String, bAgregar As Boolean) As Boolean
+
+  Dim sContenido As String
+  Dim aLineas As String[]
+  Dim aNuevas As New String[]
+  Dim sLinea As String
+
+  ' --- 1. LO QUE HAY ---
+  $sUltimoError = ""
+  sContenido = "# Citas en otro idioma que no hay que volver a avisar en este libro («Asistente», Traducciones de citas)"
+  If Exist(RutaMemoria()) Then
+    Try sContenido = File.Load(RutaMemoria())
+    If Error Then
+      $sUltimoError = "No se pudo leer " & ARCHIVO_MEMORIA & ": " & Error.Text
+      Return False
+    Endif
+  Endif
+
+  ' --- 2. SIN ESE RENGLÓN, Y AL FINAL SI SE AGREGA ---
+  aLineas = Split(RTrim(sContenido), "\n")
+  For Each sLinea In aLineas
+    If Trim(sLinea) <> Trim(sRenglon) Then aNuevas.Add(sLinea)
+  Next
+  If bAgregar Then aNuevas.Add(sRenglon)
+  Try File.Save(RutaMemoria(), aNuevas.Join("\n") & "\n")
+  If Error Then
+    $sUltimoError = "No se pudo escribir " & ARCHIVO_MEMORIA & ": " & Error.Text
+    Return False
+  Endif
+
+  Return True
+
+End
+
+' ============================================
+' Función   : Guardar
+' Propósito : Guarda en el equipo lo que contestó el modelo, por cita. Fuera
+'             del proyecto: hay libros en repositorios públicos
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Guardar()
+
+  Dim cRaiz As New Collection
+  Dim cDato As Collection
+  Dim cDesvio As Collection
+  Dim aDesvios As Variant[]
+  Dim oCita As CCitaTraducida
+  Dim oDesvio As CDesvioCita
+  Dim sCarpeta As String
+
+  ' --- 1. LO DE AHORA PISA LO ANTERIOR DE LA MISMA CITA ---
+  If $sRutaRevision = "" Then Return
+  For Each oCita In $aCitas
+    If oCita.Vueltas = 0 And If oCita.Propuesta = "" Then Continue
+    cDato = New Collection
+    aDesvios = New Variant[]
+    For Each oDesvio In oCita.Desvios
+      cDesvio = New Collection
+      cDesvio["tipo"] = oDesvio.Tipo
+      cDesvio["seguro"] = oDesvio.Seguro
+      cDesvio["original"] = oDesvio.Original
+      cDesvio["traduccion"] = oDesvio.Traduccion
+      cDesvio["motivo"] = oDesvio.Motivo
+      aDesvios.Add(cDesvio)
+    Next
+    cDato["vueltas"] = oCita.Vueltas
+    cDato["desvios"] = aDesvios
+    cDato["propuesta"] = oCita.Propuesta
+    cDato["duda"] = oCita.Duda
+    cDato["mensaje"] = oCita.Mensaje
+    $cGuardado[Clave(oCita)] = cDato
+  Next
+  If $cGuardado.Count = 0 Then Return
+  cRaiz["modelo"] = $sModelo
+  cRaiz["fecha"] = $sFecha
+  cRaiz["citas"] = $cGuardado
+
+  ' --- 2. ARCHIVO ---
+  sCarpeta = File.Dir($sRutaRevision)
+  Try Mkdir File.Dir(sCarpeta)
+  Try Mkdir sCarpeta
+  Try File.Save($sRutaRevision, JSON.Encode(cRaiz))
+  If Error Then $sUltimoError = "Lo que contestó el modelo no se pudo guardar en el equipo: " & Error.Text
+
+End
+
+' ============================================
+' Función   : LeerGuardado
+' Propósito : Trae lo ya pagado de este archivo. Uno que no se entiende es como
+'             si no estuviera
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub LeerGuardado()
+
+  Dim cRaiz As Collection
+
+  If Not Exist($sRutaRevision) Then Return
+  Try cRaiz = JSON.Decode(File.Load($sRutaRevision))
+  If Error Or If Not cRaiz Then Return
+  Try $cGuardado = cRaiz["citas"]
+  If Not $cGuardado Then $cGuardado = New Collection
+  $sModelo = Dato(cRaiz, "modelo")
+  $sFecha = Dato(cRaiz, "fecha")
+
+End
+
+' ============================================
+' Función   : UsarGuardado
+' Propósito : Pone en una cita lo que el modelo ya había contestado de ella
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : nada
+' ============================================
+Private Sub UsarGuardado(oCita As CCitaTraducida)
+
+  Dim cDato As Collection
+  Dim cDesvio As Collection
+  Dim vDesvio As Variant
+  Dim aDesvios As Variant[]
+  Dim oDesvio As CDesvioCita
+
+  If Not $cGuardado.Exist(Clave(oCita)) Then Return
+  ' UN ARCHIVO TOCADO A MANO NO PUEDE VOLTEAR LA BÚSQUEDA
+  Try cDato = $cGuardado[Clave(oCita)]
+  If Not cDato Then Return
+  Try oCita.Vueltas = CInt(cDato["vueltas"])
+  oCita.Propuesta = Dato(cDato, "propuesta")
+  oCita.Duda = Dato(cDato, "duda")
+  oCita.Mensaje = Dato(cDato, "mensaje")
+  oCita.Desvios.Clear()
+  Try aDesvios = cDato["desvios"]
+  If aDesvios Then
+    For Each vDesvio In aDesvios
+      cDesvio = Null
+      Try cDesvio = vDesvio
+      If Not cDesvio Then Continue
+      oDesvio = New CDesvioCita
+      oDesvio.Tipo = Dato(cDesvio, "tipo")
+      Try oDesvio.Seguro = cDesvio["seguro"]
+      oDesvio.Original = Dato(cDesvio, "original")
+      oDesvio.Traduccion = Dato(cDesvio, "traduccion")
+      oDesvio.Motivo = Dato(cDesvio, "motivo")
+      oCita.Desvios.Add(oDesvio)
+    Next
+  Endif
+  $bRetomada = True
+
+End
+
+' ============================================
+' Función   : NombreClase
+' Propósito : La columna «Tipo» de la grilla
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : String — «Certeza, Datos (?)», «Sin traducción»…
+' ============================================
+Public Function NombreClase(oCita As CCitaTraducida) As String
+
+  Dim oDesvio As CDesvioCita
+  Dim aNombres As New String[]
+  Dim sNombre As String
+  Dim bDuda As Boolean
+
+  Select Case oCita.Caso
+    Case "traducir"
+      Return If(oCita.Propuesta = "", "Sin traducción", "Traducción propuesta") & If(oCita.Duda = "", "", " (?)")
+    Case "nota"
+      Return "¿La nota es la traducción?"
+    Case "reves"
+      Return "Al revés de la norma"
+    Case "lado"
+      Return "Traducción en el texto"
+  End Select
+  If oCita.Desvios.Count = 0 Then Return "Con traducción"
+  bDuda = True
+  For Each oDesvio In oCita.Desvios
+    sNombre = NombreTipo(oDesvio.Tipo)
+    If oDesvio.Seguro Then bDuda = False
+    If Not aNombres.Exist(sNombre) Then aNombres.Add(sNombre)
+  Next
+
+  Return aNombres.Join(", ") & If(bDuda, " (?)", "")
+
+End
+
+' ============================================
+' Función   : Resumen
+' Propósito : La columna «Propuesta» de la grilla
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : String — el motivo de los desvíos, la traducción propuesta o qué
+'             hacer
+' ============================================
+Public Function Resumen(oCita As CCitaTraducida) As String
+
+  Dim oDesvio As CDesvioCita
+  Dim aMotivos As New String[]
+
+  If oCita.Estado = "consulta" Then Return "Esperando al autor"
+  Select Case oCita.Caso
+    Case "traducir"
+      Return If(oCita.Propuesta = "", "—", oCita.Propuesta)
+    Case "nota"
+      Return "Decilo con «Corregir»"
+    Case "reves"
+      Return "El original va en el texto y la traducción en la nota"
+    Case "lado"
+      Return "La traducción va en la nota al pie"
+  End Select
+  If oCita.Desvios.Count = 0 Then Return If(oCita.Vueltas = 0, "—", "Sin desvíos señalados")
+  For Each oDesvio In oCita.Desvios
+    aMotivos.Add(oDesvio.Motivo)
+  Next
+
+  Return aMotivos.Join(" ")
+
+End
+
+' ============================================
+' Función   : Visor
+' Propósito : El original y la traducción, uno debajo del otro, con lo señalado
+'             en amarillo, y abajo la consulta como se va a escribir
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : String — HTML (SC-15)
+' ============================================
+Public Function Visor(oCita As CCitaTraducida) As String
+
+  Dim sHtml As String
+  Dim aOriginal As New String[]
+  Dim aTraduccion As New String[]
+  Dim oDesvio As CDesvioCita
+
+  ' --- 1. LA CITA ---
+  For Each oDesvio In oCita.Desvios
+    If oDesvio.Original <> "" Then aOriginal.Add(oDesvio.Original)
+    If oDesvio.Traduccion <> "" Then aTraduccion.Add(oDesvio.Traduccion)
+  Next
+  sHtml = "<b>Original</b> (" & NombreIdioma(oCita.Idioma) & If(oCita.Caso = "reves", ", en la nota " & Html$(oCita.Nota), "") & ")<br>" & Resaltar(oCita.Original, aOriginal)
+
+  ' --- 2. SU TRADUCCIÓN, O LO QUE HAY EN LA NOTA ---
+  If oCita.Traduccion <> "" Then
+    sHtml &= "<br><br><b>Traducción</b>" & If(oCita.Nota = "" Or oCita.Caso = "reves", " (en el texto)", " (nota " & Html$(oCita.Nota) & ")") & "<br>" & Resaltar(oCita.Traduccion, aTraduccion)
+  Else If oCita.Caso = "nota" Then
+    sHtml &= "<br><br><b>Nota " & Html$(oCita.Nota) & "</b><br>" & Html$(Mid(oCita.NotaTexto, InStr(oCita.NotaTexto, "]:") + 2))
+  Endif
+
+  ' --- 3. LO QUE SE ESCRIBIRÍA, EN VERDE; EN LO DEMÁS, QUÉ HACER ---
+  If oCita.Estado = "pendiente" Then
+    If oCita.Caso = "traducir" Then
+      sHtml &= "<br><br><b>Nota nueva</b><br><span style='background-color:#d7f5d7'>" & EnNegrita(NotaConConsulta(oCita)) & "</span>"
+    Else
+      sHtml &= "<br><br><b>Se agrega a la nota</b><br><span style='background-color:#d7f5d7'><b>" & Html$(TextoConsulta(oCita)) & "</b></span>"
+    Endif
+  Else If oCita.Estado = "consulta" Then
+    sHtml &= "<br><br><b>En la nota</b><br><span style='background-color:#fff2b3'>" & EnNegrita(oCita.NotaTexto) & "</span>"
+  Else If oCita.Estado = "aviso" Then
+    sHtml &= "<br><br><i>" & QueHacer(oCita) & "</i>"
+  Endif
+
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : QueHacer
+' Propósito : Qué hacer con una cita que no se resuelve con un botón
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : String — la indicación
+' ============================================
+Private Function QueHacer(oCita As CCitaTraducida) As String
+
+  If oCita.Caso = "nota" Then Return "«Corregir» pregunta si esa nota es la traducción. Si lo es, se compara; si no, se puede pedir una."
+  If oCita.Caso = "reves" Then Return "El autor puso la traducción en el texto y el original en la nota. La norma de la casa es al revés: dalo vuelta a mano en el editor y buscá otra vez, y entonces se puede comparar."
+
+  Return "La traducción está al lado del original, en el texto. La norma de la casa la lleva a la nota al pie: pasala a mano en el editor y buscá otra vez, y entonces se puede comparar."
+
+End
+
+' ============================================
+' Función   : Resaltar
+' Propósito : Un texto en HTML con fragmentos en amarillo
+' Parámetros: sTexto As String — el texto
+'             aFragmentos As String[] — lo que se resalta
+' Retorna   : String — HTML
+' ============================================
+Private Function Resaltar(sTexto As String, aFragmentos As String[]) As String
+
+  Dim aMarcas As New Integer[]
+  Dim sFragmento As String
+  Dim iPos As Integer
+  Dim i As Integer
+  Dim iDesde As Integer
+  Dim sHtml As String
+
+  ' --- 1. QUÉ CARACTERES VAN MARCADOS: DOS FRAGMENTOS PUEDEN ENCIMARSE ---
+  If sTexto = "" Then Return ""
+  aMarcas.Resize(String.Len(sTexto) + 1)
+  For Each sFragmento In aFragmentos
+    iPos = String.InStr(sTexto, sFragmento)
+    If iPos = 0 Then Continue
+    For i = iPos - 1 To iPos + String.Len(sFragmento) - 2
+      aMarcas[i] = 1
+    Next
+  Next
+
+  ' --- 2. TRAMO POR TRAMO ---
+  For i = 1 To String.Len(sTexto)
+    If i < String.Len(sTexto) And If aMarcas[i] = aMarcas[iDesde] Then Continue
+    If aMarcas[iDesde] = 1 Then
+      sHtml &= "<span style='background-color:#fff2b3'>" & Html$(String.Mid(sTexto, iDesde + 1, i - iDesde)) & "</span>"
+    Else
+      sHtml &= Html$(String.Mid(sTexto, iDesde + 1, i - iDesde))
+    Endif
+    iDesde = i
+  Next
+
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : EnNegrita
+' Propósito : Un renglón de Markdown en HTML, solo con sus negritas
+' Parámetros: sTexto As String — el renglón
+' Retorna   : String — HTML
+' ============================================
+Private Function EnNegrita(sTexto As String) As String
+
+  Dim aPartes As String[]
+  Dim i As Integer
+
+  aPartes = Split(sTexto, "**")
+  For i = 0 To aPartes.Max
+    aPartes[i] = If(i Mod 2 = 1, "<b>" & Html$(aPartes[i]) & "</b>", Html$(aPartes[i]))
+  Next
+
+  Return aPartes.Join("")
+
+End
+
+' ============================================
+' Función   : Informe
+' Propósito : La solapa «Informe»: cuántas citas hay de cada clase, lo decidido
+'             y lo que no se muestra
+' Parámetros: sArchivo As String — el nombre del archivo
+' Retorna   : String — HTML
+' ============================================
+Public Function Informe(sArchivo As String) As String
+
+  Dim oCita As CCitaTraducida
+  Dim cCuenta As New Collection
+  Dim sClave As String
+  Dim sHtml As String
+  Dim iSinFormula As Integer
+  Dim iCantidad As Integer
+
+  ' --- 1. LAS CUENTAS ---
+  For Each sClave In ["pendiente", "propuesta", "aviso", "por enviar", "consulta", "sin desvíos", "descartada", "resuelta", "caida"]
+    cCuenta[sClave] = 0
+  Next
+  For Each oCita In $aCitas
+    sClave = oCita.Estado
+    If sClave = "pendiente" And oCita.Caso = "traducir" Then sClave = "propuesta"
+    If cCuenta.Exist(sClave) Then cCuenta[sClave] = cCuenta[sClave] + 1
+    If oCita.Caso = "comparar" And Not oCita.Formula Then Inc iSinFormula
+  Next
+
+  ' --- 2. LO QUE HAY ---
+  sHtml = "<b>Traducciones de citas</b> — " & Html$(sArchivo) & "<br>"
+  If Procedencia() <> "" Then sHtml &= Html$(Procedencia()) & "<br>"
+  sHtml &= "<br>"
+  If $aCitas.Count = 0 Then
+    sHtml &= "No hay citas en otro idioma en este archivo.<br>"
+  Else
+    sHtml &= "Citas en otro idioma: " & $aCitas.Count & "<br><br>"
+    If cCuenta["pendiente"] > 0 Then sHtml &= "Con desvíos para consultar al autor: " & cCuenta["pendiente"] & "<br>"
+    If cCuenta["propuesta"] > 0 Then sHtml &= "Con una traducción propuesta, para consultar al autor: " & cCuenta["propuesta"] & "<br>"
+    If cCuenta["aviso"] > 0 Then sHtml &= "Para mirar a mano (no siguen la norma o no es claro qué es la nota): " & cCuenta["aviso"] & "<br>"
+    If cCuenta["por enviar"] > 0 Then sHtml &= "Por enviar al modelo: " & cCuenta["por enviar"] & "<br>"
+    If cCuenta["consulta"] > 0 Then sHtml &= "Esperando al autor: " & cCuenta["consulta"] & "." & If(m_InicioCierre.EsLibroEnCurso, " Mientras haya alguna, sale el PDF de revisión y no las salidas finales.", "") & "<br>"
+    If cCuenta["sin desvíos"] > 0 Then sHtml &= "Sin desvíos señalados: " & cCuenta["sin desvíos"] & "<br>"
+    If cCuenta["resuelta"] > 0 Then sHtml &= "Resueltas: " & cCuenta["resuelta"] & "<br>"
+    If cCuenta["descartada"] > 0 Then sHtml &= "Descartadas en este libro (" & ARCHIVO_MEMORIA & "): " & cCuenta["descartada"] & "<br>"
+    If cCuenta["caida"] > 0 Then sHtml &= "Cambiaron en el editor (buscá de nuevo): " & cCuenta["caida"] & "<br>"
+    If iSinFormula > 0 Then sHtml &= "<br>Notas con traducción y sin «Nota del autor: la traducción me pertenece»: " & iSinFormula & ". Puede estar bien si el libro lo declara una vez, al comienzo.<br>"
+  Endif
+
+  ' --- 3. LO QUE NO SE MUESTRA ---
+  If $cFiltrados.Count > 0 Then
+    sHtml &= "<br><b>No se muestran</b><br>"
+    For Each iCantidad In $cFiltrados
+      sHtml &= NombreFiltro($cFiltrados.Key) & ": " & iCantidad & "<br>"
+    Next
+  Endif
+
+  ' --- 4. EL LÍMITE, DICHO SIEMPRE ---
+  sHtml &= "<br><i>Se encuentran las citas de cuatro palabras o más entre comillas o en un bloque con &gt;. «Sin desvíos señalados» no quiere decir que la traducción esté bien: el modelo no ve todo.</i>"
+
+  Return sHtml
+
+End

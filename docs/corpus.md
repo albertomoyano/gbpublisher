@@ -7784,7 +7784,7 @@ EL CORPUS DE NORMAS DE EDICIÓN (17 y 20/12/2026). Es el libro de estilo de la e
 NORMAS DE LA CASA YA DECIDIDAS (Alberto, 20/12/2026), para cargar cuando exista el corpus editorial:
 - NOMBRES DE PERSONA: nunca la inicial del segundo nombre («Edward P. Thompson»): o «Thompson» o «Edward Palmer Thompson». Completo en la primera mención de cada capítulo y después solo el apellido; se reinicia en cada capítulo, como las siglas; si en el libro hay otra persona con el mismo apellido, completo siempre. El dato que falta («Palmer») nunca sale de la memoria del modelo: sale de la bibliografía o del índice onomástico (SC-77); sin fuente, la propuesta llega marcada «verificar». Zonas prohibidas: citas textuales, referencias, títulos.
 - TRADUCCIÓN PROPIA DE UNA CITA: el original va en el cuerpo con su referencia; la traducción del autor va en una nota al pie, entre comillas latinas, con la fórmula fija «traducción» (Nota del autor: la traducción me pertenece). El punto va fuera del paréntesis. Si el autor lo mandó al revés, se da vuelta. Propuesto: marcar el original con su idioma (`[…]{lang=xx}`).
-- LA COMPARACIÓN DE LA TRADUCCIÓN PROPIA (tarea «Revisar traducción propia»): un script arma el par por la fórmula (y propone dar vuelta y normalizar la fórmula); el modelo alinea tramo por tramo y clasifica cada diferencia en la LISTA CERRADA DE DESVÍOS GRAVES: sentido invertido (negación perdida o agregada); omisión de una parte o de un límite («algunos» → «los»); agregado de interpretación; certeza cambiada («sugiere» → «demuestra»); datos distintos (números, fechas, nombres); cambio de quién hace qué; término establecido cambiado o falso amigo. El estilo, el orden y los sinónimos no cuentan. Devuelve los fragmentos literales, que la aplicación verifica; el semáforo por cita (fiel / matiz / desvío) lo calcula la aplicación. Resultado: informe; lo que no está en verde va al autor como consulta. Nunca reescribe la traducción. Es la única tarea que lee citas textuales, y tampoco las escribe. La confiabilidad se mide con un banco con errores sembrados.
+- LA COMPARACIÓN DE LA TRADUCCIÓN PROPIA (tarea «Revisar traducción propia»): un script arma el par por la fórmula (y propone dar vuelta y normalizar la fórmula); el modelo alinea tramo por tramo y clasifica cada diferencia en la LISTA CERRADA DE DESVÍOS GRAVES: sentido invertido (negación perdida o agregada); omisión de una parte o de un límite («algunos» → «los»); agregado de interpretación; certeza cambiada («sugiere» → «demuestra»); datos distintos (números, fechas, nombres); cambio de quién hace qué; término establecido cambiado o falso amigo. El estilo, el orden y los sinónimos no cuentan. Devuelve los fragmentos literales, que la aplicación verifica; el semáforo por cita no se hizo: se muestra cada desvío con su tipo. Resultado: informe; lo que no está en verde va al autor como consulta. Nunca reescribe la traducción. Es la única tarea que lee citas textuales; el original no se toca nunca, y una traducción propuesta entra solo como consulta al autor (ver TRADUCCIONES DE CITAS). La confiabilidad se mide con un banco con errores sembrados.
 
 LOS PERMISOS Y LA ÚLTIMA PALABRA (20/12/2026)
 
@@ -7971,7 +7971,42 @@ EL ENVÍO ES COMÚN con «Vincular citas» (`Postear`). Hasta la 0.0.519 esa tar
 
 EL RELOJ AL ENVIAR (pedido de Alberto, 29/12/2026): hasta la 0.0.519 se iba apenas salía la consulta (GV-100). Ahora `Ejecutar` espera con `Wait` hasta la última respuesta, y el reloj queda durante todas las partes. Se va al terminar, con un error, sin conexión o al vencer el plazo. La ventana sigue respondiendo.
 
-**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267,vinculo:GV-269
+COTEJAR CITAS CON LA LISTA DEL AUTOR (decidida por Alberto, 30/12/2026). Tarea de «Asistente», la primera del combo: es el paso de antes de «Vincular citas», cuando las obras todavía no están en la base. Compara las citas del archivo abierto con `originales/referencias.rtf` o `.html`.
+
+- Solo contra esa lista: ni internet, ni la memoria del modelo, ni la base.
+- `cotejar_referencias.pl --entradas` lee la lista y `vincular_citas.pl --sueltas` resuelve en la máquina lo que coincide. Esas citas no van a la grilla: se cuentan en el informe.
+- Al modelo van solo las dudosas: el párrafo de la cita y hasta 300 caracteres de cada referencia candidata. GUARDA: elige una candidata o ninguna; una clave ajena se descarta.
+- Las citas iguales (mismos autores, año y candidatas) son una sola pregunta y se deciden juntas.
+- Aceptar y Descartar no escriben en el texto. El resultado es el informe: qué falta en la lista, qué está con alguna diferencia y qué se cita. Solo «Consultar» escribe, la misma marca que en «Vincular citas».
+- Medido en l-IZQUIERDO (12 archivos, sin modelo): 348 referencias citadas reconocidas sin dudas, 90 dudosas y 3 sin nada parecido. Con un modelo pago, sin medir.
+
+LISTAS «Nombre Apellido. Título. Ciudad, Editorial, año»: el lector las reconoce por mayoría de párrafos, además de «Apellido, Nombre (año)».
+
+EL CUADRO DE «ASISTENTE» (Alberto, 30/12/2026). `txaSalidaIA` es lo primero que se lee: arranca con lo importante (qué tocar, qué falta o qué se enviaría). «Sale: nada» se leía como «este libro no tiene permiso» y no se usa más. El permiso lo dice su propia línea, «Este libro admite modelo externo».
+
+EN `cmbTareaIA`, las tareas que pueden usar un modelo llevan «[ia] » adelante (Alberto, 30/12/2026).
+
+ERRORES DE SENTIDO, RESULTADO (Alberto, 30/12/2026, capítulos 5 y 10 de l-IZQUIERDO, desde la aplicación): solo 3 o 4 propuestas no aceptadas. Tarea terminada.
+
+TRADUCCIONES DE CITAS (octava tarea de «Asistente», decisiones de Alberto del 30/12/2026)
+
+Es la «Revisar traducción propia» del 20/12, más la propuesta de una traducción cuando falta. Es de `m_TraduccionCitas` y `m_PestanaIA`, con `engine/citas_traduccion.pl`, `prompt-comparar.txt` y `prompt-traducir.txt`. Solo el archivo abierto, con el original en inglés, francés, portugués, italiano o alemán.
+
+1. EL TRABAJO ES INFORMARLE AL AUTOR. Los desvíos y las traducciones propuestas no los resuelve la editorial: «Aceptar» escribe en la nota al pie «**CONSULTA AL AUTOR: motivo y pregunta**», y el autor lo lee en el PDF.
+2. LA TRADUCCIÓN LA FIRMA EL AUTOR, después de aprobarla. Una propuesta del modelo dice que la hizo una IA y que la revisó la editorial, y va sin «Nota del autor». Cuando el autor contesta, «Aceptar» sobre esa cita saca la consulta y pone la fórmula, si corresponde.
+3. LA FÓRMULA EN PLURAL, para varios autores: «traducción» (Nota de los autores: la traducción nos pertenece).
+4. SALE LA CITA CON SU PÁRRAFO, con el permiso del libro. El párrafo es contexto.
+5. LA COMPARACIÓN SE PIDE DOS VECES y se juntan los avisos: en la prueba, cada pasada vio algo que la otra no.
+6. LOS CONTROLES DE LA APLICACIÓN: un aviso con un tipo fuera de la lista de siete no se muestra. Si aparece uno solo de los dos fragmentos, el aviso lleva «(?)»; si no aparece ninguno, no se muestra.
+7. Una nota que no se sabe si es la traducción, una traducción al lado de la cita y el original en la nota se muestran para mirar a mano.
+8. LO DECIDIDO se recuerda en el libro, en `traducciones-citas.txt`; lo pagado sin resolver, en `~/.gbpublisher/asistente/`.
+9. Sin marcar el idioma de la cita en esta versión.
+
+Medido (30/12/2026, gpt-6.1-terra, 24 pares de dominio público con 14 desvíos sembrados): dos pasadas, 12 y 14 de 14, ningún aviso falso, USD 0,0075 cada una. Las traducciones de Claude son la base del banco: en un libro real, sin medir. No ve todo.
+
+«TRADUCIR» (`FTraducir`, Azure) respeta «admite modelo externo» desde el 30/12/2026: el texto de un libro sin ese permiso no se envía.
+
+**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267,vinculo:GV-269,vinculo:SC-136,vinculo:GV-270
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
 
@@ -8251,6 +8286,25 @@ LA AUTORÍA DE LA PÁGINA PAR (norma de Alberto, 29/12/2026)
 Antes, tres personas iban con nombre y apellido, cuatro ya pasaban a «et al.», y en la autoría del libro el «et al.» salía en redonda.
 
 **Relaciones:** vinculo:SC-28,vinculo:SC-55,vinculo:SC-25,vinculo:SC-78
+
+### SC-136 — Las consultas al autor frenan todas las salidas del libro, salvo el PDF de revisión
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.1 / Qt6, contenedor · **Verificado:** 2026-12
+
+Decidido por Alberto el 30/12/2026.
+
+Una consulta es una marca en el texto del .md: «CONSULTA AL AUTOR» o «NO LA ENCUENTRO». La lee el autor en el PDF, así que el PDF tiene que poder salir con ella; una salida final, no.
+
+- PDF con el libro en «Borrador» o «En corrección»: sale, y la ventana dice cuántas consultas lleva.
+- PDF con el libro en «En producción» o «Imprenta», HTML, EPUB, PDF/A, Crossref y Thoth: no se generan. El aviso dice en qué archivos están.
+
+Lo resuelve `m_ConsultasAutor.FrenaSalida`, una sola función para todas las salidas. Mira lo que cada una lee: los canónicos en PDF, HTML y EPUB; los .md en Crossref y Thoth; el .tex en el PDF/A, que repite el último PDF. Si el .md ya está resuelto y el canónico no, lo dice: falta generar de nuevo ese capítulo.
+
+NO VA COMO ERROR EN `controles_md.lua`: impediría el canónico y, con él, el PDF que el autor tiene que leer.
+
+Las revistas no se frenan: la decisión fue para libros.
+
+**Relaciones:** vinculo:SC-129
 
 ---
 
@@ -14416,6 +14470,20 @@ Probado el 29/12/2026 con gbs3 (Gambas 3.19), sobre un String[] con a, b, c, d:
     Copy(1, 2)      devuelve b, c   y la lista queda igual
 
 Dos Extract seguidos sobre la misma lista leen cosas distintas de las esperadas, o dan «Out of bounds». Pasó en m_ErroresSentido.Diferencia: el visor perdía las palabras que cambiaban.
+
+**Relaciones:** apoya:SC-129
+
+### GV-270 — Perl: una ß en una expresión con /i coincide con cualquier «ss»
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Perl 5.38.2 / Linux · **Verificado:** 2026-12
+
+Probado el 30/12/2026 con Perl 5.38.2 y `use utf8`:
+
+    "passe" =~ /ß/i        coincide
+    "passe" =~ /[äöß]/i    coincide
+    "passe" =~ /ß/         no coincide
+
+En `citas_traduccion.pl` hacía pasar por alemán una cita en francés o en inglés con «ss». La ß se busca sin /i.
 
 **Relaciones:** apoya:SC-129
 

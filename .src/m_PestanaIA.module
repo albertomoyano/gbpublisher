@@ -55,15 +55,34 @@
 ' LISTA DE PRUEBA QUE ELIGIÓ ALBERTO: EL FRAGMENTO EN AMARILLO Y LA PROPUESTA
 ' DEBAJO. LO QUE SE CORRIGE DIRECTO EN EL EDITOR SE RECONOCE AL VOLVER A LA
 ' GRILLA
+'
+' SÉPTIMA TAREA (30/12/2026): «Cotejar citas con la lista del autor». VA PRIMERA
+' EN EL COMBO PORQUE ES EL PASO DE ANTES: LAS OBRAS TODAVÍA NO ESTÁN EN LA BASE.
+' ES «Vincular citas» CON LA LISTA EN LUGAR DE LA BASE (m_VincularCitas.EsLista),
+' Y COMPARTE LA GRILLA, EL VISOR Y EL ENVÍO. LO DISTINTO: «Aceptar» Y «Rechazar»
+' NO ESCRIBEN NADA, Y VALEN PARA TODAS LAS LLAMADAS IGUALES DEL ARCHIVO
+'
+' OCTAVA TAREA (30/12/2026): «Traducciones de citas», CON SU LÓGICA EN
+' m_TraduccionCitas. TIENE SU PROPIA FILA (CCitaTraducida) Y EL ENVÍO POR PARTES
+' DE «Errores de sentido». «Aceptar» Y «Consultar» HACEN LO MISMO: ESCRIBEN LA
+' CONSULTA AL AUTOR EN LA NOTA AL PIE. EN UNA FILA QUE YA LA TIENE, «Aceptar»
+' LA QUITA CUANDO EL AUTOR CONTESTÓ. MIENTRAS HAYA UNA, NO SE GENERAN LAS
+' SALIDAS FINALES (m_ConsultasAutor)
 ' ==============================================================================
 
 ' LAS TAREAS, EN EL ORDEN DE cmbTareaIA
-Private Const TAREA_VINCULAR As Integer = 0
-Private Const TAREA_ESPACIO As Integer = 1
-Private Const TAREA_ORTOGRAFIA As Integer = 2
-Private Const TAREA_SIGLAS As Integer = 3
-Private Const TAREA_ORTOTIPOGRAFIA As Integer = 4
-Private Const TAREA_SENTIDO As Integer = 5
+Private Const TAREA_COTEJAR As Integer = 0
+Private Const TAREA_VINCULAR As Integer = 1
+Private Const TAREA_ESPACIO As Integer = 2
+Private Const TAREA_ORTOGRAFIA As Integer = 3
+Private Const TAREA_SIGLAS As Integer = 4
+Private Const TAREA_ORTOTIPOGRAFIA As Integer = 5
+Private Const TAREA_SENTIDO As Integer = 6
+Private Const TAREA_TRADUCCIONES As Integer = 7
+' EL CUADRO DE ARRIBA ANTES DE «Buscar». LO IMPORTANTE VA ADELANTE: «Sale: nada»
+' SE LEÍA COMO «ESTE LIBRO NO TIENE PERMISO» (Alberto, 30/12/2026)
+Private Const TEXTO_MECANICA As String = " Tocá «Buscar» para revisar el archivo abierto. Esta tarea no usa ningún modelo"
+Private Const TEXTO_CON_MODELO As String = " Tocá «Buscar» para revisar el archivo abierto. Primero trabaja esta máquina; si quedan dudas, después se pueden enviar al modelo"
 ' LA TAREA DE LOS RESULTADOS QUE ESTÁN A LA VISTA
 Private $iTarea As Integer
 
@@ -88,6 +107,9 @@ Private $aLote As New CLlamadaCita[]
 Private $rModelo As Result
 Private $hProveedor As Settings
 Private $sPrompt As String
+' EL TEXTO DEL ARCHIVO AL ENVIAR: SI SE CAMBIA DE ARCHIVO ENTRE DOS LOTES, LOS
+' PÁRRAFOS SIGUEN SIENDO LOS DEL QUE SE BUSCÓ
+Private $sTextoEnvio As String
 Private $hHttp As HttpClient
 Private $sRespuesta As String
 Private $iElegidas As Integer
@@ -97,6 +119,8 @@ Private $iTareaEnvio As Integer
 ' «Errores de sentido»: LA PARTE QUE ESTÁ EN VUELO Y CUÁNTAS SON EN ESTE ENVÍO
 Private $oParteEnvio As CParteSentido
 Private $iPartesTotal As Integer
+' «Traducciones de citas»: EL LOTE QUE ESTÁ EN VUELO
+Private $oLoteEnvio As CLoteCitas
 Private $sFallaEnvio As String
 Private $iFallasEnvio As Integer
 ' CON DOS PARTES FALLIDAS EN UN ENVÍO SE CORTA: CADA CONSULTA SE PAGA
@@ -122,6 +146,7 @@ Private $hMenuCorregir As Menu
 Private $oCorrigiendo As CLlamadaCita
 ' EL MISMO MENÚ EN «Ortografía», «Siglas» Y «Ortotipografía»: LA FILA A LA QUE SE APLICA
 Private $oCorrigiendoAviso As CCambioTexto
+Private $oCorrigiendoCita As CCitaTraducida
 
 ' ============================================
 ' Función   : InicializarTab
@@ -141,7 +166,7 @@ Public Sub InicializarTab()
   ' LA GRILLA SE ARMA ANTES: ELEGIR LA TAREA PUEDE DISPARAR cmbTareaIA_Click,
   ' Y Reiniciar LES PONE TÍTULO A LAS COLUMNAS
   DisenarGrid()
-  FMain.cmbTareaIA.List = ["[ia] Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía", "[ia] Errores de sentido"]
+  FMain.cmbTareaIA.List = ["[ia] Cotejar citas con la lista del autor", "[ia] Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía", "[ia] Errores de sentido", "[ia] Traducciones de citas"]
   FMain.cmbTareaIA.Index = TAREA_VINCULAR
   FMain.cmbAlcanceIA.List = ["Archivo abierto"]
   FMain.cmbAlcanceIA.Index = 0
@@ -230,8 +255,10 @@ Private Sub Reiniciar()
   m_MarcarSiglas.Limpiar()
   m_Ortotipografia.Limpiar()
   m_ErroresSentido.Limpiar()
+  m_TraduccionCitas.Limpiar()
   $oCorrigiendo = Null
   $oCorrigiendoAviso = Null
+  $oCorrigiendoCita = Null
   FMain.gvPropuestasIA.Rows.Count = 0
   FMain.txaDiffIA.Text = ""
   FMain.txaMotivoIA.Text = ""
@@ -240,33 +267,43 @@ Private Sub Reiniciar()
 
   ' --- 3. LOS TEXTOS Y LOS TÍTULOS DE LA GRILLA, SEGÚN LA TAREA ---
   If $iTarea = TAREA_ESPACIO Then
-    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+    FMain.txaSalidaIA.Text = TEXTO_MECANICA
     FMain.lblEstadoIA.Text = "Busca «nº 1», «n°1», «siglo XX»… y propone n\\sptext{o}¬1 y siglo¬XX (SC-62, SC-68)"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
   Else If $iTarea = TAREA_ORTOGRAFIA Then
-    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+    FMain.txaSalidaIA.Text = TEXTO_MECANICA
     FMain.lblEstadoIA.Text = "Avisa lo que dos correctores dan por mal escrito, y tildes, concordancia y repeticiones"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
   Else If $iTarea = TAREA_SIGLAS Then
-    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+    FMain.txaSalidaIA.Text = TEXTO_MECANICA
     FMain.lblEstadoIA.Text = "Busca las siglas escritas a mano y propone la marca que pone F2 (SC-78)"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
   Else If $iTarea = TAREA_ORTOTIPOGRAFIA Then
-    FMain.txaSalidaIA.Text = " Sale: nada. Tarea mecánica: «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
+    FMain.txaSalidaIA.Text = TEXTO_MECANICA
     FMain.lblEstadoIA.Text = "Signos, espacios, comillas, cifras y mayúsculas, según la RAE, FundéuRAE y las normas de la casa"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
   Else If $iTarea = TAREA_SENTIDO Then
-    FMain.txaSalidaIA.Text = " Sale: nada todavía. «Buscar» prepara el archivo abierto y dice qué saldría y cuánto costaría"
+    FMain.txaSalidaIA.Text = " Tocá «Buscar» para preparar el archivo abierto: dice qué se enviaría al modelo y cuánto costaría. Todavía no se envía"
     FMain.lblEstadoIA.Text = "Comas, palabras que faltan o no van ahí y concordancia. Usala al final, después de las demás tareas"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Texto"
+  Else If $iTarea = TAREA_TRADUCCIONES Then
+    FMain.txaSalidaIA.Text = TEXTO_CON_MODELO
+    FMain.lblEstadoIA.Text = "Busca las citas en otro idioma, compara su traducción con el original y propone una si falta. Escribe consultas al autor"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Cita"
+  Else If $iTarea = TAREA_COTEJAR Then
+    FMain.txaSalidaIA.Text = TEXTO_CON_MODELO
+    FMain.lblEstadoIA.Text = "Compara las citas del archivo con la lista del autor (referencias.rtf o .html). No escribe claves"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Origen"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Cita"
   Else
-    FMain.txaSalidaIA.Text = " Sale: nada. «Buscar» revisa el archivo abierto en esta máquina, sin modelo"
-    FMain.lblEstadoIA.Text = "Busca las llamadas escritas a mano («Thompson (1963)») y propone vincularlas con la bibliografía del proyecto"
+    FMain.txaSalidaIA.Text = TEXTO_CON_MODELO
+    FMain.lblEstadoIA.Text = "Busca las llamadas escritas a mano («Thompson (1963)») y propone vincularlas con las obras ya cargadas en la base"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Origen"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Llamada"
   Endif
@@ -292,6 +329,15 @@ Private Sub Reiniciar()
     FMain.btnRechazarIA.Text = "Descartar"
     FMain.btnRechazarIA.ToolTip = "Está bien así: no avisarlo más en este libro. En una fila descartada, lo deshace"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 170
+  Else If $iTarea = TAREA_TRADUCCIONES Then
+    FMain.btnRechazarIA.Text = "Descartar"
+    FMain.btnRechazarIA.ToolTip = "No hay nada que consultar: no avisarlo más en este libro mientras diga lo mismo. En una fila descartada, lo deshace"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 170
+  Else If $iTarea = TAREA_COTEJAR Then
+    FMain.btnRechazarIA.Text = "Descartar"
+    FMain.btnRechazarIA.ToolTip = "No es una cita, o no hay que mirarla: sale de la cuenta. El texto queda como está"
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 80
+    iAnchoTexto = 220
   Else
     FMain.btnRechazarIA.Text = "Rechazar"
     FMain.btnRechazarIA.ToolTip = "Descartar este cambio: el texto queda como está"
@@ -392,7 +438,7 @@ Public Sub ElegirModelo()
   m_LLM.RecordarModelo(m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index))
   MostrarEstadoModelo()
   ' CON OTRO MODELO CAMBIA QUÉ SALE Y A DÓNDE (UNO LOCAL NO PIDE LA MARCA)
-  If m_VincularCitas.Llamadas().Count > 0 Or m_ErroresSentido.Partes().Count > 0 Then
+  If m_VincularCitas.Llamadas().Count > 0 Or m_ErroresSentido.Partes().Count > 0 Or m_TraduccionCitas.Citas().Count > 0 Then
     If Not $bEnVuelo Then PrepararSalida()
   Endif
 
@@ -519,10 +565,15 @@ Private Sub Buscar()
 
   Dim bHecho As Boolean
   Dim sQue As String
+  Dim sLista As String
 
   ' --- 0. «Errores de sentido» NO TIENE SCRIPT: PREPARA EL ENVÍO ---
   If FMain.cmbTareaIA.Index = TAREA_SENTIDO Then
     BuscarSentido()
+    Return
+  Endif
+  If FMain.cmbTareaIA.Index = TAREA_TRADUCCIONES Then
+    BuscarCitas()
     Return
   Endif
 
@@ -566,6 +617,21 @@ Private Sub Buscar()
       FMain.lblEstadoIA.Text = m_Ortotipografia.UltimoError()
       Return
     Endif
+  Else If $iTarea = TAREA_COTEJAR Then
+    FMain.lblEstadoIA.Text = "Comparando con la lista del autor…"
+    sLista = LeerListaDelAutor()
+    If sLista = "" Then
+      m_Sonido.sonar("Warning")
+      FMain.lblEstadoIA.Text = "No hay una lista del autor para comparar."
+      FMain.txaInformeIA.RichText = "<b>No hay una lista del autor para comparar</b><br><br>Poné la lista en la carpeta «originales» del libro con el nombre <b>referencias.rtf</b> y tocá «Buscar» otra vez. También sirve la que esté abierta en la pestaña «Ref.»."
+      FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
+      Return
+    Endif
+    If Not m_VincularCitas.Buscar(m_EditorPrincipal.Texto(), sLista, File.Name(m_EditorHTML.ArchivoAbierto())) Then
+      m_Sonido.sonar("Warning")
+      FMain.lblEstadoIA.Text = m_VincularCitas.UltimoError()
+      Return
+    Endif
   Else
     FMain.lblEstadoIA.Text = "Buscando llamadas…"
     If Not m_VincularCitas.Buscar(m_EditorPrincipal.Texto()) Then
@@ -596,10 +662,33 @@ Private Sub Buscar()
       sQue = " aviso(s)"
     Case TAREA_SIGLAS
       sQue = " aparición(es) de siglas"
+    Case TAREA_COTEJAR
+      sQue = " cita(s)"
     Case Else
       sQue = " llamada(s)"
   End Select
   FMain.lblEstadoIA.Text = File.Name($sArchivoBuscado) & ": " & FMain.gvPropuestasIA.Rows.Count & sQue & " para revisar."
+
+End
+
+' ============================================
+' Función   : LeerListaDelAutor
+' Propósito : El texto de la lista de referencias del autor. La abre en «Ref.»
+'             si hace falta, con el mismo camino que «Cotejar»: la que ya esté
+'             abierta o, si no hay, originales/referencias.html o .rtf. La
+'             pestaña a la vista sigue siendo «Asistente»
+' Parámetros: ninguno
+' Retorna   : String — el texto, un párrafo por línea; vacío si no hay lista
+' ============================================
+Private Function LeerListaDelAutor() As String
+
+  Dim bAbierta As Boolean
+
+  bAbierta = m_CotejoReferencias.AbrirLista()
+  ' AbrirLista PASA A «Ref.»: SE VUELVE, SALGA BIEN O MAL
+  If FMain.tsPrincipal.Index <> m_Constantes.PESTANA_ASISTENTE Then FMain.tsPrincipal.Index = m_Constantes.PESTANA_ASISTENTE
+  If Not bAbierta Then Return ""
+  Return m_EditorHTML.TextoPlano()
 
 End
 
@@ -618,6 +707,8 @@ Private Sub PrepararSalida()
   Dim iId As Integer
   Dim rModelo As Result
   Dim iCaracteres As Integer
+  Dim cVistas As New Collection
+  Dim oIgual As CLlamadaCita
 
   ' --- 0. UNA TAREA MECÁNICA NO SALE NUNCA AL MODELO (SC-129) ---
   $aEnvio.Clear()
@@ -625,8 +716,12 @@ Private Sub PrepararSalida()
     PrepararSalidaSentido()
     Return
   Endif
+  If $iTarea = TAREA_TRADUCCIONES Then
+    PrepararSalidaCitas()
+    Return
+  Endif
   If EsMecanica() Then
-    FMain.txaSalidaIA.Text = If($iTarea = TAREA_SIGLAS, " Sale: nada. Tarea mecánica: al aceptar el primer uso se marcan también las demás del archivo", " Sale: nada. Tarea mecánica: cada cambio se acepta o se rechaza de a uno")
+    FMain.txaSalidaIA.Text = If($iTarea = TAREA_SIGLAS, " Al aceptar el primer uso de una sigla se marcan también las demás del archivo. Esta tarea no usa ningún modelo", " Cada cambio se acepta o se rechaza de a uno. Esta tarea no usa ningún modelo")
     PonerFase(FASE_BUSCAR)
     Return
   Endif
@@ -634,12 +729,17 @@ Private Sub PrepararSalida()
   ' --- 1. LO QUE EL MODELO PODRÍA RESOLVER ---
   For Each oLlamada In m_VincularCitas.Llamadas()
     If m_VincularCitas.NecesitaModelo(oLlamada) Then
+      ' EN EL COTEJO, LAS IGUALES SON UNA SOLA PREGUNTA: VA LA PRIMERA
+      If cVistas.Exist(CStr(oLlamada.Id)) Then Continue
+      For Each oIgual In m_VincularCitas.Iguales(oLlamada)
+        cVistas[CStr(oIgual.Id)] = True
+      Next
       $aEnvio.Add(oLlamada)
       iCaracteres += Min(oLlamada.ParrafoLargo, 1200)
     Endif
   Next
   If $aEnvio.Count = 0 Then
-    FMain.txaSalidaIA.Text = " Sale: nada. Lo que el script no resolvió se decide a mano"
+    FMain.txaSalidaIA.Text = If($iTarea = TAREA_COTEJAR, " Listo: no quedan dudas para el modelo. Lo que muestra la solapa «Cambios» se decide a mano", " Listo: no hay nada para enviar al modelo. Lo que quedó sin resolver se decide a mano")
     PonerFase(FASE_BUSCAR)
     Return
   Endif
@@ -648,12 +748,12 @@ Private Sub PrepararSalida()
   iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
   If iId > 0 Then rModelo = m_IAControl.LeerModelo(iId)
   If Not rModelo Then
-    FMain.txaSalidaIA.Text = " Sale: nada. Sin modelo elegido: las " & $aEnvio.Count & " dudosas se deciden a mano («Corregir»)"
+    FMain.txaSalidaIA.Text = " Falta elegir un modelo. Mientras tanto, las " & $aEnvio.Count & " dudosas se deciden a mano («Corregir»)"
     PonerFase(FASE_BUSCAR)
     Return
   Endif
   If m_LLM.MotivoModelo(rModelo) <> "" Then
-    FMain.txaSalidaIA.Text = " Sale: nada. " & m_LLM.UltimoError()
+    FMain.txaSalidaIA.Text = " No se puede usar el modelo elegido: " & m_LLM.UltimoError()
     PonerFase(FASE_BUSCAR)
     Return
   Endif
@@ -662,14 +762,18 @@ Private Sub PrepararSalida()
   ' EXTERNO SIN ELLA (SC-129, DECIDIDO EL 27/12/2026) ---
   If Not rModelo!es_local Then
     If Not m_IAControl.ProyectoAdmiteExterno(m_InicioCierre.IdProyectoEnCurso) Then
-      FMain.txaSalidaIA.Text = " Sale: nada. Este libro no admite modelo externo: las " & $aEnvio.Count & " dudosas se deciden a mano («Corregir»)"
+      FMain.txaSalidaIA.Text = " Este libro no admite modelo externo: las " & $aEnvio.Count & " dudosas se deciden a mano («Corregir»)"
       PonerFase(FASE_BUSCAR)
       Return
     Endif
   Endif
 
   ' --- 4. LO QUE SALE Y A DÓNDE, ANTES DE ENVIAR ---
-  FMain.txaSalidaIA.Text = " Sale a " & rModelo!nombre & ": " & $aEnvio.Count & " llamada(s) dudosa(s), cada una con su párrafo (unos " & Format(iCaracteres, "#,##0") & " caracteres)"
+  If $iTarea = TAREA_COTEJAR Then
+    FMain.txaSalidaIA.Text = " Listo para enviar a " & rModelo!nombre & ": " & $aEnvio.Count & " cita(s) dudosa(s), cada una con su párrafo (unos " & Format(iCaracteres, "#,##0") & " caracteres) y las referencias parecidas de la lista. Todavía no se envió"
+  Else
+    FMain.txaSalidaIA.Text = " Listo para enviar a " & rModelo!nombre & ": " & $aEnvio.Count & " llamada(s) dudosa(s), cada una con su párrafo (unos " & Format(iCaracteres, "#,##0") & " caracteres). Todavía no se envió"
+  Endif
   PonerFase(FASE_ENVIAR)
 
 End
@@ -689,9 +793,13 @@ Public Sub VerSalida()
     VerSalidaSentido()
     Return
   Endif
+  If $iTarea = TAREA_TRADUCCIONES Then
+    VerSalidaCitas()
+    Return
+  Endif
   If $aEnvio.Count = 0 Then Return
   If Not MismoArchivo() Then Return
-  sPrompt = m_LLM.ArmarPrompt(m_VincularCitas.TAREA)
+  sPrompt = m_LLM.ArmarPrompt(If($iTarea = TAREA_COTEJAR, m_VincularCitas.TAREA_LISTA, m_VincularCitas.TAREA))
   FMain.txaRespuestaIA.Text = "INSTRUCCIONES (iguales en cada consulta)" & gb.NewLine & gb.NewLine & sPrompt & gb.NewLine & gb.NewLine &
     "LLAMADAS (" & $aEnvio.Count & ", en lotes de " & m_VincularCitas.LLAMADAS_POR_CONSULTA & ")" & gb.NewLine & gb.NewLine &
     m_VincularCitas.ArmarConsulta(m_EditorPrincipal.Texto(), $aEnvio)
@@ -741,6 +849,7 @@ Private Sub EnviarAlModelo()
 
   ' --- 3. EL PROMPT DE LA TAREA: EL DE LA EDITORIAL O EL DEL PAQUETE ---
   $iTareaEnvio = $iTarea
+  $oLoteEnvio = Null
   $sPrompt = m_LLM.ArmarPrompt(NombreTareaEnvio())
   If $sPrompt = "" Then
     FMain.lblEstadoIA.Text = m_LLM.UltimoError()
@@ -749,12 +858,19 @@ Private Sub EnviarAlModelo()
 
   ' --- 4. PRIMER LOTE ---
   $iElegidas = 0
+  $sTextoEnvio = m_EditorPrincipal.Texto()
   FMain.btnEjecutarIA.Enabled = False
   If $iTareaEnvio = TAREA_SENTIDO Then
     $sFallaEnvio = ""
     $iFallasEnvio = 0
     m_ErroresSentido.EmpezarEnvio($rModelo!nombre)
     $iPartesTotal = m_ErroresSentido.Partes().Count
+  Endif
+  If $iTareaEnvio = TAREA_TRADUCCIONES Then
+    $sFallaEnvio = ""
+    $iFallasEnvio = 0
+    m_TraduccionCitas.EmpezarEnvio($rModelo!nombre)
+    $iPartesTotal = m_TraduccionCitas.PrepararLotes().Count
   Endif
   EnviarLote()
 
@@ -765,11 +881,17 @@ End
 ' Propósito : El nombre de la tarea de la consulta, para el prompt y para el
 '             registro del gasto
 ' Parámetros: ninguno
-' Retorna   : String — «vincular» o «sentido»
+' Retorna   : String — «cotejo», «vincular», «sentido», «comparar» o «traducir»
 ' ============================================
 Private Function NombreTareaEnvio() As String
 
   If $iTareaEnvio = TAREA_SENTIDO Then Return m_ErroresSentido.TAREA
+  If $iTareaEnvio = TAREA_TRADUCCIONES Then
+    ' CADA LOTE TIENE SU PEDIDO: COMPARAR O TRADUCIR
+    If $oLoteEnvio Then Return $oLoteEnvio.Tarea
+    Return m_TraduccionCitas.TAREA_COMPARAR
+  Endif
+  If $iTareaEnvio = TAREA_COTEJAR Then Return m_VincularCitas.TAREA_LISTA
   Return m_VincularCitas.TAREA
 
 End
@@ -794,10 +916,28 @@ Private Sub EnviarLote()
     Return
   Endif
 
+  ' --- 0b. UN LOTE DE CITAS («Traducciones de citas»), CON EL PROMPT DE LO SUYO ---
+  If $iTareaEnvio = TAREA_TRADUCCIONES Then
+    $oLoteEnvio = m_TraduccionCitas.ProximoLote()
+    If Not $oLoteEnvio Then
+      TerminarEnvioCitas()
+      Return
+    Endif
+    $sPrompt = m_LLM.ArmarPrompt($oLoteEnvio.Tarea)
+    If $sPrompt = "" Then
+      $sFallaEnvio = m_LLM.UltimoError()
+      TerminarEnvioCitas()
+      Return
+    Endif
+    Postear(m_TraduccionCitas.ArmarConsulta($oLoteEnvio), "Consultando a " & $rModelo!nombre & ": envío " & ($iPartesTotal - m_TraduccionCitas.LotesRestantes()) & " de " & $iPartesTotal & If($oLoteEnvio.Tarea = m_TraduccionCitas.TAREA_COMPARAR, ", comparando…", ", traduciendo…"))
+    Return
+  Endif
+
   ' --- 1. EL PRÓXIMO LOTE DE LLAMADAS ---
   $aLote.Clear()
   While $aEnvio.Count > 0 And $aLote.Count < m_VincularCitas.LLAMADAS_POR_CONSULTA
-    $aLote.Add($aEnvio[0])
+    ' LO QUE LA PERSONA RESOLVIÓ DESPUÉS DE «Buscar» YA NO SE PREGUNTA NI SE PAGA
+    If m_VincularCitas.NecesitaModelo($aEnvio[0]) Then $aLote.Add($aEnvio[0])
     $aEnvio.Remove(0)
   Wend
   If $aLote.Count = 0 Then
@@ -806,7 +946,7 @@ Private Sub EnviarLote()
   Endif
 
   ' --- 2. ENVÍO ---
-  Postear(m_VincularCitas.ArmarConsulta(m_EditorPrincipal.Texto(), $aLote), "Consultando a " & $rModelo!nombre & ": " & $aLote.Count & " llamada(s)…")
+  Postear(m_VincularCitas.ArmarConsulta($sTextoEnvio, $aLote), "Consultando a " & $rModelo!nombre & ": " & $aLote.Count & If($iTareaEnvio = TAREA_COTEJAR, " cita(s)…", " llamada(s)…"))
 
 End
 
@@ -882,6 +1022,11 @@ Public Sub hHttpIA_Error()
     TerminarEnvioSentido()
     Return
   Endif
+  If $iTareaEnvio = TAREA_TRADUCCIONES Then
+    $sFallaEnvio = "Error de conexión con el modelo: " & $hHttp.ErrorText
+    TerminarEnvioCitas()
+    Return
+  Endif
   m_Sonido.sonar("Error")
   $aEnvio.Clear()
   TerminarEnvio()
@@ -918,6 +1063,11 @@ Public Sub hHttpIA_Finished()
       TerminarEnvioSentido()
       Return
     Endif
+    If $iTareaEnvio = TAREA_TRADUCCIONES Then
+      $sFallaEnvio = "Error HTTP " & $hHttp.Code & " " & $hHttp.Reason & ". " & m_LLM.UltimoError()
+      TerminarEnvioCitas()
+      Return
+    Endif
     m_Sonido.sonar("Error")
     $aEnvio.Clear()
     TerminarEnvio()
@@ -930,6 +1080,10 @@ Public Sub hHttpIA_Finished()
   sContenido = m_LLM.ExtraerContenido($sRespuesta)
   If $iTareaEnvio = TAREA_SENTIDO Then
     RecibirParte(sContenido)
+    Return
+  Endif
+  If $iTareaEnvio = TAREA_TRADUCCIONES Then
+    RecibirLote(sContenido)
     Return
   Endif
   If sContenido = "" Then
@@ -967,9 +1121,13 @@ Private Sub TerminarEnvio()
   iFila = FMain.gvPropuestasIA.Row
   LlenarGrid()
   ArmarInforme()
-  FMain.txaSalidaIA.Text = " Sale: nada. Lo que el modelo no resolvió se decide a mano («Corregir»)"
+  FMain.txaSalidaIA.Text = " Listo: el modelo ya contestó. Lo que no resolvió se decide a mano («Corregir»)"
   PonerFase(FASE_BUSCAR)
-  FMain.lblEstadoIA.Text = "El modelo eligió " & $iElegidas & " entrada(s). Revisá cada propuesta antes de aceptarla."
+  If $iTareaEnvio = TAREA_COTEJAR Then
+    FMain.lblEstadoIA.Text = "El modelo contestó por " & $iElegidas & " cita(s). Revisá cada una antes de aceptarla."
+  Else
+    FMain.lblEstadoIA.Text = "El modelo eligió " & $iElegidas & " entrada(s). Revisá cada propuesta antes de aceptarla."
+  Endif
   If m_VincularCitas.UltimoError() <> "" Then FMain.lblEstadoIA.Text &= " " & m_VincularCitas.UltimoError()
   If $sAvisoSaldo <> "" Then FMain.lblEstadoIA.Text &= " " & $sAvisoSaldo
   If iFila >= 0 And If iFila < FMain.gvPropuestasIA.Rows.Count Then MostrarPropuesta(iFila)
@@ -1036,6 +1194,10 @@ Private Sub PintarFila(iFila As Integer)
     PintarCambio(iFila)
     Return
   Endif
+  If $iTarea = TAREA_TRADUCCIONES Then
+    PintarCita(iFila)
+    Return
+  Endif
 
   ' --- 2. UNA LLAMADA DE «Vincular citas» ---
   oLlamada = m_VincularCitas.Llamadas()[iFila]
@@ -1071,6 +1233,10 @@ Public Sub MostrarPropuesta(iFila As Integer)
     MostrarCambio(iFila)
     Return
   Endif
+  If $iTarea = TAREA_TRADUCCIONES Then
+    MostrarCita(iFila)
+    Return
+  Endif
   If iFila < 0 Or iFila >= m_VincularCitas.Llamadas().Count Then Return
   oLlamada = m_VincularCitas.Llamadas()[iFila]
 
@@ -1085,6 +1251,10 @@ Public Sub MostrarPropuesta(iFila As Integer)
   sAntes = String.Mid(sTexto, oLlamada.ParrafoInicio + 1, Max(0, iPos - oLlamada.ParrafoInicio))
   sDespues = String.Mid(sTexto, iPos + oLlamada.Largo + 1, Max(0, oLlamada.ParrafoInicio + oLlamada.ParrafoLargo - iPos - oLlamada.Largo))
   sPropuesta = m_VincularCitas.Propuesta(oLlamada)
+  If $iTarea = TAREA_COTEJAR Then
+    MostrarCotejo(oLlamada, sAntes, sDespues, sPropuesta)
+    Return
+  Endif
 
   ' --- 3. ROJO TACHADO LO QUE SALE, VERDE LO QUE ENTRA (SC-15: POR HTML) ---
   FMain.txaDiffIA.RichText = Html$(sAntes) &
@@ -1094,6 +1264,80 @@ Public Sub MostrarPropuesta(iFila As Integer)
 
   ' --- 4. EL MOTIVO, PIEZA POR PIEZA ---
   FMain.txaMotivoIA.Text = " " & Replace(m_VincularCitas.Motivo(oLlamada), "\n", "  ·  ")
+
+End
+
+' ============================================
+' Función   : MostrarCotejo
+' Propósito : El visor de «Cotejar citas»: la cita en amarillo dentro de su
+'             párrafo y, debajo, el párrafo de la lista que le corresponde. Sin
+'             uno elegido, los candidatos. Nada va tachado: no se escribe
+' Parámetros: oLlamada As CLlamadaCita — la llamada, ya ubicada
+'             sAntes As String — lo anterior del párrafo
+'             sDespues As String — lo que sigue del párrafo
+'             sPropuesta As String — lo que propone el cotejo; puede ser vacío
+' Retorna   : nada
+' ============================================
+Private Sub MostrarCotejo(oLlamada As CLlamadaCita, sAntes As String, sDespues As String, sPropuesta As String)
+
+  Dim oPieza As CPiezaCita
+  Dim sClave As String
+  Dim sHtml As String
+  Dim iIguales As Integer
+
+  ' --- 1. LO QUE LE TOCA EN LA LISTA, ARRIBA: UN PÁRRAFO LARGO LO TAPARÍA ---
+  If sPropuesta <> "" Then
+    sHtml = If(sPropuesta = "No está en la lista", "", "En la lista: ") & "<span style='background-color:" & If(sPropuesta Like "*No está en la lista*", "#ffd7d7", "#d7f5d7") & "'>" & Html$(sPropuesta) & "</span>"
+  Else
+    sHtml = "En la lista hay parecidas (elegí con «Corregir»):"
+    For Each oPieza In oLlamada.Piezas
+      If oPieza.Clave <> "" Or oPieza.Falta Then Continue
+      For Each sClave In oPieza.Candidatas
+        sHtml &= "<br>· " & Html$(m_VincularCitas.DescribirEntrada(sClave))
+      Next
+    Next
+  Endif
+
+  ' --- 2. LA CITA EN SU PÁRRAFO ---
+  sHtml &= "<br><br>" & Html$(sAntes) & "<span style='background-color:#fff2b3'>" & Html$(oLlamada.Texto) & "</span>" & Html$(sDespues)
+  FMain.txaDiffIA.RichText = sHtml
+
+  ' --- 3. EL MOTIVO, Y CUÁNTAS SE DECIDEN JUNTAS ---
+  iIguales = m_VincularCitas.Iguales(oLlamada).Count
+  FMain.txaMotivoIA.Text = " " & Replace(m_VincularCitas.Motivo(oLlamada), "\n", "  ·  ") &
+    If(iIguales > 1 And oLlamada.Estado = "pendiente", "  Hay " & iIguales & " iguales en el archivo: se deciden juntas.", "")
+
+End
+
+' ============================================
+' Función   : DecidirCotejo
+' Propósito : «Aceptar» y «Descartar» en «Cotejar citas»: valen para la cita
+'             elegida y para las iguales. No se escribe nada en el texto
+' Parámetros: sEstado As String — el estado que queda
+' Retorna   : nada
+' ============================================
+Private Sub DecidirCotejo(sEstado As String)
+
+  Dim oLlamada As CLlamadaCita
+  Dim oUna As CLlamadaCita
+  Dim aIguales As CLlamadaCita[]
+
+  ' --- 1. LA FILA, CON SU RESPUESTA SI SE ACEPTA ---
+  oLlamada = LlamadaElegida()
+  If Not oLlamada Then Return
+  If oLlamada.Estado <> "pendiente" Then Return
+  If sEstado = "aceptada" And If m_VincularCitas.Propuesta(oLlamada) = "" Then
+    FMain.lblEstadoIA.Text = "Falta elegir la referencia: usá «Corregir»."
+    Return
+  Endif
+
+  ' --- 2. ELLA Y LAS IGUALES. LA LISTA SE TOMA ANTES DE CAMBIAR ESTADOS ---
+  aIguales = m_VincularCitas.Iguales(oLlamada)
+  For Each oUna In aIguales
+    oUna.Estado = sEstado
+  Next
+  RepintarFilas()
+  Avanzar()
 
 End
 
@@ -1178,6 +1422,14 @@ Public Sub Aceptar()
     DecidirCambio(True)
     Return
   Endif
+  If $iTarea = TAREA_COTEJAR Then
+    DecidirCotejo("aceptada")
+    Return
+  Endif
+  If $iTarea = TAREA_TRADUCCIONES Then
+    ConsultarCita()
+    Return
+  Endif
   oLlamada = LlamadaElegida()
   If Not oLlamada Then Return
   If oLlamada.Estado <> "pendiente" Then Return
@@ -1213,6 +1465,14 @@ Public Sub Rechazar()
     DescartarSigla()
     Return
   Endif
+  If $iTarea = TAREA_COTEJAR Then
+    DecidirCotejo("descartada")
+    Return
+  Endif
+  If $iTarea = TAREA_TRADUCCIONES Then
+    DescartarCita()
+    Return
+  Endif
   oLlamada = LlamadaElegida()
   If Not oLlamada Then Return
   If oLlamada.Estado <> "pendiente" Then Return
@@ -1233,6 +1493,10 @@ Public Sub ConsultarAutor()
   Dim oLlamada As CLlamadaCita
 
   If SinEsaDecision("Consultar") Then Return
+  If $iTarea = TAREA_TRADUCCIONES Then
+    ConsultarCita()
+    Return
+  Endif
   oLlamada = LlamadaElegida()
   If Not oLlamada Then Return
   If oLlamada.Estado <> "pendiente" Then Return
@@ -1298,6 +1562,10 @@ Public Sub Corregir()
     CorregirOrtotipografia()
     Return
   Endif
+  If $iTarea = TAREA_TRADUCCIONES Then
+    CorregirCita()
+    Return
+  Endif
 
   ' --- 1. LA LLAMADA («Espacio fijo» NO TIENE «Corregir») ---
   If SinEsaDecision("Corregir") Then Return
@@ -1321,8 +1589,9 @@ Public Sub Corregir()
       AgregarOpcion(hPadre, oPieza.N, sClave)
     Next
     ' TODAS LAS DEMÁS, POR CLAVE
+    If $iTarea = TAREA_COTEJAR Then AgregarOpcion(hPadre, oPieza.N, "")
     hOtras = New Menu(hPadre)
-    hOtras.Text = "Otras entradas del proyecto"
+    hOtras.Text = If($iTarea = TAREA_COTEJAR, "Otras referencias de la lista", "Otras entradas del proyecto")
     For Each sClave In m_VincularCitas.ClavesDelProyecto()
       If oPieza.Candidatas.Exist(sClave) Then Continue
       AgregarOpcion(hOtras, oPieza.N, sClave)
@@ -1347,7 +1616,14 @@ Private Sub AgregarOpcion(hPadre As Menu, iN As Integer, sClave As String)
   Dim hOpcion As Menu
 
   hOpcion = New Menu(hPadre) As "mnuCorregirIA"
-  hOpcion.Text = String.Left(sClave & " — " & m_VincularCitas.DescribirEntrada(sClave), 120)
+  ' EN EL COTEJO LA CLAVE ES EL RENGLÓN DE LA LISTA: NO LE DICE NADA A NADIE
+  If sClave = "" Then
+    hOpcion.Text = "No está en la lista"
+  Else If $iTarea = TAREA_COTEJAR Then
+    hOpcion.Text = String.Left(m_VincularCitas.DescribirEntrada(sClave), 120)
+  Else
+    hOpcion.Text = String.Left(sClave & " — " & m_VincularCitas.DescribirEntrada(sClave), 120)
+  Endif
   hOpcion.Tag = CStr(iN) & "|" & sClave
 
 End
@@ -1368,9 +1644,10 @@ Public Sub mnuCorregirIA_Click()
   aTag = Split(Last.Tag, "|")
   m_VincularCitas.Elegir($oCorrigiendo, CInt(aTag[0]), aTag[1])
   iFila = FMain.gvPropuestasIA.Row
+  If $iTarea = TAREA_COTEJAR Then RepintarFilas()
   PintarFila(iFila)
   MostrarPropuesta(iFila)
-  FMain.lblEstadoIA.Text = "Entrada elegida. «Aceptar» la escribe en el editor."
+  FMain.lblEstadoIA.Text = If($iTarea = TAREA_COTEJAR, "Referencia elegida. «Aceptar» la da por buena; el texto no cambia.", "Entrada elegida. «Aceptar» la escribe en el editor.")
 
 End
 
@@ -1411,6 +1688,14 @@ Private Sub ArmarInforme()
   Endif
   If $iTarea = TAREA_SENTIDO Then
     ArmarInformeSentido()
+    Return
+  Endif
+  If $iTarea = TAREA_COTEJAR Then
+    ArmarInformeCotejo()
+    Return
+  Endif
+  If $iTarea = TAREA_TRADUCCIONES Then
+    FMain.txaInformeIA.RichText = m_TraduccionCitas.Informe(File.Name($sArchivoBuscado))
     Return
   Endif
 
@@ -1460,6 +1745,7 @@ End
 Private Function CantidadFilas() As Integer
 
   If EsDeCambios() Then Return CambiosDeTarea().Count
+  If $iTarea = TAREA_TRADUCCIONES Then Return m_TraduccionCitas.Citas().Count
   Return m_VincularCitas.Llamadas().Count
 
 End
@@ -1473,6 +1759,7 @@ End
 Private Function EstadoFila(iFila As Integer) As String
 
   If EsDeCambios() Then Return CambiosDeTarea()[iFila].Estado
+  If $iTarea = TAREA_TRADUCCIONES Then Return m_TraduccionCitas.Citas()[iFila].Estado
   Return m_VincularCitas.Llamadas()[iFila].Estado
 
 End
@@ -1481,8 +1768,7 @@ End
 ' Función   : EsMecanica
 ' Propósito : Si la tarea es mecánica: no pasa nunca por el modelo
 ' Parámetros: ninguno
-' Retorna   : Boolean — True en todas menos «Vincular citas» y «Errores de
-'             sentido»
+' Retorna   : Boolean — True en las que no llevan «[ia]» en el combo
 ' ============================================
 Private Function EsMecanica() As Boolean
 
@@ -1496,7 +1782,8 @@ End
 '             que comparten la grilla y el visor: las mecánicas y «Errores de
 '             sentido», aunque ahí los proponga el modelo
 ' Parámetros: ninguno
-' Retorna   : Boolean — True en todas menos «Vincular citas»
+' Retorna   : Boolean — True en todas menos «Cotejar citas», «Vincular citas» y
+'             «Traducciones de citas»
 ' ============================================
 Private Function EsDeCambios() As Boolean
 
@@ -1665,6 +1952,7 @@ Public Sub SeleccionarEnEditor(iFila As Integer)
 
   Dim oLlamada As CLlamadaCita
   Dim oCambio As CCambioTexto
+  Dim oCita As CCitaTraducida
   Dim iPos As Integer
   Dim iLargo As Integer
 
@@ -1679,6 +1967,10 @@ Public Sub SeleccionarEnEditor(iFila As Integer)
     oCambio = CambiosDeTarea()[iFila]
     iPos = UbicarCambio(oCambio)
     iLargo = oCambio.Largo
+  Else If $iTarea = TAREA_TRADUCCIONES Then
+    oCita = m_TraduccionCitas.Citas()[iFila]
+    iPos = m_TraduccionCitas.Ubicar(oCita, m_EditorPrincipal.Texto())
+    iLargo = oCita.Largo
   Else
     oLlamada = m_VincularCitas.Llamadas()[iFila]
     iPos = m_VincularCitas.UbicarAncla(oLlamada, m_EditorPrincipal.Texto())
@@ -2818,7 +3110,7 @@ Private Sub PrepararSalidaSentido()
   PonerFase(FASE_BUSCAR)
   iPartes = m_ErroresSentido.Partes().Count
   If iPartes = 0 Then
-    FMain.txaSalidaIA.Text = " Sale: nada. El archivo ya se revisó con " & m_ErroresSentido.Procedencia()
+    FMain.txaSalidaIA.Text = " El archivo ya se revisó con " & m_ErroresSentido.Procedencia()
     Return
   Endif
 
@@ -2826,24 +3118,24 @@ Private Sub PrepararSalidaSentido()
   iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
   If iId > 0 Then rModelo = m_IAControl.LeerModelo(iId)
   If Not rModelo Then
-    FMain.txaSalidaIA.Text = " Sale: nada. Esta tarea necesita un modelo, y no hay ninguno elegido"
+    FMain.txaSalidaIA.Text = " Falta elegir un modelo: esta tarea lo necesita"
     Return
   Endif
   If m_LLM.MotivoModelo(rModelo) <> "" Then
-    FMain.txaSalidaIA.Text = " Sale: nada. " & m_LLM.UltimoError()
+    FMain.txaSalidaIA.Text = " No se puede usar el modelo elegido: " & m_LLM.UltimoError()
     Return
   Endif
 
   ' --- 3. LA MARCA DEL PROYECTO (SC-129, DECIDIDO EL 27/12/2026) ---
   If Not rModelo!es_local Then
     If Not m_IAControl.ProyectoAdmiteExterno(m_InicioCierre.IdProyectoEnCurso) Then
-      FMain.txaSalidaIA.Text = " Sale: nada. Este libro no admite modelo externo: la tarea solo se puede usar con un modelo local"
+      FMain.txaSalidaIA.Text = " Este libro no admite modelo externo: la tarea solo se puede usar con un modelo local"
       Return
     Endif
   Endif
 
   ' --- 4. LO QUE SALE, A DÓNDE Y A QUÉ COSTO ---
-  sTexto = " Sale a " & rModelo!nombre & ": " & If(m_ErroresSentido.Cambios().Count > 0, "lo que faltó revisar, ", "el archivo, ") &
+  sTexto = " Listo para enviar a " & rModelo!nombre & ": " & If(m_ErroresSentido.Cambios().Count > 0, "lo que faltó revisar, ", "el archivo, ") &
     Format$(m_ErroresSentido.PalabrasPorRevisar(), "#,##0") & " palabras en " & iPartes & If(iPartes = 1, " envío", " envíos")
   If rModelo!es_local Then
     sTexto &= ". Local, sin costo"
@@ -3188,5 +3480,711 @@ Private Sub ArmarInformeSentido()
   ' --- 5. EL LÍMITE, DICHO SIEMPRE ---
   sHtml &= "<br><i>El modelo no ve todos los errores y a veces se equivoca, también cuando no pone (?). La lectura sigue haciendo falta.</i>"
   FMain.txaInformeIA.RichText = sHtml
+
+End
+
+' ============================================
+' Función   : ArmarInformeCotejo
+' Propósito : La solapa «Informe» de «Cotejar citas»: lo que falta en la lista
+'             (es lo que se le pide al autor), lo que coincide con diferencias,
+'             lo que falta decidir y las obras que el archivo cita sin duda. Una
+'             pregunta repetida se muestra una vez, con cuántas son
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ArmarInformeCotejo()
+
+  Dim oLlamada As CLlamadaCita
+  Dim oPieza As CPiezaCita
+  Dim cFaltan As New Collection
+  Dim cDifieren As New Collection
+  Dim cSinDecidir As New Collection
+  Dim cGrupo As Collection
+  Dim aSospechas As New String[]
+  Dim sCita As String
+  Dim sLinea As String
+  Dim sHtml As String
+  Dim iVeces As Integer
+  Dim iDecididas As Integer
+
+  ' --- 1. CADA PIEZA A SU GRUPO; LO DESCARTADO NO CUENTA ---
+  For Each oLlamada In m_VincularCitas.Llamadas()
+    If oLlamada.Estado <> "pendiente" Then Inc iDecididas
+    If oLlamada.Estado = "descartada" Then Continue
+    For Each oPieza In oLlamada.Piezas
+      ' LA PIEZA SEGURA DE UNA LLAMADA CON OTRA DUDOSA YA SE CONTÓ COMO CITADA
+      If oPieza.Estado = "unica" And If oPieza.Origen = "script" Then Continue
+      sCita = Trim(oPieza.Autores & " " & oPieza.Anio)
+      If sCita = "" Then sCita = Replace(oLlamada.Texto, "\n", " ")
+      If oPieza.Falta Then
+        cGrupo = cFaltan
+        sLinea = "<b>" & Html$(sCita) & "</b>. " & Html$(oPieza.Motivo)
+      Else If oPieza.Clave <> "" Then
+        cGrupo = cDifieren
+        sLinea = "<b>" & Html$(sCita) & "</b> → " & Html$(Trim(m_VincularCitas.DescribirEntrada(oPieza.Clave))) & " — " & Html$(oPieza.Motivo)
+      Else
+        cGrupo = cSinDecidir
+        sLinea = "<b>" & Html$(sCita) & "</b>. " & Html$(oPieza.Motivo)
+      Endif
+      iVeces = 0
+      If cGrupo.Exist(sLinea) Then iVeces = cGrupo[sLinea]
+      cGrupo[sLinea] = iVeces + 1
+    Next
+  Next
+
+  ' --- 2. LA CABEZA: CONTRA QUÉ SE COMPARÓ Y LAS CUENTAS ---
+  sHtml = "<b>Citas de " & Html$(File.Name($sArchivoBuscado)) & " contra " & Html$(m_VincularCitas.NombreLista()) & "</b><br><br>" &
+    m_VincularCitas.Seguras() & " citas están en la lista sin dudas. " & m_VincularCitas.Llamadas().Count & " para revisar, " & iDecididas & " ya decididas.<br>"
+  If m_VincularCitas.Remisiones() > 0 Then sHtml &= m_VincularCitas.Remisiones() & " «ibíd.» u «op. cit.» no se comparan: dependen de la cita anterior.<br>"
+
+  ' --- 3. LOS GRUPOS ---
+  sHtml &= GrupoCotejo("Faltan en la lista", cFaltan)
+  sHtml &= GrupoCotejo("Están en la lista, con alguna diferencia", cDifieren)
+  sHtml &= GrupoCotejo("Sin decidir", cSinDecidir)
+
+  ' --- 4. LO QUE NO SE PUDO LEER. UNA FECHA SOLA («1966-1973») NO ES UNA CITA ---
+  For Each sLinea In m_VincularCitas.Sospechas()
+    If sLinea Like "*: *[A-Z][a-z][a-z]*" Then aSospechas.Add(Html$(sLinea))
+  Next
+  If aSospechas.Count > 0 Then sHtml &= "<br><b>Tienen un año y no nombran a ningún autor de la lista</b> (casi siempre no son citas)<br>" & aSospechas.Join("<br>") & "<br>"
+
+  ' --- 5. LO SEGURO, AL FINAL ---
+  If m_VincularCitas.CitadasDeLaLista().Count > 0 Then
+    sHtml &= "<br><b>Referencias de la lista que cita este archivo</b><br>"
+    For Each sLinea In m_VincularCitas.CitadasDeLaLista()
+      sHtml &= Html$(sLinea) & "<br>"
+    Next
+  Endif
+  FMain.txaInformeIA.RichText = sHtml
+
+End
+
+' ============================================
+' Función   : GrupoCotejo
+' Propósito : Un grupo del informe de «Cotejar citas»
+' Parámetros: sTitulo As String — el título
+'             cGrupo As Collection — la línea en HTML → cuántas veces
+' Retorna   : String — HTML; vacío si el grupo no tiene nada
+' ============================================
+Private Function GrupoCotejo(sTitulo As String, cGrupo As Collection) As String
+
+  Dim sHtml As String
+  Dim iVeces As Integer
+
+  If cGrupo.Count = 0 Then Return ""
+  sHtml = "<br><b>" & sTitulo & "</b> (" & cGrupo.Count & ")<br>"
+  For Each iVeces In cGrupo
+    sHtml &= cGrupo.Key & If(iVeces > 1, " <i>(" & iVeces & " veces)</i>", "") & "<br>"
+  Next
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : BuscarCitas
+' Propósito : «Buscar» en «Traducciones de citas»: las citas en otro idioma del
+'             archivo, con lo que el modelo ya contestó de ellas. Apretarlo dos
+'             veces sin cambiar el texto prepara una revisión nueva. No sale nada
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub BuscarCitas()
+
+  Dim bNueva As Boolean
+  Dim aEnviar As Integer[]
+
+  ' --- 1. ¿ES UN SEGUNDO «Buscar» SOBRE LO MISMO? ---
+  bNueva = $iTarea = TAREA_TRADUCCIONES And $sArchivoBuscado <> "" And $sArchivoBuscado = FMain.sRutaArchivoAbierto And m_TraduccionCitas.Procedencia() <> "" And m_TraduccionCitas.TextoBuscado() = m_EditorPrincipal.Texto()
+  Reiniciar()
+  FMain.lblEstadoIA.Text = "Buscando citas en otro idioma…"
+  If Not m_TraduccionCitas.Buscar(m_EditorPrincipal.Texto(), m_Cuadros.IdiomaPiezaEnCurso(), FMain.sRutaArchivoAbierto, bNueva) Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = m_TraduccionCitas.UltimoError()
+    Return
+  Endif
+  $sArchivoBuscado = FMain.sRutaArchivoAbierto
+
+  ' --- 2. GRILLA, INFORME Y QUÉ SALDRÍA AL MODELO ---
+  MostrarCitas()
+
+  ' --- 3. EL PIE ---
+  aEnviar = m_TraduccionCitas.PorEnviar()
+  If m_TraduccionCitas.Citas().Count = 0 Then
+    FMain.lblEstadoIA.Text = File.Name($sArchivoBuscado) & ": no hay citas en otro idioma."
+  Else If bNueva And aEnviar[0] + aEnviar[1] > 0 Then
+    FMain.lblEstadoIA.Text = "Revisión nueva preparada: al enviarla reemplaza a la anterior."
+  Else If m_TraduccionCitas.Retomada() Then
+    FMain.lblEstadoIA.Text = m_TraduccionCitas.Citas().Count & " cita(s). Se usa lo que ya contestó " & m_TraduccionCitas.Procedencia() & ". Para pedir otra, «Buscar» de nuevo."
+  Else
+    FMain.lblEstadoIA.Text = File.Name($sArchivoBuscado) & ": " & m_TraduccionCitas.Citas().Count & " cita(s) en otro idioma. Todavía no salió nada."
+  Endif
+
+End
+
+' ============================================
+' Función   : MostrarCitas
+' Propósito : La grilla, el informe y lo que saldría, con las citas de ahora
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarCitas()
+
+  LlenarGrid()
+  ArmarInforme()
+  PrepararSalida()
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
+  If FMain.gvPropuestasIA.Rows.Count > 0 Then
+    FMain.gvPropuestasIA.Row = 0
+    MostrarPropuesta(0)
+  Endif
+
+End
+
+' ============================================
+' Función   : PrepararSalidaCitas
+' Propósito : Dice qué saldría en «Traducciones de citas», a dónde y a qué costo,
+'             y enciende «Enviar al modelo» si se puede. El texto del libro va a
+'             un modelo externo solo si el proyecto lo admite (proyecto_ia)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub PrepararSalidaCitas()
+
+  Dim iId As Integer
+  Dim rModelo As Result
+  Dim aEnviar As Integer[]
+  Dim aQue As New String[]
+  Dim fCosto As Float
+  Dim sTexto As String
+
+  ' --- 1. NADA PARA ENVIAR ---
+  PonerFase(FASE_BUSCAR)
+  aEnviar = m_TraduccionCitas.PorEnviar()
+  If aEnviar[0] + aEnviar[1] = 0 Then
+    FMain.txaSalidaIA.Text = " Listo: no hay nada para enviar al modelo"
+    Return
+  Endif
+
+  ' --- 2. EL MODELO ELEGIDO Y SI SE PUEDE USAR ---
+  iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
+  If iId > 0 Then rModelo = m_IAControl.LeerModelo(iId)
+  If Not rModelo Then
+    FMain.txaSalidaIA.Text = " Falta elegir un modelo para comparar o traducir las citas"
+    Return
+  Endif
+  If m_LLM.MotivoModelo(rModelo) <> "" Then
+    FMain.txaSalidaIA.Text = " No se puede usar el modelo elegido: " & m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. LA MARCA DEL PROYECTO (SC-129, DECIDIDO EL 27/12/2026) ---
+  If Not rModelo!es_local Then
+    If Not m_IAControl.ProyectoAdmiteExterno(m_InicioCierre.IdProyectoEnCurso) Then
+      FMain.txaSalidaIA.Text = " Este libro no admite modelo externo: las citas se comparan a mano o con un modelo local"
+      Return
+    Endif
+  Endif
+
+  ' --- 4. LO QUE SALE, A DÓNDE Y A QUÉ COSTO ---
+  If aEnviar[0] > 0 Then aQue.Add(aEnviar[0] & If(aEnviar[0] = 1, " traducción para comparar (se pide dos veces)", " traducciones para comparar (se piden dos veces)"))
+  If aEnviar[1] > 0 Then aQue.Add(aEnviar[1] & If(aEnviar[1] = 1, " cita sin traducción", " citas sin traducción"))
+  sTexto = " Listo para enviar a " & rModelo!nombre & ": " & aQue.Join(" y ") & ", cada una con su párrafo"
+  If rModelo!es_local Then
+    sTexto &= ". Local, sin costo"
+  Else
+    fCosto = m_TraduccionCitas.CostoAproximado(rModelo)
+    ' MENOS DE UN CENTAVO SE DICE COMO UN CENTAVO
+    If fCosto > 0 Then sTexto &= ". Costo aproximado: hasta USD " & Format$(Max(fCosto, 0.01), "0.00")
+  Endif
+  If Not m_TraduccionCitas.EstaMedido(rModelo!modelo) Then sTexto &= ". Este modelo no está medido para esta tarea"
+  FMain.txaSalidaIA.Text = sTexto & ". Todavía no se envió"
+  PonerFase(FASE_ENVIAR)
+
+End
+
+' ============================================
+' Función   : VerSalidaCitas
+' Propósito : En la solapa «Consulta», el texto exacto que se va a enviar: cada
+'             lote con las instrucciones de lo suyo, dichas una vez
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub VerSalidaCitas()
+
+  Dim oLote As CLoteCitas
+  Dim aLotes As CLoteCitas[]
+  Dim aTextos As New String[]
+  Dim sTarea As String
+  Dim i As Integer
+
+  ' CON UN ENVÍO EN CURSO, REHACER LOS LOTES LO MANDARÍA DOS VECES
+  If $bEnVuelo Then Return
+  aLotes = m_TraduccionCitas.PrepararLotes()
+  For Each oLote In aLotes
+    Inc i
+    If oLote.Tarea <> sTarea Then
+      sTarea = oLote.Tarea
+      aTextos.Add("INSTRUCCIONES PARA " & If(sTarea = m_TraduccionCitas.TAREA_COMPARAR, "COMPARAR", "TRADUCIR"))
+      aTextos.Add(m_LLM.ArmarPrompt(sTarea))
+    Endif
+    aTextos.Add("ENVÍO " & i & " DE " & aLotes.Count)
+    aTextos.Add(m_TraduccionCitas.ArmarConsulta(oLote))
+  Next
+  FMain.txaRespuestaIA.Text = aTextos.Join("\n\n")
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_CONSULTA
+
+End
+
+' ============================================
+' Función   : RecibirLote
+' Propósito : Llegó la respuesta de un lote de citas y sigue el próximo. Si no se
+'             puede leer, esas citas quedan por enviar; a la segunda, se corta
+' Parámetros: sContenido As String — el texto del modelo; vacío si no trajo
+' Retorna   : nada
+' ============================================
+Private Sub RecibirLote(sContenido As String)
+
+  If sContenido = "" Then
+    Inc $iFallasEnvio
+    $sFallaEnvio = m_LLM.UltimoError()
+  Else If Not m_TraduccionCitas.AplicarRespuesta($oLoteEnvio, sContenido) Then
+    Inc $iFallasEnvio
+    $sFallaEnvio = m_TraduccionCitas.UltimoError()
+    ' LO QUE CONTESTÓ, A LA VISTA
+    FMain.txaRespuestaIA.Text = sContenido
+  Endif
+  If $iFallasEnvio > FALLAS_TOLERADAS Then
+    TerminarEnvioCitas()
+    Return
+  Endif
+  EnviarLote()
+
+End
+
+' ============================================
+' Función   : TerminarEnvioCitas
+' Propósito : Terminó el envío, entero o cortado: la grilla y el informe con lo
+'             recibido. Si faltó algo, «Enviar al modelo» manda solo eso
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub TerminarEnvioCitas()
+
+  Dim oCita As CCitaTraducida
+  Dim iPendientes As Integer
+
+  ' --- 1. RESULTADOS: LO QUE HAY QUE DECIDIR, ARRIBA ---
+  $oLoteEnvio = Null
+  m_TraduccionCitas.Ordenar()
+  MostrarCitas()
+  MostrarEstadoModelo()
+
+  ' --- 2. EL PIE: LO QUE FALLÓ, PRIMERO ---
+  For Each oCita In m_TraduccionCitas.Citas()
+    If oCita.Estado = "pendiente" Then Inc iPendientes
+  Next
+  If $sFallaEnvio <> "" Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = "Quedaron citas sin revisar. " & $sFallaEnvio
+  Else
+    m_Sonido.sonar("Info")
+    FMain.lblEstadoIA.Text = iPendientes & " cita(s) para consultar al autor. Revisá cada una antes de aceptarla."
+  Endif
+  If $sAvisoSaldo <> "" Then FMain.lblEstadoIA.Text &= " " & $sAvisoSaldo
+
+End
+
+' ============================================
+' Función   : PintarCita
+' Propósito : Escribe la fila de una cita
+' Parámetros: iFila As Integer — fila (= índice de la cita)
+' Retorna   : nada
+' ============================================
+Private Sub PintarCita(iFila As Integer)
+
+  Dim oCita As CCitaTraducida
+  Dim sEstado As String
+
+  oCita = m_TraduccionCitas.Citas()[iFila]
+  sEstado = oCita.Estado
+  If sEstado = "consulta" Then sEstado = "consultada"
+  If sEstado = "aviso" Then sEstado = "a mano"
+  If sEstado = "caida" Then sEstado = "cambió"
+  FMain.gvPropuestasIA[iFila, COL_ESTADO].Text = sEstado
+  FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = m_TraduccionCitas.NombreClase(oCita)
+  FMain.gvPropuestasIA[iFila, COL_TEXTO].Text = oCita.Original
+  FMain.gvPropuestasIA[iFila, COL_PROPUESTA].Text = m_TraduccionCitas.Resumen(oCita)
+
+End
+
+' ============================================
+' Función   : MostrarCita
+' Propósito : En el visor, el original y la traducción con lo señalado en
+'             amarillo, y la consulta que se escribiría; abajo, el motivo
+' Parámetros: iFila As Integer — fila de gvPropuestasIA
+' Retorna   : nada
+' ============================================
+Private Sub MostrarCita(iFila As Integer)
+
+  Dim oCita As CCitaTraducida
+  Dim oDesvio As CDesvioCita
+  Dim aMotivos As New String[]
+
+  If iFila < 0 Or iFila >= m_TraduccionCitas.Citas().Count Then Return
+  oCita = m_TraduccionCitas.Citas()[iFila]
+  FMain.txaDiffIA.RichText = m_TraduccionCitas.Visor(oCita)
+  For Each oDesvio In oCita.Desvios
+    aMotivos.Add(m_TraduccionCitas.NombreTipo(oDesvio.Tipo) & If(oDesvio.Seguro, "", " (?)") & ": " & oDesvio.Motivo)
+  Next
+  If oCita.Duda <> "" Then aMotivos.Add("Duda: " & oCita.Duda)
+  FMain.txaMotivoIA.Text = " " & aMotivos.Join("  ·  ")
+
+End
+
+' ============================================
+' Función   : CitaElegida
+' Propósito : La cita de la fila elegida
+' Parámetros: ninguno
+' Retorna   : CCitaTraducida — la cita, o Null (ya avisado)
+' ============================================
+Private Function CitaElegida() As CCitaTraducida
+
+  Dim iFila As Integer
+
+  iFila = FMain.gvPropuestasIA.Row
+  If iFila < 0 Or iFila >= m_TraduccionCitas.Citas().Count Then
+    FMain.lblEstadoIA.Text = "Elegí una cita de la lista."
+    Return Null
+  Endif
+
+  Return m_TraduccionCitas.Citas()[iFila]
+
+End
+
+' ============================================
+' Función   : ConsultarCita
+' Propósito : «Aceptar» y «Consultar» en «Traducciones de citas»: escribe la
+'             consulta al autor. En una fila que ya la tiene, ofrece quitarla
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub ConsultarCita()
+
+  Dim oCita As CCitaTraducida
+  Dim bEscrita As Boolean
+
+  ' --- 1. SEGÚN EN QUÉ ESTÁ LA CITA ---
+  oCita = CitaElegida()
+  If Not oCita Then Return
+  Select Case oCita.Estado
+    Case "consulta"
+      MenuRespuestaAutor(oCita)
+      Return
+    Case "aviso"
+      If oCita.Caso = "nota" Then
+        CorregirCita()
+      Else
+        FMain.lblEstadoIA.Text = "Esto se arregla a mano en el editor: el visor dice cómo."
+      Endif
+      Return
+    Case "por enviar"
+      FMain.lblEstadoIA.Text = "Todavía no la vio el modelo: «Enviar al modelo»."
+      Return
+    Case "pendiente"
+      ' SIGUE ABAJO
+    Case Else
+      Return
+  End Select
+  If Not MismoArchivo() Then Return
+
+  ' --- 2. LA CONSULTA, EN SU NOTA O EN UNA NUEVA ---
+  If oCita.Caso = "traducir" Then
+    bEscrita = EscribirNotaNueva(oCita)
+  Else
+    bEscrita = EscribirNota(oCita, m_TraduccionCitas.NotaConConsulta(oCita))
+  Endif
+  If bEscrita Then
+    oCita.Estado = "consulta"
+    ' LO QUE QUEDABA POR ENVIAR DE ESTA CITA YA NO SALE
+    If Not $bEnVuelo Then PrepararSalida()
+  Else
+    oCita.Estado = "caida"
+    m_Sonido.sonar("Warning")
+  Endif
+  Avanzar()
+  If bEscrita Then
+    FMain.lblEstadoIA.Text = "Consulta escrita en la nota " & oCita.Nota & If(oCita.Caso = "traducir", ". Para deshacer, Ctrl+Z dos veces.", ".")
+  Else
+    FMain.lblEstadoIA.Text = "La cita o la nota ya no están como estaban: no se escribió nada. Buscá de nuevo."
+  Endif
+
+End
+
+' ============================================
+' Función   : EscribirNota
+' Propósito : Reemplaza el renglón de la nota de una cita, si sigue igual
+' Parámetros: oCita As CCitaTraducida — la cita
+'             sNuevo As String — el renglón como tiene que quedar
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function EscribirNota(oCita As CCitaTraducida, sNuevo As String) As Boolean
+
+  Dim iPos As Integer
+  Dim sViejo As String
+  Dim oOtra As CCitaTraducida
+
+  ' --- 1. EL ANCLA, EN EL TEXTO DE AHORA ---
+  sViejo = oCita.NotaTexto
+  iPos = m_TraduccionCitas.UbicarNota(oCita, m_EditorPrincipal.Texto())
+  If iPos < 0 Then Return False
+
+  ' --- 2. REEMPLAZO CON DESHACER (m_EditorPrincipal, SC-18) ---
+  If Not m_EditorPrincipal.ReemplazarTramo(iPos, String.Len(sViejo), sNuevo) Then Return False
+  m_TraduccionCitas.CorrerPosiciones(iPos, String.Len(sNuevo) - String.Len(sViejo))
+  ' DOS CITAS PUEDEN COMPARTIR LA NOTA
+  For Each oOtra In m_TraduccionCitas.Citas()
+    If oOtra.Nota = oCita.Nota Then oOtra.NotaTexto = sNuevo
+  Next
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EscribirNotaNueva
+' Propósito : La traducción propuesta en una nota nueva: la definición al final
+'             del archivo y la llamada después de la cita, su referencia y los
+'             signos de cierre. Son dos escrituras: dos Ctrl+Z
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : Boolean — True si se escribió
+' ============================================
+Private Function EscribirNotaNueva(oCita As CCitaTraducida) As Boolean
+
+  Dim sTexto As String
+  Dim iPos As Integer
+  Dim iFin As Integer
+  Dim sNumero As String
+  Dim sNota As String
+
+  ' --- 1. LA CITA Y LO QUE LA SIGUE, COMO ESTABAN ---
+  sTexto = m_EditorPrincipal.Texto()
+  iPos = m_TraduccionCitas.Ubicar(oCita, sTexto)
+  If iPos < 0 Then Return False
+  iPos += oCita.Largo
+  If oCita.Cola <> "" And If String.Mid(sTexto, iPos + 1, String.Len(oCita.Cola)) <> oCita.Cola Then Return False
+  iPos += String.Len(oCita.Cola)
+
+  ' --- 2. LA DEFINICIÓN PRIMERO: ESTÁ DESPUÉS Y NO CORRE LA CITA ---
+  sNumero = CStr(FMain.ObtenerSiguienteNumeroFootnote(sTexto))
+  sNota = "[^" & sNumero & "]: " & m_TraduccionCitas.NotaConConsulta(oCita)
+  iFin = String.Len(RTrim(sTexto))
+  If Not m_EditorPrincipal.ReemplazarTramo(iFin, String.Len(sTexto) - iFin, "\n\n" & sNota & "\n") Then Return False
+
+  ' --- 3. LA LLAMADA ---
+  If Not m_EditorPrincipal.ReemplazarTramo(iPos, 0, "[^" & sNumero & "]") Then Return False
+  m_TraduccionCitas.CorrerPosiciones(iPos - 1, String.Len(sNumero) + 3)
+  oCita.Nota = sNumero
+  oCita.NotaTexto = sNota
+
+  Return True
+
+End
+
+' ============================================
+' Función   : MenuRespuestaAutor
+' Propósito : En una cita que espera al autor, cómo queda la nota cuando él
+'             contestó. La fórmula es suya: se elige acá y no antes
+' Parámetros: oCita As CCitaTraducida — la cita
+' Retorna   : nada
+' ============================================
+Private Sub MenuRespuestaAutor(oCita As CCitaTraducida)
+
+  If Not MismoArchivo() Then Return
+  $oCorrigiendoCita = oCita
+  If $hMenuCorregir Then $hMenuCorregir.Delete()
+  $hMenuCorregir = New Menu(FMain, True)
+  If m_TraduccionCitas.TieneFormula(m_TraduccionCitas.LineaDeNota(m_EditorPrincipal.Texto(), oCita.Nota)) Then
+    AgregarOpcionCita("El autor ya contestó: quitar la consulta", "quitar")
+  Else
+    AgregarOpcionCita("El autor la aprobó: «" & m_TraduccionCitas.FORMULA_AUTOR & "»", "autor")
+    AgregarOpcionCita("Los autores la aprobaron: «" & m_TraduccionCitas.FORMULA_AUTORES & "»", "autores")
+    AgregarOpcionCita("Quitar la consulta sin agregar nada: el libro ya lo declara", "quitar")
+  Endif
+  $hMenuCorregir.Popup()
+
+End
+
+' ============================================
+' Función   : AgregarOpcionCita
+' Propósito : Una opción en el menú de «Traducciones de citas»
+' Parámetros: sTexto As String — lo que dice
+'             sAccion As String — lo que hace (mnuCitaIA_Click)
+' Retorna   : nada
+' ============================================
+Private Sub AgregarOpcionCita(sTexto As String, sAccion As String)
+
+  Dim hOpcion As Menu
+
+  hOpcion = New Menu($hMenuCorregir) As "mnuCitaIA"
+  hOpcion.Text = sTexto
+  hOpcion.Tag = sAccion
+
+End
+
+' ============================================
+' Función   : mnuCitaIA_Click
+' Propósito : La persona eligió una opción en el menú de «Traducciones de citas»
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub mnuCitaIA_Click()
+
+  Dim sAccion As String
+
+  If Not $oCorrigiendoCita Then Return
+  sAccion = Last.Tag
+  Select Case sAccion
+    Case "es", "noes"
+      m_TraduccionCitas.EsLaTraduccion($oCorrigiendoCita, sAccion = "es")
+      RepintarFilas()
+      ArmarInforme()
+      If Not $bEnVuelo Then PrepararSalida()
+      MostrarPropuesta(FMain.gvPropuestasIA.Row)
+      FMain.lblEstadoIA.Text = If(sAccion = "es", "Se va a comparar con el original.", "Se va a pedir una traducción.")
+    Case "autor"
+      QuitarConsulta($oCorrigiendoCita, m_TraduccionCitas.FORMULA_AUTOR)
+    Case "autores"
+      QuitarConsulta($oCorrigiendoCita, m_TraduccionCitas.FORMULA_AUTORES)
+    Case "quitar"
+      QuitarConsulta($oCorrigiendoCita, "")
+  End Select
+
+End
+
+' ============================================
+' Función   : QuitarConsulta
+' Propósito : El autor contestó: la nota queda sin la consulta y, si hace falta,
+'             con su fórmula. Lo que él haya cambiado en la nota ya está en el
+'             editor: se parte del renglón de ahora
+' Parámetros: oCita As CCitaTraducida — la cita
+'             sFormula As String — la fórmula; vacía si no se agrega
+' Retorna   : nada
+' ============================================
+Private Sub QuitarConsulta(oCita As CCitaTraducida, sFormula As String)
+
+  Dim sActual As String
+  Dim sNueva As String
+
+  ' --- 1. LA NOTA DE AHORA ---
+  If Not MismoArchivo() Then Return
+  sActual = m_TraduccionCitas.LineaDeNota(m_EditorPrincipal.Texto(), oCita.Nota)
+  sNueva = m_TraduccionCitas.NotaResuelta(sActual, sFormula)
+  If sNueva = "" Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = "En la nota " & oCita.Nota & " no hay una consulta para quitar. Buscá de nuevo."
+    Return
+  Endif
+
+  ' --- 2. SE ESCRIBE Y NO SE VUELVE A PREGUNTAR LO MISMO ---
+  oCita.NotaTexto = sActual
+  If Not EscribirNota(oCita, sNueva) Then Return
+  m_TraduccionCitas.Resolver(oCita)
+  Avanzar()
+  FMain.lblEstadoIA.Text = "La nota " & oCita.Nota & " quedó sin la consulta."
+
+End
+
+' ============================================
+' Función   : DescartarCita
+' Propósito : «Descartar» en «Traducciones de citas»: no hay nada que consultar.
+'             En una fila descartada, lo deshace
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub DescartarCita()
+
+  Dim oCita As CCitaTraducida
+  Dim bRecuperar As Boolean
+  Dim bHecho As Boolean
+
+  ' --- 1. LO QUE SE PUEDE DESCARTAR ---
+  oCita = CitaElegida()
+  If Not oCita Then Return
+  bRecuperar = (oCita.Estado = "descartada")
+  If oCita.Estado = "consulta" Then
+    FMain.lblEstadoIA.Text = "La consulta ya está en la nota: «Aceptar» la quita."
+    Return
+  Endif
+  If Not bRecuperar And If Not ["pendiente", "por enviar", "aviso"].Exist(oCita.Estado) Then Return
+
+  ' --- 2. LA MEMORIA DEL LIBRO ---
+  If bRecuperar Then
+    bHecho = m_TraduccionCitas.Recuperar(oCita)
+  Else
+    bHecho = m_TraduccionCitas.Descartar(oCita)
+  Endif
+  If Not bHecho Then
+    m_Sonido.sonar("Error")
+    FMain.lblEstadoIA.Text = m_TraduccionCitas.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. LA FILA, Y LO QUE SALDRÍA ---
+  If Not $bEnVuelo Then PrepararSalida()
+  If bRecuperar Then
+    PintarFila(FMain.gvPropuestasIA.Row)
+    ArmarInforme()
+    MostrarPropuesta(FMain.gvPropuestasIA.Row)
+    FMain.lblEstadoIA.Text = "La cita se vuelve a avisar en este libro."
+  Else
+    Avanzar()
+    FMain.lblEstadoIA.Text = "La cita no se avisa más en este libro mientras diga lo mismo."
+  Endif
+
+End
+
+' ============================================
+' Función   : CorregirCita
+' Propósito : «Corregir» en «Traducciones de citas»: el texto de la consulta, la
+'             traducción propuesta o qué es una nota dudosa
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub CorregirCita()
+
+  Dim oCita As CCitaTraducida
+  Dim sNuevo As String
+
+  oCita = CitaElegida()
+  If Not oCita Then Return
+
+  ' --- 1. UNA NOTA QUE NO SE SABE SI ES LA TRADUCCIÓN ---
+  If oCita.Estado = "aviso" And oCita.Caso = "nota" Then
+    $oCorrigiendoCita = oCita
+    If $hMenuCorregir Then $hMenuCorregir.Delete()
+    $hMenuCorregir = New Menu(FMain, True)
+    AgregarOpcionCita("La nota " & oCita.Nota & " es la traducción: compararla", "es")
+    AgregarOpcionCita("No lo es: proponer una traducción", "noes")
+    $hMenuCorregir.Popup()
+    Return
+  Endif
+
+  ' --- 2. LO QUE SE VA A ESCRIBIR. LA PREGUNTA ES HTML Y DA EL ANCHO ---
+  If oCita.Estado <> "pendiente" Then
+    FMain.lblEstadoIA.Text = "Acá no hay nada para corregir."
+    Return
+  Endif
+  If oCita.Caso = "traducir" Then
+    sNuevo = Trim(InputBox("Original: «" & Html$(oCita.Original) & "»<br><br>La traducción que se le propone al autor:", FMain.cmbTareaIA.Text, oCita.Propuesta))
+    If sNuevo = "" Or If sNuevo = oCita.Propuesta Then Return
+    m_TraduccionCitas.PonerPropuesta(oCita, sNuevo)
+  Else
+    sNuevo = Trim(InputBox("Original: «" & Html$(oCita.Original) & "»<br><br>Traducción: «" & Html$(oCita.Traduccion) & "»<br><br>Lo que se le consulta al autor:", FMain.cmbTareaIA.Text, m_TraduccionCitas.TextoConsulta(oCita)))
+    If sNuevo = "" Or If sNuevo = m_TraduccionCitas.TextoConsulta(oCita) Then Return
+    m_TraduccionCitas.PonerMensaje(oCita, sNuevo)
+  Endif
+  PintarFila(FMain.gvPropuestasIA.Row)
+  MostrarPropuesta(FMain.gvPropuestasIA.Row)
+  FMain.lblEstadoIA.Text = "Corregido. «Aceptar» lo escribe en la nota."
 
 End

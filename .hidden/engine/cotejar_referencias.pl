@@ -18,11 +18,25 @@
 #
 # USO
 #   perl cotejar_referencias.pl <lista.txt> <archivo.md> [otro.md …]
+#   perl cotejar_referencias.pl --entradas <lista.txt> <archivo.md>
+#
+#   --entradas  no coteja: devuelve la lista leída, con la forma que espera
+#               vincular_citas.pl (clave, autores, año, vacío, título) y el
+#               párrafo entero como sexto campo. La clave es el renglón de la
+#               lista desde 0. La usa la tarea «Cotejar citas con la lista del
+#               autor» de «Asistente», capítulo por capítulo: si la lista viene
+#               por capítulo y ese capítulo tiene su sección, solo esa. La misma
+#               obra escrita dos veces sale una vez.
 #
 #   lista.txt   el texto plano de la lista, un párrafo por línea, tal como lo
 #               da el editor del panel (TextEdit.Text). Las posiciones que
 #               devuelve este script son de ese texto.
 #   archivo.md  los .md del libro (la whitelist de m_BuscarRegex), en orden.
+#
+# LAS DOS FORMAS DE LISTA
+#   «Apellido, Nombre (año). Título…» y «Nombre Apellido. Título. Ciudad,
+#   Editorial, año» (l-IZQUIERDO). La forma se decide por la lista entera: si
+#   en la mayoría de los párrafos el año va al final, es la segunda.
 #
 # LA LISTA POR CAPÍTULO
 #   Un renglón corto sin año que nombra una bibliografía con un número
@@ -65,6 +79,8 @@ use Unicode::Normalize qw(NFD);
 
 sub morir { print STDERR "$_[0]\n"; exit 1; }
 
+my $solo_entradas = 0;
+if (@ARGV && $ARGV[0] eq '--entradas') { $solo_entradas = 1; shift @ARGV; }
 my ($archivo_lista, @archivos_md) = @ARGV;
 morir("Uso: cotejar_referencias.pl <lista.txt> <archivo.md> [otro.md …]")
     unless defined $archivo_lista && @archivos_md;
@@ -208,6 +224,86 @@ sub leer_autores {
     return (join(' and ', @personas), \@alias, \@avisos, $rol);
 }
 
+# ============================================================================
+# Función   : partir_referencia
+# Propósito : Un párrafo de una lista «Nombre Apellido. Título. Ciudad,
+#             Editorial, año»: los autores van hasta el primer punto, comilla o
+#             paréntesis, y el año es el último que no es parte de un rango
+#             («1880-1930» es del título) ni de las páginas
+# Parámetros: el párrafo
+# Retorna   : (autores biblatex, [alias], [avisos], rol, año o '', título)
+# ============================================================================
+sub partir_referencia {
+    my ($t) = @_;
+    my @avisos;
+    $t =~ s/^[.\s]+//;
+    $t =~ s/^V[ée]an?se\s+(?:también\s+)?//;
+    # «Guillermo O’ Donnell», «Andrea D´Atri»: UNA SOLA PALABRA
+    $t =~ s/\b([DO])\s?[´'’]\s?(?=\p{Lu})/$1’/g;
+
+    # --- 1. EL AÑO ---
+    # «Paula Varela (2020, pág. 76). …»: PEGADO A LOS AUTORES, ES ESE
+    my $anio = '';
+    if ($t =~ /^[^.“"«(]{3,80}\(\s*((?:1[89]\d\d|20\d\d)[a-z]?)\s*[,):]/) {
+        $anio = $1;
+    } else {
+        my $sin = $t;
+        $sin =~ s/\d{4}\s*[-–—\/]\s*\d{2,4}/ /g;
+        $sin =~ s/\b(?:págs?|pp?)\.?\s*\d[\d\s,ya.–-]*/ /g;
+        $anio = $1 while $sin =~ /(?<![\d.-])((?:1[89]\d\d|20\d\d)[a-z]?)(?![\d-])/g;
+    }
+    push @avisos, 'No se encontró el año del párrafo.' if $anio eq '';
+
+    # --- 2. LOS AUTORES ---
+    # EL PUNTO DE UNA INICIAL («Edward P. Thompson») NO CIERRA LOS AUTORES
+    my $quien = $t;
+    $quien = $1 if $t =~ /^(.*?)(?:(?<!\b\p{Lu})\.(?=\s|$|,)|[“"«;(]|\[|\s+[Ee]n:?\s|:)/;
+    my $largo = length($quien);
+    my $etal = ($quien =~ s/,?\s*et\.?\s+al\.?\s*,?$//i || $t =~ /^\Q$quien\E,?\s*[\[(]?\s*et\.?\s+al/i) ? 1 : 0;
+    $quien =~ s/^\s+|[\s.,:;]+$//g;
+    my $titulo = substr($t, $largo);
+    $titulo =~ s/^[\s.,:;“"«]+//;
+    # LO QUE NO ES TÍTULO: «(2020, pág. 76).», «(compilador).»
+    $titulo =~ s/^\([^)]{1,30}\)[\s.,:;“"«]*//;
+    my $rol = $t =~ /^\Q$quien\E\s*\(\s*(comp|ed|coord|dir|org)/i ? lc($1) : '';
+    return ('', [], [@avisos, 'No se encontraron autores.'], $rol, $anio, $titulo) if $quien eq '' || $quien !~ /\p{Lu}/;
+
+    # «Trajtemberg, David y Battistini, Osvaldo»: LA OTRA FORMA, EN ESTA LISTA
+    if ($quien =~ /^\p{Lu}[\p{L}'’-]+,\s+\p{Lu}[\p{L}'’-]+(?:\s+(?:y|e)\s+|$)/) {
+        my ($a, $al, $av, $ro) = leer_autores($quien);
+        return ($a, $al, [@avisos, @$av], $rol || $ro, $anio, $titulo);
+    }
+    return ("{$quien}", [], \@avisos, $rol, $anio, $titulo) if $quien =~ /\b(?:ministerio|instituto|comisi[oó]n|universidad|organizaci[oó]n|fondo|banco|consejo|secretar[ií]a|observatorio|centro|asociaci[oó]n|compañ[ií]a|c[aá]mara|confederaci[oó]n|federaci[oó]n|sindicato)\b/i;
+
+    # --- 3. «Nombre Apellido»: EL APELLIDO ES LA ÚLTIMA PALABRA, CON SU
+    # PARTÍCULA; LO DE ADELANTE QUEDA COMO NOMBRE, Y ASÍ «Brumat Decker» SE
+    # RECONOCE EN «Nereida Brumat Decker» (vincular_citas.pl, pila_coincide) ---
+    my $part = qr/(?:de\s+la|de\s+las|de\s+los|del|de|van\s+der|van|von|da|dos|di|du|la|le)/;
+    my @personas;
+    for my $p (split /\s*,\s*(?:y\s+)?|\s+(?:y|e|&|and)\s+/, $quien) {
+        next if $p !~ /\p{Lu}/;
+        # «Daniel Mazzei, Bajo el poder de la caballería»: LO QUE SIGUE A LA
+        # COMA YA ES EL TÍTULO
+        if (@personas && $p =~ /^\p{Lu}\S*\s+(?!$part\b)\p{Ll}/) { $titulo = "$p. $titulo"; last; }
+        # SIN PUNTO ENTRE EL AUTOR Y EL TÍTULO («León Trotsky Historia de la
+        # revolución rusa»): EL NOMBRE Y UN APELLIDO
+        if ($p =~ /^(\p{Lu}[\p{L}'’.]*(?:\s+$part)?\s+\p{Lu}[\p{L}'’-]*)\s+.*(?:\s\p{Ll}\S*){2,}/ && $p !~ /^(?:\p{Lu}\S*\s+){1,3}$part\s+\p{Lu}\S*$/) {
+            my $autor = $1;
+            $titulo = substr($p, length($autor)) . '. ' . $titulo;
+            $titulo =~ s/^\s+//;
+            $p = $autor;
+            push @avisos, 'No hay un punto entre el autor y el título: se tomaron las primeras palabras como autor.';
+        }
+        if ($p =~ /^(.*?)\s*\b((?:$part\s+)?\p{Lu}[\p{L}'’-]*)$/ && $1 ne '') {
+            push @personas, "$2, $1";
+        } else {
+            push @personas, $p;
+        }
+    }
+    push @personas, 'others' if $etal;
+    return (join(' and ', @personas), [], \@avisos, $rol, $anio, $titulo);
+}
+
 # --- 2. LA LISTA, RENGLÓN POR RENGLÓN ---
 my $lista = leer($archivo_lista);
 my @renglones;     # { linea, inicio, largo, texto }
@@ -221,6 +317,18 @@ my @renglones;     # { linea, inicio, largo, texto }
     }
 }
 
+# LA FORMA DE LA LISTA: POR MAYORÍA, DÓNDE CAE EL PRIMER AÑO DE CADA PÁRRAFO
+my $anio_al_final = 0;
+{
+    my ($antes, $despues) = (0, 0);
+    for my $r (@renglones) {
+        (my $t = $r->{texto}) =~ s/\d{4}\s*[-–—]\s*\d{2,4}/ /g;
+        next unless length($t) > 40 && $t =~ $ANIO;
+        if ($-[0] > length($t) / 2) { $despues++; } else { $antes++; }
+    }
+    $anio_al_final = 1 if $despues > $antes;
+}
+
 my @entradas;      # LOS PÁRRAFOS QUE SON REFERENCIAS
 my @secciones = ({ nombre => '', numero => '' });
 for my $r (@renglones) {
@@ -228,7 +336,9 @@ for my $r (@renglones) {
     $t =~ s/\x{A0}/ /g;
     $t =~ s/^\s+|\s+$//g;
     next if $t eq '';
-    if ($t !~ $ANIO) {
+    # EN LA SEGUNDA FORMA, UN PÁRRAFO LARGO SIN AÑO TAMBIÉN SE LEE: «s/f» O EL
+    # AÑO OLVIDADO NO QUITAN QUE EL TEXTO LO CITE
+    if ($t !~ $ANIO && !($anio_al_final && length($t) > 40 && $t !~ $SECCION)) {
         # --- 2a. SIN AÑO: UN TÍTULO DE SECCIÓN, UN NOMBRE SUELTO O UNA
         # REFERENCIA QUE NO SE PUEDE LEER ---
         if (length($t) <= 80 && $t =~ $SECCION) {
@@ -243,13 +353,19 @@ for my $r (@renglones) {
         next;
     }
     # --- 2b. UNA REFERENCIA: AUTORES, AÑO Y LOS ROLES QUE NOMBRA ---
-    $t =~ /$ANIO/;
-    my $anio = $&;
-    my $antes = substr($t, 0, $-[0]);
-    my $resto = substr($t, $+[0]);
-    my ($autores, $alias, $avisos, $rol) = leer_autores($antes);
-    my $titulo = $resto;
-    $titulo =~ s/^[\s).:,]+//;
+    my ($autores, $alias, $avisos, $rol, $anio, $titulo, $resto);
+    if ($anio_al_final) {
+        ($autores, $alias, $avisos, $rol, $anio, $titulo) = partir_referencia($t);
+        $resto = $titulo;
+    } else {
+        $t =~ /$ANIO/;
+        $anio = $&;
+        my $antes = substr($t, 0, $-[0]);
+        $resto = substr($t, $+[0]);
+        ($autores, $alias, $avisos, $rol) = leer_autores($antes);
+        $titulo = $resto;
+        $titulo =~ s/^[\s).:,]+//;
+    }
     $titulo = substr($titulo, 0, 80);
     # LOS EDITORES DE LA OBRA QUE LA CONTIENE: «en Heredia, M. (comp.)»
     my @roles_dentro;
@@ -259,6 +375,20 @@ for my $r (@renglones) {
     push @entradas, { %$r, seccion => $#secciones, estado => '', autores => $autores, anio => $anio,
                       alias => $alias, avisos => $avisos, rol => $rol, titulo => $titulo,
                       roles_dentro => \@roles_dentro };
+}
+
+# --- 2c. LA MISMA OBRA ESCRITA DOS VECES ---
+# UNA LISTA ARMADA CON LAS NOTAS REPITE LA OBRA CON OTRA PÁGINA (l-IZQUIERDO).
+# MISMO PRIMER AUTOR, AÑO Y COMIENZO DEL TÍTULO: AL TRIAJE VA LA PRIMERA, Y LO
+# QUE SE DIGA DE ELLA VALE PARA LAS DEMÁS. SI NO, CADA CITA SERÍA «AMBIGUA»
+{
+    my %primera;
+    for my $e (@entradas) {
+        next if $e->{estado} eq 'sin_leer' || $e->{autores} eq '' || ($e->{titulo} // '') eq '';
+        (my $primero = (split /\s+and\s+/, $e->{autores})[0]) =~ s/,.*//;
+        my $k = join('|', $e->{seccion}, normalizar($primero), $e->{anio}, substr(normalizar($e->{titulo}), 0, 25));
+        if ($primera{$k}) { $e->{repite} = $primera{$k}; } else { $primera{$k} = $e; }
+    }
 }
 
 # --- 3. EL ALCANCE DE CADA SECCIÓN ---
@@ -272,6 +402,7 @@ for my $md (@archivos_md) {
     push @{ $por_numero{$2 + 0}{$1} }, $md;
 }
 my @alcance;       # POR SECCIÓN: LA LISTA DE .md
+my %solo_de;       # LAS SECCIONES QUE ENCONTRARON SU CAPÍTULO
 for my $i (0 .. $#secciones) {
     my $s = $secciones[$i];
     my $usados = grep { $_->{seccion} == $i } @entradas;
@@ -295,12 +426,28 @@ for my $i (0 .. $#secciones) {
     }
     if (@md) {
         $alcance[$i] = \@md;
-        print join("\t", 'I', plano("$nombre ($usados referencias) se cotejó contra " . basename($md[0]) . '.')), "\n";
+        $solo_de{$i} = 1;
+        print join("\t", 'I', plano("$nombre ($usados referencias) se cotejó contra " . basename($md[0]) . '.')), "\n" unless $solo_entradas;
     } else {
         $alcance[$i] = [@archivos_md];
         my $por = $s->{numero} ne '' ? " no tiene un capítulo con el número $s->{numero}:" : ':';
-        print join("\t", 'I', plano("$nombre ($usados referencias)$por se cotejó contra todo el libro.")), "\n";
+        print join("\t", 'I', plano("$nombre ($usados referencias)$por se cotejó contra todo el libro.")), "\n" unless $solo_entradas;
     }
+}
+
+# --- 3b. SOLO LAS ENTRADAS, PARA UN CAPÍTULO ---
+# LA SECCIÓN QUE TIENE ESTE .md COMO ÚNICO ALCANCE; SI NO HAY, LA LISTA ENTERA
+if ($solo_entradas) {
+    my @propias = grep { my $s = $secciones[$_]; $s->{nombre} ne '' && $alcance[$_] && $solo_de{$_} } 0 .. $#secciones;
+    my %si = map { $_ => 1 } @propias;
+    for my $e (@entradas) {
+        next if @propias && !$si{ $e->{seccion} };
+        next if $e->{repite} || $e->{estado} eq 'sin_leer' || ($e->{autores} eq '' && !@{ $e->{alias} });
+        my @fin = ($e->{anio}, '', plano($e->{titulo}), plano($e->{texto}));
+        print join("\t", $e->{linea}, $e->{autores}, @fin), "\n" if $e->{autores} ne '';
+        print join("\t", $e->{linea}, "{$_}", @fin), "\n" for @{ $e->{alias} };
+    }
+    exit 0;
 }
 
 # --- 4. EL TRIAJE: vincular_citas.pl POR SECCIÓN Y POR ARCHIVO ---
@@ -334,7 +481,7 @@ for my $i (0 .. $#secciones) {
 for my $md (@archivos_md) {
     next unless $secciones_de{$md};
     my %en = map { $_ => 1 } @{ $secciones_de{$md} };
-    my @propias = grep { $en{ $_->{seccion} } && $_->{estado} ne 'sin_leer' } @entradas;
+    my @propias = grep { $en{ $_->{seccion} } && $_->{estado} ne 'sin_leer' && !$_->{repite} } @entradas;
     next unless @propias;
     # LAS ENTRADAS, CON SUS SIGLAS COMO RENGLONES DE LA MISMA CLAVE
     my ($fh, $tsv) = tempfile('cotejo-XXXXXX', SUFFIX => '.tsv', TMPDIR => 1, UNLINK => 1);
@@ -422,6 +569,8 @@ sub apellido_en_texto {
 for my $e (@entradas) {
     next if $e->{estado} eq 'sin_leer';
     my @motivo;
+    # LA MISMA OBRA MÁS ARRIBA: VALE LO QUE SE ENCONTRÓ PARA ELLA
+    if ($e->{repite}) { $e->{$_} = $e->{repite}{$_} for grep { $e->{repite}{$_} } qw(citas probables); }
     if ($e->{citas}) {
         $e->{estado} = 'citada';
         my $n = @{ $e->{citas} };

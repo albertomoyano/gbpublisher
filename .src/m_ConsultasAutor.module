@@ -1,0 +1,285 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_ConsultasAutor
+' ------------------------------------------------------------------------------
+' LAS CONSULTAS AL AUTOR SIN RESOLVER FRENAN LAS SALIDAS FINALES DEL LIBRO
+' (SC-129, DECIDIDO POR ALBERTO, 30/12/2026: «frenar todo salvo el PDF de
+' revisión»). SON LAS QUE ESCRIBE «Asistente» Y LAS QUE ÉL ESCRIBÍA A MANO:
+'   CONSULTA AL AUTOR: …      «Traducciones de citas»
+'   NO LA ENCUENTRO           «Vincular citas»; TAMBIÉN «NO LO ENCUENTRO»
+'
+'   PDF EN «Borrador» O «En corrección»    SALE, Y AVISA CUÁNTAS HAY: ES EL QUE
+'                                          LEE EL AUTOR
+'   PDF EN «En producción» O «Imprenta»    NO SE GENERA
+'   HTML, EPUB, PDF/A, Crossref Y Thoth    NO SE GENERAN
+'
+' NO ES UN ERROR DE controles_md.lua: AHÍ IMPEDIRÍA TAMBIÉN EL PDF DE REVISIÓN.
+' CADA SALIDA SE MIRA EN LO QUE LEE DE VERDAD: LOS .md, LOS CANÓNICOS QUE YA
+' ESTÁN EN jats/ O, EN EL PDF/A, latex/. SI SOLO MIRARA LOS .md, UN CANÓNICO SIN
+' REGENERAR LLEVARÍA LA CONSULTA AL EPUB
+' ==============================================================================
+
+' LO QUE LEE CADA SALIDA
+Public Const DESDE_CANONICOS As Integer = 0
+Public Const DESDE_MD As Integer = 1
+Public Const DESDE_LATEX As Integer = 2
+' CUÁNTOS ARCHIVOS SE NOMBRAN EN EL AVISO: MÁS NO ENTRAN EN LA VENTANA
+Private Const MAXIMO_LISTA As Integer = 12
+
+' ============================================
+' Función   : FrenaSalida
+' Propósito : Si quedan consultas al autor en lo que va a leer una salida final,
+'             lo dice y no deja generarla
+' Parámetros: sSalida As String — «el EPUB», «la salida HTML»…
+'             iFuente As Integer — una de las constantes DESDE_*
+' Retorna   : Boolean — True si no hay que generar (ya avisado)
+' ============================================
+Public Function FrenaSalida(sSalida As String, iFuente As Integer) As Boolean
+
+  Dim aLista As String[]
+
+  aLista = Pendientes(iFuente)
+  If aLista.Count = 0 Then Return False
+  If aLista.Count > MAXIMO_LISTA Then
+    aLista = aLista.Copy(0, MAXIMO_LISTA)
+    aLista.Add("…")
+  Endif
+  m_Sonido.sonar("Warning")
+  Message.Warning("No se puede generar " & sSalida & ": quedan consultas al autor sin resolver." & gb.NewLine & gb.NewLine &
+    aLista.Join(gb.NewLine) & gb.NewLine & gb.NewLine &
+    "Con consultas pendientes sale solo el PDF de revisión, con el libro en «Borrador» o «En corrección».")
+
+  Return True
+
+End
+
+' ============================================
+' Función   : EsEstadoDeRevision
+' Propósito : Si con ese estado del libro el PDF es el que lee el autor
+' Parámetros: sEstado As String — libros_md.estado_libro, en minúsculas
+' Retorna   : Boolean — True en «Borrador» y «En corrección». Uno que no se
+'             reconoce se compone como en producción: no es de revisión
+' ============================================
+Public Function EsEstadoDeRevision(sEstado As String) As Boolean
+
+  Return sEstado = "borrador" Or sEstado = "en_correccion"
+
+End
+
+' ============================================
+' Función   : AvisoParaRevision
+' Propósito : El renglón que se suma a la pregunta del PDF de revisión
+' Parámetros: ninguno
+' Retorna   : String — «Lleva 3 consultas al autor.», con dos saltos adelante;
+'             vacío si no hay ninguna
+' ============================================
+Public Function AvisoParaRevision() As String
+
+  Dim sArchivo As String
+  Dim iCantidad As Integer
+
+  ' EL PDF LEE LOS CANÓNICOS: SE CUENTAN LAS QUE VAN A SALIR IMPRESAS
+  For Each sArchivo In Canonicos()
+    iCantidad += ContarEnArchivo(sArchivo)
+  Next
+  If iCantidad = 0 Then Return ""
+
+  Return gb.NewLine & gb.NewLine & "Lleva " & iCantidad & If(iCantidad = 1, " consulta", " consultas") & " al autor sin resolver."
+
+End
+
+' ============================================
+' Función   : Pendientes
+' Propósito : Los archivos con consultas sin resolver que leería una salida
+' Parámetros: iFuente As Integer — una de las constantes DESDE_*
+' Retorna   : String[] — un renglón por archivo, con la cantidad; vacío si no
+'             queda ninguna
+' ============================================
+Public Function Pendientes(iFuente As Integer) As String[]
+
+  Dim aLista As New String[]
+  Dim aCapitulos As New String[]
+  Dim sArchivo As String
+  Dim sNombre As String
+  Dim iCantidad As Integer
+
+  ' --- 1. EL PDF/A COMPILA LO QUE ESTÁ EN latex/, Y NADA MÁS ---
+  If iFuente = DESDE_LATEX Then
+    For Each sArchivo In ArchivosDe("latex", "*.tex")
+      iCantidad = ContarEnArchivo(sArchivo)
+      If iCantidad > 0 Then aLista.Add("  " & File.Name(sArchivo) & ": " & iCantidad)
+    Next
+    If aLista.Count > 0 Then aLista.Add("  (el PDF/A repite el último PDF: resolvelas y generá antes el PDF)")
+    Return aLista
+  Endif
+
+  ' --- 2. LOS .md ---
+  For Each sArchivo In m_VincularCitas.OtrosArchivos()
+    iCantidad = ContarEnArchivo(sArchivo)
+    If iCantidad = 0 Then Continue
+    aLista.Add("  " & File.Name(sArchivo) & ": " & iCantidad)
+    aCapitulos.Add(File.BaseName(sArchivo))
+  Next
+  If iFuente = DESDE_MD Then Return aLista
+
+  ' --- 3. LOS CANÓNICOS: EL .md YA PUEDE ESTAR RESUELTO Y EL .xml NO ---
+  For Each sArchivo In Canonicos()
+    sNombre = Mid(File.BaseName(sArchivo), 3)
+    If aCapitulos.Exist(sNombre) Then Continue
+    iCantidad = ContarEnArchivo(sArchivo)
+    If iCantidad > 0 Then aLista.Add("  " & sNombre & ".md ya está resuelto: falta generar de nuevo ese capítulo")
+  Next
+
+  Return aLista
+
+End
+
+' ============================================
+' Función   : Canonicos
+' Propósito : Los canónicos de las piezas en jats/. El del libro ensamblado las
+'             repite y se rehace en cada salida: no se mira
+' Parámetros: ninguno
+' Retorna   : String[] — rutas absolutas
+' ============================================
+Private Function Canonicos() As String[]
+
+  Dim aRutas As New String[]
+  Dim sArchivo As String
+
+  For Each sArchivo In ArchivosDe("jats", "c-*.xml")
+    If Left(File.Name(sArchivo), 8) = "c-libro-" Then Continue
+    ' UN CANÓNICO SIN SU .md ES DE UNA PIEZA QUE YA NO ESTÁ: NO SALE EN NADA
+    If Not HayMd(Mid(File.BaseName(sArchivo), 3)) Then Continue
+    aRutas.Add(sArchivo)
+  Next
+
+  Return aRutas
+
+End
+
+' ============================================
+' Función   : HayMd
+' Propósito : Si una pieza tiene su .md en el libro
+' Parámetros: sNombre As String — el nombre, sin extensión
+' Retorna   : Boolean — True si está
+' ============================================
+Private Function HayMd(sNombre As String) As Boolean
+
+  Dim sArchivo As String
+
+  For Each sArchivo In m_VincularCitas.OtrosArchivos()
+    If File.BaseName(sArchivo) = sNombre Then Return True
+  Next
+
+  Return False
+
+End
+
+' ============================================
+' Función   : ArchivosDe
+' Propósito : Los archivos de una carpeta del proyecto, en orden
+' Parámetros: sCarpeta As String — la carpeta
+'             sPatron As String — «*.tex», «c-*.xml»
+' Retorna   : String[] — rutas absolutas; vacío si la carpeta no está
+' ============================================
+Private Function ArchivosDe(sCarpeta As String, sPatron As String) As String[]
+
+  Dim aRutas As New String[]
+  Dim sRuta As String
+  Dim sArchivo As String
+
+  sRuta = m_InicioCierre.RutaProyectoEnCurso &/ sCarpeta
+  If m_InicioCierre.RutaProyectoEnCurso = "" Or Not IsDir(sRuta) Then Return aRutas
+  For Each sArchivo In Dir(sRuta, sPatron, gb.File).Sort()
+    aRutas.Add(sRuta &/ sArchivo)
+  Next
+
+  Return aRutas
+
+End
+
+' ============================================
+' Función   : ContarEnArchivo
+' Propósito : Cuántas consultas tiene un archivo. Uno que no se puede leer
+'             cuenta cero: la salida dirá lo suyo cuando lo abra
+' Parámetros: sRuta As String — el archivo (.md, .xml o .tex)
+' Retorna   : Integer — la cantidad
+' ============================================
+Private Function ContarEnArchivo(sRuta As String) As Integer
+
+  Dim sTexto As String
+
+  Try sTexto = File.Load(sRuta)
+  If Error Then Return 0
+
+  Return Contar(sTexto, File.Ext(sRuta))
+
+End
+
+' ============================================
+' Función   : Contar
+' Propósito : Cuántas consultas hay en un texto, sin lo que no se publica
+' Parámetros: sTexto As String — el texto
+'             sTipo As String — md | xml | tex
+' Retorna   : Integer — la cantidad
+' ============================================
+Public Function Contar(sTexto As String, sTipo As String) As Integer
+
+  Dim aLineas As New String[]
+  Dim sLinea As String
+  Dim sMarca As String
+  Dim iCantidad As Integer
+  Dim iPos As Integer
+
+  ' --- 1. SIN COMENTARIOS NI MARCAS DE TRABAJO «[INFO …]: # (…)» ---
+  For Each sLinea In Split(sTexto, "\n")
+    sLinea = Trim(sLinea)
+    If sTipo = "md" And If Left(sLinea, 1) = "[" And If InStr(sLinea, "]: #") > 0 Then Continue
+    If sTipo = "tex" And If Left(sLinea, 1) = "%" Then Continue
+    aLineas.Add(sLinea)
+  Next
+
+  ' --- 2. EN UN SOLO RENGLÓN: EL XML Y EL .tex CORTAN LAS LÍNEAS DONDE CAE, Y
+  ' «NO LA / ENCUENTRO» PUEDE QUEDAR PARTIDO ---
+  sTexto = aLineas.Join(" ")
+  If sTipo <> "tex" Then sTexto = SinComentarios(sTexto)
+  While InStr(sTexto, "  ") > 0
+    sTexto = Replace(sTexto, "  ", " ")
+  Wend
+
+  ' --- 3. LAS TRES FORMAS ---
+  For Each sMarca In [m_TraduccionCitas.MARCA_CONSULTA, "NO LA ENCUENTRO", "NO LO ENCUENTRO"]
+    iPos = InStr(sTexto, sMarca)
+    While iPos > 0
+      Inc iCantidad
+      iPos = InStr(sTexto, sMarca, iPos + Len(sMarca))
+    Wend
+  Next
+
+  Return iCantidad
+
+End
+
+' ============================================
+' Función   : SinComentarios
+' Propósito : Quita los comentarios <!-- … --> de un texto
+' Parámetros: sTexto As String — el texto
+' Retorna   : String — el texto; uno sin cerrar queda como está
+' ============================================
+Private Function SinComentarios(sTexto As String) As String
+
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  iDesde = InStr(sTexto, "<!--")
+  While iDesde > 0
+    iHasta = InStr(sTexto, "-->", iDesde)
+    If iHasta = 0 Then Break
+    sTexto = Left(sTexto, iDesde - 1) & " " & Mid(sTexto, iHasta + 3)
+    iDesde = InStr(sTexto, "<!--", iDesde)
+  Wend
+
+  Return sTexto
+
+End
