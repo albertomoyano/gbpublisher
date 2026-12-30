@@ -67,6 +67,9 @@ Private $aIdsModelos As New Integer[]
 ' MOSTRARLO AL LADO DE SU NOMBRE EN EL COMBO ---
 Private $sMotivoBreve As String
 
+' --- LOS TOKENS DE ENTRADA QUE INFORMÓ LA ÚLTIMA RESPUESTA (RegistrarConsumo) ---
+Private $iUltimaEntrada As Integer
+
 ' ============================================
 ' Función   : UltimoError
 ' Propósito : Devuelve el motivo del último fallo de ArmarPrompt,
@@ -270,6 +273,10 @@ Public Function NombreTarea(sTarea As String) As String
       Return "Traducciones de citas: proponer una (pestaña Asistente)"
     Case m_CompletarReferencias.TAREA
       Return "Completar referencias: si dos fichas son la misma obra (pestaña Asistente)"
+    Case m_AnalisisEstructura.TAREA
+      Return "Análisis de la estructura: lectura libre (pestaña Asistente)"
+    Case m_AnalisisEstructura.TAREA_PROMESAS
+      Return "Análisis de la estructura: seguir las promesas (pestaña Asistente)"
   End Select
 
   Return sTarea
@@ -720,9 +727,11 @@ End
 '             sReferencia As String — referencia a analizar, va como mensaje user
 '             sModelo As String — el modelo declarado en FSysAdmin; vacío =
 '               el del .conf
+'             iSalidaMinima As Integer — los tokens de respuesta que necesita
+'               la tarea; 0 = lo que diga el .conf (solo cuenta en Claude)
 ' Retorna   : String — JSON listo para Post
 ' ============================================
-Public Function ArmarCuerpo(hProveedor As Settings, sPrompt As String, sReferencia As String, Optional sModelo As String) As String
+Public Function ArmarCuerpo(hProveedor As Settings, sPrompt As String, sReferencia As String, Optional sModelo As String, Optional iSalidaMinima As Integer) As String
 
   Dim cCuerpo As New Collection
   Dim cSistema As New Collection
@@ -732,7 +741,7 @@ Public Function ArmarCuerpo(hProveedor As Settings, sPrompt As String, sReferenc
   Dim sTemperatura As String
 
   ' --- 0. CLAUDE TIENE SU PROPIO CUERPO ---
-  If Protocolo(hProveedor) = PROTOCOLO_ANTHROPIC Then Return ArmarCuerpoAnthropic(hProveedor, sPrompt, sReferencia, sModelo)
+  If Protocolo(hProveedor) = PROTOCOLO_ANTHROPIC Then Return ArmarCuerpoAnthropic(hProveedor, sPrompt, sReferencia, sModelo, iSalidaMinima)
 
   ' --- 1. MENSAJES ---
   cSistema["role"] = "system"
@@ -777,9 +786,11 @@ End
 '             sPrompt As String — instrucciones
 '             sReferencia As String — referencia a analizar
 '             sModelo As String — el modelo declarado; vacío = el del .conf
+'             iSalidaMinima As Integer — los tokens de respuesta que necesita
+'               la tarea; 0 = lo que diga el .conf
 ' Retorna   : String — JSON listo para Post
 ' ============================================
-Private Function ArmarCuerpoAnthropic(hProveedor As Settings, sPrompt As String, sReferencia As String, sModelo As String) As String
+Private Function ArmarCuerpoAnthropic(hProveedor As Settings, sPrompt As String, sReferencia As String, sModelo As String, iSalidaMinima As Integer) As String
 
   Dim cCuerpo As New Collection
   Dim cBloque As New Collection
@@ -800,7 +811,8 @@ Private Function ArmarCuerpoAnthropic(hProveedor As Settings, sPrompt As String,
   iMaximo = ANTHROPIC_MAX_TOKENS
   Try iMaximo = CInt(hProveedor["Proveedor/MaxTokens", ANTHROPIC_MAX_TOKENS])
   If iMaximo <= 0 Then iMaximo = ANTHROPIC_MAX_TOKENS
-  cCuerpo["max_tokens"] = iMaximo
+  ' EL LÍMITE DEL .conf ES PARA UNA REFERENCIA: UN INFORME LARGO LLEGARÍA CORTADO
+  cCuerpo["max_tokens"] = Max(iMaximo, iSalidaMinima)
 
   ' --- 2. PROMPT EN system, MARCADO PARA LA CACHÉ ---
   ' SIN LA MARCA, CLAUDE NO GUARDA EL PREFIJO (EN OpenAI ES AUTOMÁTICO). EL
@@ -931,6 +943,11 @@ Public Function ExtraerContenido(sJson As String) As String
   Endif
   If Not cMensaje Then
     $sUltimoError = "La respuesta no trae «message»."
+    Return ""
+  Endif
+  ' UNA RESPUESTA CORTADA NO SE TOMA POR BUENA, COMO EN CLAUDE (30/12/2026)
+  If cOpcion.Exist("finish_reason") And If CStr(cOpcion["finish_reason"]) = "length" Then
+    $sUltimoError = "La respuesta llegó cortada: superó el límite de salida del modelo."
     Return ""
   Endif
   If Not cMensaje.Exist("content") Or If IsNull(cMensaje["content"]) Then
@@ -1167,7 +1184,22 @@ Public Sub RegistrarConsumo(sIdProveedor As String, rModelo As Result, sTarea As
   Endif
 
   ' --- 3. COSTO Y REGISTRO ---
+  $iUltimaEntrada = iEntrada
   m_IAControl.RegistrarConsumo(sIdProveedor, rModelo!modelo, sTarea, iEntrada, iLectura, iEscritura, iSalida, iRazonamiento,
     m_IAControl.CostoConsulta(rModelo, iEntrada, iLectura, iEscritura, iSalida))
+
+End
+
+' ============================================
+' Función   : UltimaEntrada
+' Propósito : Cuántos tokens de entrada informó la última respuesta. Si son menos
+'             que las palabras enviadas, el modelo no leyó todo: uno local recorta
+'             sin avisar lo que no le entra
+' Parámetros: ninguno
+' Retorna   : Integer — 0 si el proveedor no lo informa
+' ============================================
+Public Function UltimaEntrada() As Integer
+
+  Return $iUltimaEntrada
 
 End

@@ -8030,7 +8030,24 @@ Busca en catálogos de la red los datos que les faltan a las referencias del pro
 
 Medido con las 104 referencias de l-DUEK (30/12/2026, sin modelo, 7 minutos): 32 encontradas, casi todas artículos, y 40 datos para decidir; de los 35 libros, ninguno. Una sola ficha dudosa para el modelo. Open Library se probó y no dio ningún dato nuevo: no se usa.
 
-**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267,vinculo:GV-269,vinculo:SC-136,vinculo:GV-270,vinculo:SC-102,vinculo:SC-105,vinculo:GV-271
+ANÁLISIS DE LA ESTRUCTURA (décima tarea de «Asistente», decisiones de Alberto del 30/12/2026)
+
+Lee el capítulo abierto y dice si la escritura está bien resuelta en su estructura: qué promete, en qué orden lo desarrolla y cómo cierra. No mira el marcado. Es de `m_AnalisisEstructura` y `m_PestanaIA`, con `prompt-estructura.txt` y `prompt-estructura-promesas.txt`.
+
+1. SOLO LECTURA. No propone cambios y no tiene botones para aplicarlos: en esta tarea no se ven. Tampoco escribe «CONSULTA AL AUTOR», que frenaría las salidas (SC-136).
+2. «La tarea ayuda, pero no reemplaza tu lectura.» es lo primero que se lee al elegirla: sola en el primer renglón del cuadro de arriba, y de título en «Informe». No se quita ni se corre.
+3. DOS LECTURAS del capítulo entero, sin partirlo: una libre y otra que busca dónde se cumple cada hipótesis, pregunta y objetivo. Se suman, y lo que vieron las dos aparece una vez.
+4. SIETE TIPOS, lista cerrada: promesa sin cumplir, contradicción, remisión que no corresponde, repetición, orden, sección despareja y cierre con datos nuevos. Cada observación trae sus pasajes y termina en una pregunta para el autor. Si un pasaje citado no está en el capítulo, no se muestra.
+5. «Exportar» arma un Word para el autor, y por ahora es solo de esta tarea. Se ofrece fuera del proyecto: hay libros en repositorios públicos. Dice que lo preparó un modelo y que lo leyó la editorial.
+6. LO PAGADO se guarda en `~/.gbpublisher/asistente/` y «Buscar» lo retoma; un segundo «Buscar» prepara otro. Si una lectura falla, se reenvía solo esa. Si el texto cambió, no se mezcla con lo anterior.
+7. VA ANTES DE CORREGIR: la respuesta del autor puede cambiar el capítulo.
+8. Si el modelo informa menos tokens de entrada que palabras, no leyó todo el capítulo: la respuesta se descarta.
+
+Medido con gpt-6.1-terra, según la lectura de Claude: con el pedido libre, 3 de 3 fallas agregadas y 7 de 7 observaciones acertadas en tres capítulos; con el de seguimiento, 11 de 15 en cuatro capítulos, y 2 de 4 problemas que al otro se le habían escapado. Ninguno los ve todos. El pedido de seguimiento se limitó después a hipótesis, preguntas y objetivos: esa versión no está medida.
+
+RESPUESTA CORTADA, EN TODAS LAS TAREAS (30/12/2026). `m_LLM` rechaza una respuesta con `finish_reason` = `length`, como ya hacía con `stop_reason` de Claude.
+
+**Relaciones:** vinculo:SC-116,vinculo:SC-11,vinculo:SC-13,vinculo:SC-16,vinculo:SC-17,vinculo:SC-19,vinculo:SC-48,vinculo:SC-60,vinculo:SC-68,vinculo:SC-95,vinculo:SC-113,vinculo:GV-46,vinculo:GV-61,vinculo:GV-107,vinculo:GV-109,vinculo:GV-260,vinculo:GV-261,vinculo:GV-262,vinculo:SC-22,vinculo:GV-263,vinculo:GV-264,vinculo:SC-62,vinculo:SC-68,vinculo:GV-105,vinculo:GV-265,vinculo:SC-57,vinculo:SC-78,vinculo:GV-266,vinculo:GV-267,vinculo:GV-269,vinculo:SC-136,vinculo:GV-270,vinculo:SC-102,vinculo:SC-105,vinculo:GV-271,vinculo:GV-272
 
 **PENDIENTE:** Decisiones abiertas, en este orden de dependencia:
 
@@ -14528,6 +14545,18 @@ LO QUE ENGAÑA, visto en las referencias de l-DUEK:
 Los títulos traen a veces etiquetas y entidades HTML.
 
 **Relaciones:** apoya:SC-105,apoya:SC-129
+
+### GV-272 — RegExp.Replace busca lo más corto: un «+» al final del patrón toma un solo carácter
+
+**Estado:** vigente · **Evidencia:** empirica · **Entorno:** Gambas 3.22.1 / gb.pcre / Linux · **Verificado:** 2026-12
+
+Verificado el 30/12/2026 con Gambas 3.22.1: `RegExp.Replace("## Título", "^[# ]+", "")` devuelve «# Título».
+
+Al revés que en Perl o en `sed`, `+` y `*` toman lo menos posible. Si el patrón termina ahí, sobra texto sin reemplazar y no hay error. Con un delimitador después (`\{[^}]*\}`) no se nota.
+
+Salidas: cerrar el patrón con lo que sigue o pasar `RegExp.Greedy` como cuarto parámetro: el mismo ejemplo devuelve «Título».
+
+**Relaciones:** apoya:SC-129
 
 ---
 

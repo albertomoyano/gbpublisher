@@ -1,0 +1,1262 @@
+' Gambas module file
+
+' ==============================================================================
+' Módulo: m_AnalisisEstructura
+' ------------------------------------------------------------------------------
+' LA TAREA «Análisis de la estructura» DE LA PESTAÑA «Asistente» (SC-129): SI EL
+' CAPÍTULO CUMPLE LO QUE PROMETE, EN QUÉ ORDEN LO DESARROLLA Y CÓMO CIERRA. VA
+' PRIMERO, ANTES DE CORREGIR: LO QUE RESPONDA EL AUTOR CAMBIA EL TEXTO.
+'
+' ES DE SOLO LECTURA (Alberto, 30/12/2026): NO PROPONE CAMBIOS, NO TIENE BOTONES
+' PARA ACEPTAR Y NO ESCRIBE NADA EN EL .md, TAMPOCO «CONSULTA AL AUTOR», QUE
+' FRENARÍA LAS SALIDAS (SC-136). EL RESULTADO ES UN INFORME PARA EL AUTOR, QUE LA
+' EDITORIAL LEE ANTES.
+'
+' DOS LECTURAS DEL CAPÍTULO ENTERO (TARJETA DEL 30/12/2026). MEDIDO EN CUATRO
+' CAPÍTULOS: CADA UNA VE COSAS QUE LA OTRA NO.
+'   LIBRE       prompt-estructura.txt: SIETE TIPOS DE OBSERVACIÓN
+'   SEGUIMIENTO prompt-estructura-promesas.txt: BUSCA DÓNDE SE CUMPLE CADA
+'               HIPÓTESIS, PREGUNTA U OBJETIVO; LO QUE NO SE CUMPLE ES UNA
+'               OBSERVACIÓN
+' EL CAPÍTULO NO SE PARTE: UNA CONTRADICCIÓN PUEDE TENER UNA PUNTA EN CADA EXTREMO.
+'
+' LA GUARDA (SC-129): UNA OBSERVACIÓN CON UN PASAJE QUE NO ESTÁ EN EL TEXTO NO SE
+' MUESTRA. ESTE MÓDULO NO HABLA CON EL MODELO: ESO ES DE m_PestanaIA.
+' ==============================================================================
+
+' LOS NOMBRES DE LAS DOS LECTURAS: SON TAMBIÉN LOS DE SUS PROMPTS
+Public Const TAREA As String = "estructura"
+Public Const TAREA_PROMESAS As String = "estructura-promesas"
+Public Const LECTURAS As Integer = 2
+' LO YA PAGADO, EN EL EQUIPO Y FUERA DEL PROYECTO (HAY LIBROS EN REPOSITORIOS
+' PÚBLICOS): LA MISMA CARPETA DE «Errores de sentido»
+Private Const DIR_REVISIONES As String = ".gbpublisher/asistente"
+' EL ÚNICO MODELO MEDIDO PARA ESTA TAREA
+Private Const MODELOS_MEDIDOS As String = "gpt-6.1-terra"
+' SIN TOPE: EL CAPÍTULO ES UNA SOLA PARTE
+Private Const SIN_TOPE As Integer = 100000000
+' CLAUDE EXIGE UN LÍMITE DE SALIDA, Y EL DE SU .conf ES PARA UNA REFERENCIA. LO MÁS
+' LARGO QUE SE MIDIÓ ACÁ SON 4.031 TOKENS
+Public Const SALIDA_MINIMA As Integer = 12000
+' EL .conf DA 90 SEGUNDOS; LA RESPUESTA MÁS LENTA QUE SE MIDIÓ TARDÓ 49. UN MODELO
+' LOCAL PUEDE NECESITAR MUCHO MÁS
+Public Const PLAZO_MINIMO As Integer = 600
+
+' --- EL CAPÍTULO QUE SE LEYÓ Y LO QUE CONTESTÓ EL MODELO ---
+Private $oCapitulo As CParteSentido
+' LA RESPUESTA TAL COMO LLEGÓ, UNA POR LECTURA; VACÍA SI FALTA
+Private $aRespuestas As New String[]
+Private $aFallo As New Boolean[]
+Private $sModelo As String
+Private $sFecha As String
+Private $bRetomada As Boolean
+Private $bTextoCambio As Boolean
+Private $sRutaRevision As String
+Private $sUltimoError As String
+
+' --- LO QUE SE MUESTRA ---
+Private $aObservaciones As New CObservacionEstructura[]
+' EL RECORRIDO: EL PÁRRAFO DONDE EMPIEZA CADA PARTE Y QUÉ HACE, A LA PAR
+Private $aRecorridoParrafo As New Integer[]
+Private $aRecorridoTexto As New String[]
+Private $iDescartadas As Integer
+' LAS FILAS DE LA GRILLA, UNA POR PASAJE: QUÉ OBSERVACIÓN Y CUÁL DE SUS PASAJES
+Private $aFilaObservacion As New Integer[]
+Private $aFilaPasaje As New Integer[]
+
+' ============================================
+' Función   : UltimoError
+' Propósito : El motivo del último fallo
+' Parámetros: ninguno
+' Retorna   : String — el motivo; vacío si no hubo error
+' ============================================
+Public Function UltimoError() As String
+
+  Return $sUltimoError
+
+End
+
+' ============================================
+' Función   : Observaciones
+' Propósito : Las observaciones de las lecturas hechas, sin repetir
+' Parámetros: ninguno
+' Retorna   : CObservacionEstructura[] — primero las que salieron en las dos
+' ============================================
+Public Function Observaciones() As CObservacionEstructura[]
+
+  Return $aObservaciones
+
+End
+
+' ============================================
+' Función   : Preparada
+' Propósito : Si «Buscar» ya preparó un capítulo
+' Parámetros: ninguno
+' Retorna   : Boolean — True si hay uno
+' ============================================
+Public Function Preparada() As Boolean
+
+  Return $oCapitulo <> Null
+
+End
+
+' ============================================
+' Función   : Procedencia
+' Propósito : De qué modelo y de cuándo es el análisis a la vista
+' Parámetros: ninguno
+' Retorna   : String — «GPT-6.1 Terra, 30/12/2026 18:40»; vacío si todavía no contestó
+' ============================================
+Public Function Procedencia() As String
+
+  If LecturasPendientes() = LECTURAS Then Return ""
+  Return $sModelo & ", " & $sFecha
+
+End
+
+' ============================================
+' Función   : Retomada
+' Propósito : Si el análisis a la vista se había hecho en otro momento
+' Parámetros: ninguno
+' Retorna   : Boolean — True si «Buscar» lo recuperó del equipo
+' ============================================
+Public Function Retomada() As Boolean
+
+  Return $bRetomada
+
+End
+
+' ============================================
+' Función   : TextoCambio
+' Propósito : Si el capítulo cambió desde el análisis que se retomó
+' Parámetros: ninguno
+' Retorna   : Boolean — True si ya no es el que leyó el modelo
+' ============================================
+Public Function TextoCambio() As Boolean
+
+  Return $bTextoCambio
+
+End
+
+' ============================================
+' Función   : Palabras
+' Propósito : Cuántas palabras tiene el capítulo que saldría en cada lectura
+' Parámetros: ninguno
+' Retorna   : Integer — 0 si no hay capítulo preparado
+' ============================================
+Public Function Palabras() As Integer
+
+  If Not $oCapitulo Then Return 0
+  Return $oCapitulo.Palabras
+
+End
+
+' ============================================
+' Función   : EstaMedido
+' Propósito : Si se midió el rendimiento de un modelo en esta tarea
+' Parámetros: sModelo As String — el identificador del proveedor
+' Retorna   : Boolean — True si está en la lista de los medidos
+' ============================================
+Public Function EstaMedido(sModelo As String) As Boolean
+
+  Return Split(MODELOS_MEDIDOS, ",").Exist(sModelo)
+
+End
+
+' ============================================
+' Función   : NombreTipo
+' Propósito : La clase de observación dicha para la persona. La lista es cerrada
+' Parámetros: sTipo As String — la clave que da el modelo
+' Retorna   : String — el nombre; vacío si no está en la lista
+' ============================================
+Public Function NombreTipo(sTipo As String) As String
+
+  Select Case sTipo
+    Case "promesa"
+      Return "Promesa sin cumplir"
+    Case "contradiccion"
+      Return "Contradicción"
+    Case "remision"
+      Return "Remisión que no corresponde"
+    Case "repeticion"
+      Return "Repetición"
+    Case "orden"
+      Return "Orden"
+    Case "seccion"
+      Return "Sección despareja"
+    Case "cierre"
+      Return "Cierre con datos nuevos"
+  End Select
+  Return ""
+
+End
+
+' ============================================
+' Función   : NombreDe
+' Propósito : El tipo de una observación, con lo que pasó con la promesa si se siguió
+' Parámetros: oObservacion As CObservacionEstructura — la observación
+' Retorna   : String — «Promesa que el cierre no retoma»
+' ============================================
+Public Function NombreDe(oObservacion As CObservacionEstructura) As String
+
+  Select Case oObservacion.Estado
+    Case "parcial"
+      Return "Promesa cumplida en parte"
+    Case "sin_cierre"
+      Return "Promesa que el cierre no retoma"
+  End Select
+  Return NombreTipo(oObservacion.Tipo)
+
+End
+
+' ============================================
+' Función   : Limpiar
+' Propósito : Olvida el análisis a la vista. Lo guardado en el equipo no se toca
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub Limpiar()
+
+  Dim i As Integer
+
+  $oCapitulo = Null
+  $aRespuestas.Clear()
+  $aFallo.Clear()
+  For i = 1 To LECTURAS
+    $aRespuestas.Add("")
+    $aFallo.Add(False)
+  Next
+  $sModelo = ""
+  $sFecha = ""
+  $bRetomada = False
+  $bTextoCambio = False
+  $sRutaRevision = ""
+  VaciarResultados()
+
+End
+
+' ============================================
+' Función   : VaciarResultados
+' Propósito : Quita lo que se muestra, para volver a armarlo con las respuestas
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub VaciarResultados()
+
+  $aObservaciones.Clear()
+  $aRecorridoParrafo.Clear()
+  $aRecorridoTexto.Clear()
+  $aFilaObservacion.Clear()
+  $aFilaPasaje.Clear()
+  $iDescartadas = 0
+
+End
+
+' ============================================
+' Función   : Preparar
+' Propósito : «Buscar»: retoma el análisis guardado de este archivo o prepara el
+'             capítulo para enviarlo. No sale nada
+' Parámetros: sTexto As String — el texto del editor, tal como está
+'             sIdioma As String — el idioma de la pieza abierta
+'             sArchivo As String — la ruta del archivo abierto
+'             bNueva As Boolean — True: no retomar, preparar otro desde cero
+' Retorna   : Boolean — True si quedó listo; si no, el motivo en UltimoError
+' ============================================
+Public Function Preparar(sTexto As String, sIdioma As String, sArchivo As String, bNueva As Boolean) As Boolean
+
+  Dim aPartes As CParteSentido[]
+
+  ' --- 1. VALIDACIÓN: LA MISMA DE «Errores de sentido» ---
+  $sUltimoError = ""
+  Limpiar()
+  If m_InicioCierre.IdProyectoEnCurso <= 0 Or If m_InicioCierre.RutaProyectoEnCurso = "" Then
+    $sUltimoError = "No hay un proyecto abierto."
+    Return False
+  Endif
+  If Trim(sTexto) = "" Then
+    $sUltimoError = "El editor está vacío."
+    Return False
+  Endif
+  If sIdioma <> "" And If Left(sIdioma, 2) <> "es" Then
+    $sUltimoError = "Esta pieza está en otro idioma («" & sIdioma & "»): por ahora la tarea trabaja solo en español."
+    Return False
+  Endif
+
+  ' --- 2. EL CAPÍTULO ENTERO, SIN YAML, CÓDIGO NI MARCAS DE TRABAJO (SC-134) ---
+  aPartes = m_ErroresSentido.Partir(sTexto, SIN_TOPE)
+  If aPartes.Count = 0 Then
+    $sUltimoError = "No hay texto para analizar en este archivo."
+    Return False
+  Endif
+  $oCapitulo = aPartes[0]
+  $sRutaRevision = User.Home &/ DIR_REVISIONES &/ File.Name(m_InicioCierre.RutaProyectoEnCurso) & "--" & File.BaseName(sArchivo) & "--estructura.json"
+
+  ' --- 3. LO YA PAGADO SE RETOMA ---
+  If Not bNueva Then $bRetomada = Recuperar()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LecturasPendientes
+' Propósito : Cuántas de las dos lecturas faltan
+' Parámetros: ninguno
+' Retorna   : Integer — 0, 1 o 2
+' ============================================
+Public Function LecturasPendientes() As Integer
+
+  Dim i As Integer
+  Dim iFaltan As Integer
+
+  For i = 0 To $aRespuestas.Max
+    If $aRespuestas[i] = "" Then Inc iFaltan
+  Next
+
+  Return iFaltan
+
+End
+
+' ============================================
+' Función   : NombreLectura
+' Propósito : La tarea de una lectura: su prompt y su nombre en el registro del gasto
+' Parámetros: iLectura As Integer — 0, la libre; 1, la que sigue las promesas
+' Retorna   : String — TAREA o TAREA_PROMESAS
+' ============================================
+Public Function NombreLectura(iLectura As Integer) As String
+
+  If iLectura = 1 Then Return TAREA_PROMESAS
+  Return TAREA
+
+End
+
+' ============================================
+' Función   : CostoAproximado
+' Propósito : Lo que costaría enviar las lecturas que faltan, tirando a más. Medido
+'             el 30/12/2026: hasta 1,8 tokens de entrada por palabra, unos 1.500 del
+'             pedido, y de salida hasta 1.600 la libre y 4.000 la otra
+' Parámetros: rModelo As Result — la fila de llm_modelos (m_IAControl)
+' Retorna   : Float — en USD; 0 si el modelo no tiene precios
+' ============================================
+Public Function CostoAproximado(rModelo As Result) As Float
+
+  Dim i As Integer
+  Dim iEntrada As Integer
+  Dim iSalida As Integer
+
+  For i = 0 To $aRespuestas.Max
+    If $aRespuestas[i] <> "" Then Continue
+    iEntrada += CInt(Palabras() * 1.9) + 1500
+    iSalida += If(i = 1, 5000, 2000)
+  Next
+
+  Return m_IAControl.CostoConsulta(rModelo, iEntrada, 0, 0, iSalida)
+
+End
+
+' ============================================
+' Función   : ArmarConsulta
+' Propósito : Lo que sale al modelo en cada lectura: los párrafos numerados. Es lo
+'             que muestra «Ver salida»
+' Parámetros: ninguno
+' Retorna   : String — JSON, con la forma medida en los ejercicios
+' ============================================
+Public Function ArmarConsulta() As String
+
+  Return m_ErroresSentido.ArmarConsulta($oCapitulo)
+
+End
+
+' ============================================
+' Función   : EmpezarEnvio
+' Propósito : La persona pidió enviar: lo que había fallado se vuelve a intentar, y
+'             el análisis toma nombre y fecha
+' Parámetros: sModelo As String — el nombre del modelo elegido
+' Retorna   : nada
+' ============================================
+Public Sub EmpezarEnvio(sModelo As String)
+
+  Dim i As Integer
+
+  For i = 0 To $aFallo.Max
+    $aFallo[i] = False
+  Next
+  $sModelo = sModelo
+  $sFecha = Format$(Now, "dd/mm/yyyy hh:nn")
+
+End
+
+' ============================================
+' Función   : ProximaLectura
+' Propósito : La lectura que sigue en este envío
+' Parámetros: ninguno
+' Retorna   : Integer — la primera que falta y no falló; -1 si no queda ninguna
+' ============================================
+Public Function ProximaLectura() As Integer
+
+  Dim i As Integer
+
+  For i = 0 To $aRespuestas.Max
+    If $aRespuestas[i] = "" And If Not $aFallo[i] Then Return i
+  Next
+
+  Return -1
+
+End
+
+' ============================================
+' Función   : LecturaFallida
+' Propósito : Esa lectura no se pudo hacer: no se repite sola, porque se paga. La
+'             pide la persona con otro «Enviar al modelo»
+' Parámetros: iLectura As Integer — cuál
+' Retorna   : nada
+' ============================================
+Public Sub LecturaFallida(iLectura As Integer)
+
+  $aFallo[iLectura] = True
+
+End
+
+' ============================================
+' Función   : AplicarRespuesta
+' Propósito : Toma la respuesta de una lectura, suma sus observaciones y la guarda
+' Parámetros: iLectura As Integer — cuál
+'             sContenido As String — el texto del modelo (JSON)
+' Retorna   : Boolean — True si se pudo leer; si no, el motivo en UltimoError y la
+'             lectura queda pendiente
+' ============================================
+Public Function AplicarRespuesta(iLectura As Integer, sContenido As String) As Boolean
+
+  Dim cRaiz As Collection
+
+  ' --- 1. LA FORMA PEDIDA ---
+  $sUltimoError = ""
+  cRaiz = LeerRaiz(sContenido)
+  If cRaiz Then
+    If Not EsLista(cRaiz, "observaciones") Then cRaiz = Null
+    If iLectura = 1 And If cRaiz And If Not EsLista(cRaiz, "compromisos") Then cRaiz = Null
+  Endif
+  If Not cRaiz Then
+    $sUltimoError = "La respuesta del modelo no tiene la forma pedida."
+    LecturaFallida(iLectura)
+    Return False
+  Endif
+
+  ' --- 2. SE GUARDA TAL COMO LLEGÓ: LO PAGADO NO SE PIERDE ---
+  $aRespuestas[iLectura] = sContenido
+  Armar()
+  Guardar()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerRaiz
+' Propósito : El objeto JSON de una respuesta
+' Parámetros: sContenido As String — el texto del modelo
+' Retorna   : Collection — el objeto; Null si no se puede leer
+' ============================================
+Private Function LeerRaiz(sContenido As String) As Collection
+
+  Dim vRaiz As Variant
+  Dim iDesde As Integer
+  Dim iHasta As Integer
+
+  ' ALGUNOS MODELOS LO ENVUELVEN EN ```json … ```: VALE DE LA PRIMERA LLAVE A LA ÚLTIMA
+  iDesde = InStr(sContenido, "{")
+  iHasta = RInStr(sContenido, "}")
+  If iDesde = 0 Or iHasta < iDesde Then Return Null
+  Try vRaiz = JSON.Decode(Mid(sContenido, iDesde, iHasta - iDesde + 1))
+  If Error Then Return Null
+  ' TypeOf Y Is EN If SEPARADOS (GV-98, RC-GM-17)
+  If TypeOf(vRaiz) <> gb.Object Then Return Null
+  If Not (vRaiz Is Collection) Then Return Null
+
+  Return vRaiz
+
+End
+
+' ============================================
+' Función   : EsLista
+' Propósito : Si un campo de la respuesta es una lista, aunque esté vacía
+' Parámetros: cDato As Collection — el objeto
+'             sClave As String — el campo
+' Retorna   : Boolean — True si lo es
+' ============================================
+Private Function EsLista(cDato As Collection, sClave As String) As Boolean
+
+  Dim vLista As Variant
+
+  If Not cDato.Exist(sClave) Then Return False
+  vLista = cDato[sClave]
+  If TypeOf(vLista) <> gb.Object Then Return False
+
+  Return vLista Is Variant[]
+
+End
+
+' ============================================
+' Función   : Lista
+' Propósito : Los objetos de una lista de la respuesta. Lo que no es un objeto se
+'             saltea
+' Parámetros: cDato As Collection — el objeto que la tiene
+'             sClave As String — el campo
+' Retorna   : Collection[] — vacía si falta o no es una lista
+' ============================================
+Private Function Lista(cDato As Collection, sClave As String) As Collection[]
+
+  Dim aObjetos As New Collection[]
+  Dim aLista As Variant[]
+  Dim vDato As Variant
+
+  If Not EsLista(cDato, sClave) Then Return aObjetos
+  aLista = cDato[sClave]
+  For Each vDato In aLista
+    If TypeOf(vDato) <> gb.Object Then Continue
+    If vDato Is Collection Then aObjetos.Add(vDato)
+  Next
+
+  Return aObjetos
+
+End
+
+' ============================================
+' Función   : Dato
+' Propósito : Un texto de la respuesta, en un renglón; lo que falta es vacío (GV-98)
+' Parámetros: cDato As Collection — el objeto
+'             sClave As String — el campo
+' Retorna   : String — el valor
+' ============================================
+Private Function Dato(cDato As Collection, sClave As String) As String
+
+  Dim sValor As String
+
+  If Not cDato.Exist(sClave) Then Return ""
+  Try sValor = CStr(cDato[sClave])
+
+  Return Trim(Replace(sValor, "\n", " "))
+
+End
+
+' ============================================
+' Función   : Ubicar
+' Propósito : Encuentra una cita del modelo en el capítulo enviado: en su párrafo o,
+'             si el número está mal, en el único donde aparece
+' Parámetros: cCita As Collection — n y texto
+'             iParrafo As Integer — recibe el índice del párrafo
+'             sPasaje As String — recibe el texto
+' Retorna   : Boolean — True si está; si no, la observación no se muestra
+' ============================================
+Private Function Ubicar(cCita As Collection, ByRef iParrafo As Integer, ByRef sPasaje As String) As Boolean
+
+  Dim iNumero As Integer
+  Dim i As Integer
+
+  ' --- 1. EN EL PÁRRAFO QUE DICE ---
+  iParrafo = -1
+  sPasaje = Dato(cCita, "texto")
+  If sPasaje = "" Then Return False
+  iNumero = -1
+  If cCita.Exist("n") Then Try iNumero = CInt(cCita["n"])
+  i = $oCapitulo.Numeros.Find(iNumero)
+  If i >= 0 And If InStr($oCapitulo.Textos[i], sPasaje) > 0 Then
+    iParrafo = i
+    Return True
+  Endif
+
+  ' --- 2. EN OTRO, SI NO HAY DUDA DE CUÁL ---
+  For i = 0 To $oCapitulo.Textos.Max
+    If InStr($oCapitulo.Textos[i], sPasaje) = 0 Then Continue
+    If iParrafo >= 0 Then
+      iParrafo = -1
+      Return False
+    Endif
+    iParrafo = i
+  Next
+
+  Return iParrafo >= 0
+
+End
+
+' ============================================
+' Función   : AgregarCita
+' Propósito : Suma un pasaje a una observación, en el orden del texto y sin repetir
+' Parámetros: oObservacion As CObservacionEstructura — la observación
+'             cCita As Collection — n y texto
+' Retorna   : Boolean — False si el pasaje no está en el capítulo
+' ============================================
+Private Function AgregarCita(oObservacion As CObservacionEstructura, cCita As Collection) As Boolean
+
+  Dim iParrafo As Integer
+  Dim sPasaje As String
+  Dim i As Integer
+
+  If Not Ubicar(cCita, ByRef iParrafo, ByRef sPasaje) Then Return False
+  While i < oObservacion.Pasajes.Count
+    If oObservacion.Parrafos[i] = iParrafo And If oObservacion.Pasajes[i] = sPasaje Then Return True
+    If oObservacion.Parrafos[i] > iParrafo Then Break
+    Inc i
+  Wend
+  oObservacion.Parrafos.Add(iParrafo, i)
+  oObservacion.Pasajes.Add(sPasaje, i)
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerObservacion
+' Propósito : Una observación de la respuesta, si pasa los controles
+' Parámetros: cDato As Collection — tipo, citas, explicacion y pregunta
+' Retorna   : CObservacionEstructura — la observación; Null si no se puede usar
+' ============================================
+Private Function LeerObservacion(cDato As Collection) As CObservacionEstructura
+
+  Dim oObservacion As New CObservacionEstructura
+  Dim cCita As Collection
+  Dim iMinimo As Integer
+  Dim iParrafo As Integer
+
+  ' --- 1. EL TIPO, DE LA LISTA CERRADA, Y LO QUE SE LE DICE AL AUTOR ---
+  oObservacion.Tipo = Dato(cDato, "tipo")
+  oObservacion.Explicacion = Dato(cDato, "explicacion")
+  oObservacion.Pregunta = Dato(cDato, "pregunta")
+  If NombreTipo(oObservacion.Tipo) = "" Then Return Null
+  If oObservacion.Explicacion = "" Or oObservacion.Pregunta = "" Then Return Null
+
+  ' --- 2. TODAS SUS CITAS TIENEN QUE ESTAR EN EL TEXTO ---
+  For Each cCita In Lista(cDato, "citas")
+    If Not AgregarCita(oObservacion, cCita) Then Return Null
+  Next
+  ' LO QUE CHOCA O SE REPITE ESTÁ POR LO MENOS EN DOS LUGARES
+  iMinimo = If(oObservacion.Tipo = "contradiccion" Or oObservacion.Tipo = "repeticion", 2, 1)
+  If oObservacion.Pasajes.Count < iMinimo Then Return Null
+
+  ' --- 3. UN DOCUMENTO TRANSCRIPTO NO ES ESCRITURA DEL AUTOR ---
+  For Each iParrafo In oObservacion.Parrafos
+    If Left(LTrim($oCapitulo.Textos[iParrafo]), 1) <> ">" Then Return oObservacion
+  Next
+
+  Return Null
+
+End
+
+' ============================================
+' Función   : LeerCompromiso
+' Propósito : Una hipótesis, pregunta u objetivo que no se cumple del todo, como
+'             observación de tipo «promesa»
+' Parámetros: cDato As Collection — clase, anuncio, estado, desarrollo y cierre
+'             bCumplido As Boolean — recibe True si no hay nada que observar
+' Retorna   : CObservacionEstructura — la observación; Null si está cumplida o no se
+'             puede usar
+' ============================================
+Private Function LeerCompromiso(cDato As Collection, ByRef bCumplido As Boolean) As CObservacionEstructura
+
+  Dim oObservacion As New CObservacionEstructura
+  Dim cCita As Collection
+  Dim sEstado As String
+  Dim sCampo As String
+
+  ' --- 1. LO CUMPLIDO NO ES UNA OBSERVACIÓN ---
+  sEstado = Dato(cDato, "estado")
+  bCumplido = (sEstado = "cumplido")
+  If bCumplido Then Return Null
+  If Not ["parcial", "ausente", "sin_cierre"].Exist(sEstado) Then Return Null
+  ' UN ANUNCIO MENOR NO SE SIGUE (30/12/2026: DABAN LAS OBSERVACIONES MÁS FLOJAS)
+  If Not ["hipotesis", "pregunta", "objetivo"].Exist(Dato(cDato, "clase")) Then Return Null
+
+  ' --- 2. LO QUE SE LE DICE AL AUTOR ---
+  oObservacion.Tipo = "promesa"
+  oObservacion.Estado = sEstado
+  oObservacion.Explicacion = Dato(cDato, "explicacion")
+  oObservacion.Pregunta = Dato(cDato, "pregunta")
+  If oObservacion.Explicacion = "" Or oObservacion.Pregunta = "" Then Return Null
+
+  ' --- 3. EL ANUNCIO TIENE QUE ESTAR EN EL TEXTO; LO DEMÁS SUMA SI ESTÁ ---
+  If Not cDato.Exist("anuncio") Then Return Null
+  If TypeOf(cDato["anuncio"]) <> gb.Object Then Return Null
+  If Not (cDato["anuncio"] Is Collection) Then Return Null
+  cCita = cDato["anuncio"]
+  If Not AgregarCita(oObservacion, cCita) Then Return Null
+  For Each sCampo In ["desarrollo", "cierre"]
+    For Each cCita In Lista(cDato, sCampo)
+      AgregarCita(oObservacion, cCita)
+    Next
+  Next
+
+  Return oObservacion
+
+End
+
+' ============================================
+' Función   : Armar
+' Propósito : Arma lo que se muestra con las respuestas que hay: el recorrido, las
+'             observaciones sin repetir y las filas de la grilla
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Armar()
+
+  Dim cRaiz As Collection
+  Dim cDato As Collection
+  Dim oObservacion As CObservacionEstructura
+  Dim aOrdenadas As New CObservacionEstructura[]
+  Dim bCumplido As Boolean
+  Dim iLectura As Integer
+  Dim i As Integer
+  Dim j As Integer
+
+  ' --- 1. CADA RESPUESTA, CON SUS CONTROLES ---
+  VaciarResultados()
+  For iLectura = 0 To $aRespuestas.Max
+    If $aRespuestas[iLectura] = "" Then Continue
+    cRaiz = LeerRaiz($aRespuestas[iLectura])
+    If Not cRaiz Then Continue
+    If iLectura = 1 Then
+      For Each cDato In Lista(cRaiz, "compromisos")
+        oObservacion = LeerCompromiso(cDato, ByRef bCumplido)
+        If Not bCumplido Then Sumar(oObservacion, iLectura)
+      Next
+    Endif
+    For Each cDato In Lista(cRaiz, "observaciones")
+      Sumar(LeerObservacion(cDato), iLectura)
+    Next
+    ' EL RECORRIDO ES EL MISMO PEDIDO EN LAS DOS: ALCANZA CON EL PRIMERO
+    If $aRecorridoTexto.Count = 0 Then LeerRecorrido(cRaiz)
+  Next
+
+  ' --- 2. PRIMERO LAS QUE VIERON LAS DOS; EN CADA GRUPO, EL ORDEN DEL MODELO ---
+  For Each oObservacion In $aObservaciones
+    If oObservacion.EnLasDos Then aOrdenadas.Add(oObservacion)
+  Next
+  For Each oObservacion In $aObservaciones
+    If Not oObservacion.EnLasDos Then aOrdenadas.Add(oObservacion)
+  Next
+  $aObservaciones = aOrdenadas
+
+  ' --- 3. UNA FILA POR PASAJE ---
+  For i = 0 To $aObservaciones.Max
+    For j = 0 To $aObservaciones[i].Pasajes.Max
+      $aFilaObservacion.Add(i)
+      $aFilaPasaje.Add(j)
+    Next
+  Next
+
+End
+
+' ============================================
+' Función   : LeerRecorrido
+' Propósito : Qué hace cada parte del capítulo, según el modelo
+' Parámetros: cRaiz As Collection — la respuesta
+' Retorna   : nada
+' ============================================
+Private Sub LeerRecorrido(cRaiz As Collection)
+
+  Dim cDato As Collection
+  Dim iNumero As Integer
+  Dim iParrafo As Integer
+
+  For Each cDato In Lista(cRaiz, "recorrido")
+    iNumero = -1
+    If cDato.Exist("n") Then Try iNumero = CInt(cDato["n"])
+    iParrafo = $oCapitulo.Numeros.Find(iNumero)
+    If iParrafo < 0 Or Dato(cDato, "que_hace") = "" Then Continue
+    $aRecorridoParrafo.Add(iParrafo)
+    $aRecorridoTexto.Add(Dato(cDato, "que_hace"))
+  Next
+
+End
+
+' ============================================
+' Función   : Sumar
+' Propósito : Agrega una observación. Si la otra lectura ya la vio, queda una sola
+' Parámetros: oNueva As CObservacionEstructura — la observación; Null si no pasó los
+'             controles, y se cuenta
+'             iLectura As Integer — de qué lectura es
+' Retorna   : nada
+' ============================================
+Private Sub Sumar(oNueva As CObservacionEstructura, iLectura As Integer)
+
+  Dim oObservacion As CObservacionEstructura
+
+  If Not oNueva Then
+    Inc $iDescartadas
+    Return
+  Endif
+  oNueva.Lectura = iLectura
+  For Each oObservacion In $aObservaciones
+    ' DOS DE LA MISMA LECTURA SON DISTINTAS: EL MODELO LAS SEPARÓ
+    If oObservacion.Lectura = iLectura Or oObservacion.EnLasDos Then Continue
+    If Not EsLaMisma(oObservacion, oNueva) Then Continue
+    oObservacion.EnLasDos = True
+    Return
+  Next
+  $aObservaciones.Add(oNueva)
+
+End
+
+' ============================================
+' Función   : EsLaMisma
+' Propósito : Si dos observaciones hablan de lo mismo: comparten al menos la mitad de
+'             los párrafos de la más corta y, si es uno solo, también el tipo. Es la
+'             regla con la que se midieron los ejercicios
+' Parámetros: oUna, oOtra As CObservacionEstructura — las dos
+' Retorna   : Boolean — True si es la misma
+' ============================================
+Private Function EsLaMisma(oUna As CObservacionEstructura, oOtra As CObservacionEstructura) As Boolean
+
+  Dim aUna As Integer[]
+  Dim aOtra As Integer[]
+  Dim iParrafo As Integer
+  Dim iComunes As Integer
+
+  aUna = SinRepetir(oUna.Parrafos)
+  aOtra = SinRepetir(oOtra.Parrafos)
+  For Each iParrafo In aUna
+    If aOtra.Exist(iParrafo) Then Inc iComunes
+  Next
+  If iComunes = 0 Or iComunes * 2 < Min(aUna.Count, aOtra.Count) Then Return False
+
+  Return iComunes >= 2 Or oUna.Tipo = oOtra.Tipo
+
+End
+
+' ============================================
+' Función   : SinRepetir
+' Propósito : Los párrafos de una observación, cada uno una vez
+' Parámetros: aLista As Integer[] — los párrafos de sus pasajes
+' Retorna   : Integer[] — sin repetidos
+' ============================================
+Private Function SinRepetir(aLista As Integer[]) As Integer[]
+
+  Dim aUnicos As New Integer[]
+  Dim iValor As Integer
+
+  For Each iValor In aLista
+    If Not aUnicos.Exist(iValor) Then aUnicos.Add(iValor)
+  Next
+
+  Return aUnicos
+
+End
+
+' ============================================
+' Función   : CantidadFilas
+' Propósito : Cuántas filas tiene la grilla: una por pasaje
+' Parámetros: ninguno
+' Retorna   : Integer — la suma de los pasajes
+' ============================================
+Public Function CantidadFilas() As Integer
+
+  Return $aFilaObservacion.Count
+
+End
+
+' ============================================
+' Función   : ObservacionDeFila
+' Propósito : A qué observación corresponde una fila
+' Parámetros: iFila As Integer — la fila
+' Retorna   : Integer — su índice en Observaciones
+' ============================================
+Public Function ObservacionDeFila(iFila As Integer) As Integer
+
+  Return $aFilaObservacion[iFila]
+
+End
+
+' ============================================
+' Función   : PasajeDeFila
+' Propósito : Cuál de los pasajes de su observación es una fila
+' Parámetros: iFila As Integer — la fila
+' Retorna   : Integer — desde 0
+' ============================================
+Public Function PasajeDeFila(iFila As Integer) As Integer
+
+  Return $aFilaPasaje[iFila]
+
+End
+
+' ============================================
+' Función   : PosicionDeFila
+' Propósito : Dónde está ahora en el editor el pasaje de una fila. Si aparece más de
+'             una vez, el más cercano a donde estaba (SC-37)
+' Parámetros: iFila As Integer — la fila
+'             sTexto As String — el texto del editor
+' Retorna   : Integer — la posición desde 0; -1 si ya no está
+' ============================================
+Public Function PosicionDeFila(iFila As Integer, sTexto As String) As Integer
+
+  Dim oObservacion As CObservacionEstructura
+  Dim sPasaje As String
+  Dim iParrafo As Integer
+  Dim iEsperada As Integer
+  Dim iPos As Integer
+  Dim iMejor As Integer
+
+  ' --- 1. DONDE ESTABA ---
+  oObservacion = $aObservaciones[$aFilaObservacion[iFila]]
+  sPasaje = oObservacion.Pasajes[$aFilaPasaje[iFila]]
+  iParrafo = oObservacion.Parrafos[$aFilaPasaje[iFila]]
+  iEsperada = $oCapitulo.Inicios[iParrafo] + String.InStr($oCapitulo.Textos[iParrafo], sPasaje) - 1
+  If String.Mid(sTexto, iEsperada + 1, String.Len(sPasaje)) = sPasaje Then Return iEsperada
+
+  ' --- 2. SI NO, LA APARICIÓN MÁS CERCANA ---
+  iMejor = -1
+  iPos = String.InStr(sTexto, sPasaje)
+  While iPos > 0
+    If iMejor < 0 Or Abs(iPos - 1 - iEsperada) < Abs(iMejor - iEsperada) Then iMejor = iPos - 1
+    iPos = String.InStr(sTexto, sPasaje, iPos + 1)
+  Wend
+
+  Return iMejor
+
+End
+
+' ============================================
+' Función   : EsTitulo
+' Propósito : Si un párrafo es un título: con # o, si el libro todavía no los marcó,
+'             un renglón corto todo en negrita
+' Parámetros: sLinea As String — el párrafo
+' Retorna   : Boolean — True si lo es
+' ============================================
+Private Function EsTitulo(sLinea As String) As Boolean
+
+  Dim sLimpia As String
+
+  sLimpia = Trim(sLinea)
+  If Left(sLimpia, 1) = "#" Then Return True
+  If Left(sLimpia, 2) <> "**" Or Right(sLimpia, 2) <> "**" Then Return False
+
+  Return Len(sLimpia) < 200 And InStr(sLimpia, "**", 3) = Len(sLimpia) - 1
+
+End
+
+' ============================================
+' Función   : Limpio
+' Propósito : Un texto del capítulo sin el marcado, para leerlo fuera del editor
+' Parámetros: sTexto As String — un pasaje o un título
+' Retorna   : String — el texto
+' ============================================
+Public Function Limpio(sTexto As String) As String
+
+  Dim sLimpio As String
+
+  ' LAS LLAMADAS DE NOTA, LOS ATRIBUTOS {…} Y LAS NEGRITAS NO SON PARA EL AUTOR. EL
+  ' ESPACIO FIJO «¬» SE LEE COMO UN ESPACIO (SC-62)
+  sLimpio = RegExp.Replace(sTexto, "\\[\\^[^\\]]*\\]", "")
+  sLimpio = RegExp.Replace(sLimpio, "\\\\sptext\\{([^}]*)\\}", "&1")
+  sLimpio = RegExp.Replace(sLimpio, "\\{[^}]*\\}", "")
+  sLimpio = Replace(Replace(sLimpio, "*", ""), "¬", " ")
+  ' LOS # DE UN TÍTULO Y EL > DE UNA CITA. SIN Greedy SACA UNO SOLO (GV-272)
+  sLimpio = RegExp.Replace(sLimpio, "^[#>\\s]+", "", RegExp.Greedy)
+
+  Return Trim(sLimpio)
+
+End
+
+' ============================================
+' Función   : SeccionDe
+' Propósito : El título de la sección de un párrafo, para ubicarlo sin números de
+'             línea: el autor no los tiene
+' Parámetros: iParrafo As Integer — el índice del párrafo
+' Retorna   : String — el título; vacío si está antes del primero
+' ============================================
+Public Function SeccionDe(iParrafo As Integer) As String
+
+  Dim i As Integer
+
+  For i = iParrafo DownTo 0
+    If EsTitulo($oCapitulo.Textos[i]) Then Return Limpio($oCapitulo.Textos[i])
+  Next
+
+  Return ""
+
+End
+
+' ============================================
+' Función   : DondeEsta
+' Propósito : Dónde está un pasaje, dicho para la persona
+' Parámetros: iParrafo As Integer — el índice del párrafo
+' Retorna   : String — «en «La manufactura»»
+' ============================================
+Private Function DondeEsta(iParrafo As Integer) As String
+
+  Dim sSeccion As String
+
+  sSeccion = SeccionDe(iParrafo)
+  If sSeccion = "" Then Return "al comienzo, antes del primer título"
+
+  Return "en «" & sSeccion & "»"
+
+End
+
+' ============================================
+' Función   : Visor
+' Propósito : El visor de una fila: los pasajes de su observación con el elegido en
+'             amarillo, qué pasa y la pregunta. No hay nada para aceptar
+' Parámetros: iFila As Integer — la fila
+' Retorna   : String — HTML (SC-15)
+' ============================================
+Public Function Visor(iFila As Integer) As String
+
+  Dim oObservacion As CObservacionEstructura
+  Dim sHtml As String
+  Dim sPasaje As String
+  Dim i As Integer
+
+  oObservacion = $aObservaciones[$aFilaObservacion[iFila]]
+  sHtml = "<b>" & ($aFilaObservacion[iFila] + 1) & ". " & Html$(NombreDe(oObservacion)) & "</b>"
+  For i = 0 To oObservacion.Pasajes.Max
+    sPasaje = Html$(oObservacion.Pasajes[i])
+    If i = $aFilaPasaje[iFila] Then sPasaje = "<span style='background-color:#fff2b3'>" & sPasaje & "</span>"
+    sHtml &= "<br>«" & sPasaje & "», <i>" & Html$(DondeEsta(oObservacion.Parrafos[i])) & "</i>"
+  Next
+  sHtml &= "<br><br>" & Html$(oObservacion.Explicacion) & "<br><br><b>Pregunta para el autor:</b> " & Html$(oObservacion.Pregunta)
+
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : HtmlRecorrido
+' Propósito : El recorrido del capítulo, una línea por sección
+' Parámetros: ninguno
+' Retorna   : String — HTML; vacío si el modelo no lo dio
+' ============================================
+Private Function HtmlRecorrido() As String
+
+  Dim sHtml As String
+  Dim sTitulo As String
+  Dim i As Integer
+
+  If $aRecorridoTexto.Count = 0 Then Return ""
+  sHtml = "<h3>Qué hace cada parte del capítulo</h3>"
+  For i = 0 To $aRecorridoTexto.Max
+    sTitulo = "Comienzo"
+    If EsTitulo($oCapitulo.Textos[$aRecorridoParrafo[i]]) Then
+      sTitulo = Limpio($oCapitulo.Textos[$aRecorridoParrafo[i]])
+    Else If i > 0 Then
+      ' UNA PARTE SIN TÍTULO SE RECONOCE POR CÓMO EMPIEZA
+      sTitulo = "«" & String.Left(Limpio($oCapitulo.Textos[$aRecorridoParrafo[i]]), 60) & "…»"
+    Endif
+    sHtml &= "<p><b>" & Html$(sTitulo) & "</b>. " & Html$($aRecorridoTexto[i]) & "</p>"
+  Next
+
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : HtmlObservaciones
+' Propósito : Las observaciones con sus pasajes, qué pasa y la pregunta
+' Parámetros: ninguno
+' Retorna   : String — HTML
+' ============================================
+Private Function HtmlObservaciones() As String
+
+  Dim oObservacion As CObservacionEstructura
+  Dim sHtml As String
+  Dim i As Integer
+  Dim j As Integer
+
+  sHtml = "<h3>Observaciones</h3>"
+  If $aObservaciones.Count = 0 Then Return sHtml & "<p>Ninguna.</p>"
+  For i = 0 To $aObservaciones.Max
+    oObservacion = $aObservaciones[i]
+    sHtml &= "<p><b>" & (i + 1) & ". " & Html$(NombreDe(oObservacion)) & "</b></p>"
+    For j = 0 To oObservacion.Pasajes.Max
+      sHtml &= "<p>«" & Html$(Limpio(oObservacion.Pasajes[j])) & "», <i>" & Html$(DondeEsta(oObservacion.Parrafos[j])) & "</i></p>"
+    Next
+    sHtml &= "<p>" & Html$(oObservacion.Explicacion) & "</p><p><b>Pregunta:</b> " & Html$(oObservacion.Pregunta) & "</p>"
+  Next
+
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : Informe
+' Propósito : La solapa «Informe»: lo que la editorial lee antes de mandarlo
+' Parámetros: sArchivo As String — el nombre del archivo analizado
+' Retorna   : String — HTML
+' ============================================
+Public Function Informe(sArchivo As String) As String
+
+  Dim sHtml As String
+
+  ' --- 1. SIN ENVIAR TODAVÍA: CÓMO SIGUE ---
+  sHtml = "<b>Análisis de la estructura</b> — " & Html$(sArchivo) & "<br>"
+  If Procedencia() = "" Then
+    Return sHtml & "<br>El capítulo está preparado y todavía no salió nada. Arriba dice qué sale, a dónde y a qué costo; «Ver salida» muestra el texto exacto.<br>" &
+      "<br>El modelo lee el capítulo dos veces: una lectura libre y otra que busca dónde se cumple cada hipótesis, pregunta y objetivo. No cambia nada del texto.<br>" &
+      "<br>Conviene hacerlo antes de corregir: lo que conteste el autor puede cambiar el capítulo.<br>"
+  Endif
+
+  ' --- 2. DE DÓNDE SALE Y QUÉ TAN COMPLETO ESTÁ; EL LÍMITE, DICHO SIEMPRE ---
+  sHtml &= Html$(Procedencia()) & "<br>"
+  If $bTextoCambio Then sHtml &= "<br><b>El capítulo cambió después de este análisis.</b> «Buscar» de nuevo prepara otro.<br>"
+  If LecturasPendientes() > 0 Then sHtml &= "<br><b>Falta una de las dos lecturas</b>: puede haber más observaciones.<br>"
+  sHtml &= "<br>" & If($aObservaciones.Count = 0, "Sin observaciones", If($aObservaciones.Count = 1, "1 observación", $aObservaciones.Count & " observaciones")) &
+    ". Eso no garantiza que el capítulo esté bien resuelto: el modelo no ve todo, y a veces se equivoca. Leelas antes de mandarlas. En «Cambios», un clic en cada una lleva al pasaje; «Exportar» las guarda en un Word para el autor, donde podés sacar las que no correspondan.<br>"
+
+  ' --- 3. LAS OBSERVACIONES PRIMERO: ES LO QUE HAY QUE LEER ---
+  sHtml &= HtmlObservaciones() & HtmlRecorrido()
+  If $iDescartadas > 0 Then sHtml &= "<p><i>No se muestran " & $iDescartadas & ", porque citan algo que no está en el capítulo o no tienen la forma pedida.</i></p>"
+
+  Return sHtml
+
+End
+
+' ============================================
+' Función   : Exportar
+' Propósito : Guarda el informe en un Word para el autor, donde la editorial elija
+' Parámetros: sArchivo As String — la ruta del archivo analizado
+'             sTitulo As String — el título del capítulo; vacío: el nombre del archivo
+' Retorna   : String — la ruta guardada; vacío si se canceló o falló (motivo en
+'             UltimoError)
+' ============================================
+Public Function Exportar(sArchivo As String, sTitulo As String) As String
+
+  Dim sRuta As String
+  Dim sHtml As String
+  Dim sTemporal As String
+  Dim sSalida As String
+
+  ' --- 1. EL DESTINO. FUERA DEL PROYECTO POR OMISIÓN: HAY LIBROS EN REPOSITORIOS
+  ' PÚBLICOS ---
+  $sUltimoError = ""
+  If sTitulo = "" Then sTitulo = File.BaseName(sArchivo)
+  Dialog.Title = "Guardar el informe para el autor"
+  Dialog.Filter = ["*.docx", "Documentos de Word"]
+  Dialog.AutoExt = False
+  Dialog.Path = User.Home &/ "estructura-" & File.BaseName(sArchivo) & ".docx"
+  ' DEVUELVE True AL CANCELAR (GV-16), Y YA PREGUNTÓ SI EXISTÍA (GV-97)
+  If Dialog.SaveFile() Then Return ""
+  sRuta = Dialog.Path
+  ' LA EXTENSIÓN SE CONTROLA EN CÓDIGO (RC-GM-19): PANDOC DECIDE EL FORMATO POR -t
+  If LCase(File.Ext(sRuta)) <> "docx" Then
+    sRuta &= ".docx"
+    If Exist(sRuta) And If Message.Warning("Ya existe el archivo:\n" & sRuta & "\n\n¿Reemplazarlo?", "Reemplazar", "Cancelar") <> 1 Then Return ""
+  Endif
+
+  ' --- 2. EL INFORME, CON LO QUE NECESITA EL AUTOR (RC-GM-22) ---
+  sHtml = "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'><title>Lectura de la estructura</title></head><body>" &
+    "<p><b>" & Html$(sTitulo) & "</b></p>" &
+    "<p>Estas observaciones son sobre la estructura del capítulo: qué promete, en qué orden lo desarrolla y cómo cierra. Las preparó un modelo de inteligencia artificial y las leyó la editorial antes de enviarlas. No se cambió nada del texto. Cada una termina con una pregunta: la respuesta puede ser un cambio en el capítulo o la explicación de por qué está bien así.</p>" &
+    HtmlObservaciones() & HtmlRecorrido() & "</body></html>"
+
+  ' --- 3. PANDOC LO ESCRIBE. SU ERROR SALE POR stderr, QUE Exec NO CAPTURA (GV-20):
+  ' SE MIRA SI EL ARCHIVO QUEDÓ ---
+  sTemporal = Temp$("estructura")
+  Try File.Save(sTemporal & ".html", sHtml)
+  If Not Error Then
+    Try Exec [m_Constantes.RUTA_PANDOC, "-f", "html", "-t", "docx", "-M", "lang=es", "-o", sTemporal & ".docx", sTemporal & ".html"] To sSalida
+  Endif
+  If Error Or If Not Exist(sTemporal & ".docx") Then
+    $sUltimoError = "No se pudo armar el Word con pandoc."
+    Return ""
+  Endif
+  ' Copy NO PISA UN ARCHIVO QUE EXISTE: YA SE CONFIRMÓ QUE SE REEMPLAZA
+  If Exist(sRuta) Then Try Kill sRuta
+  Try Copy sTemporal & ".docx" To sRuta
+  If Error Then
+    $sUltimoError = "No se pudo guardar en " & sRuta & ": " & Error.Text
+    Return ""
+  Endif
+
+  Return sRuta
+
+End
+
+' ============================================
+' Función   : Guardar
+' Propósito : Deja en el equipo el capítulo como salió y lo que contestó el modelo.
+'             Un fallo acá no frena el trabajo: queda en UltimoError
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub Guardar()
+
+  Dim cRaiz As New Collection
+  Dim sCarpeta As String
+
+  If $sRutaRevision = "" Then Return
+  cRaiz["modelo"] = $sModelo
+  cRaiz["fecha"] = $sFecha
+  cRaiz["numeros"] = $oCapitulo.Numeros
+  cRaiz["textos"] = $oCapitulo.Textos
+  cRaiz["inicios"] = $oCapitulo.Inicios
+  cRaiz["palabras"] = $oCapitulo.Palabras
+  cRaiz["respuestas"] = $aRespuestas
+  sCarpeta = File.Dir($sRutaRevision)
+  Try Mkdir File.Dir(sCarpeta)
+  Try Mkdir sCarpeta
+  Try File.Save($sRutaRevision, JSON.Encode(cRaiz))
+  If Error Then $sUltimoError = "El análisis no se pudo guardar en el equipo: " & Error.Text
+
+End
+
+' ============================================
+' Función   : Recuperar
+' Propósito : Lee el análisis guardado de este archivo y vuelve a armar lo que se
+'             muestra. Anota si el capítulo cambió desde entonces
+' Parámetros: ninguno
+' Retorna   : Boolean — True si había uno
+' ============================================
+Private Function Recuperar() As Boolean
+
+  Dim cRaiz As Collection
+  Dim oGuardado As New CParteSentido
+  Dim aRespuestas As New String[]
+  Dim i As Integer
+
+  ' --- 1. EL ARCHIVO; UNO QUE NO SE ENTIENDE ES COMO SI NO ESTUVIERA ---
+  If Not Exist($sRutaRevision) Then Return False
+  Try cRaiz = LeerRaiz(File.Load($sRutaRevision))
+  If Error Or If Not cRaiz Then Return False
+  If Not EsLista(cRaiz, "textos") Or Not EsLista(cRaiz, "respuestas") Then Return False
+  Try LeerGuardado(cRaiz, oGuardado, aRespuestas)
+  If Error Or If aRespuestas.Count <> LECTURAS Then Return False
+
+  ' --- 2. EL CAPÍTULO QUE LEYÓ EL MODELO ES EL GUARDADO: LAS CITAS SON DE ESE ---
+  $bTextoCambio = oGuardado.Textos.Join("\n") <> $oCapitulo.Textos.Join("\n")
+  If Not $bTextoCambio Then
+    ' EL MISMO TEXTO PUDO CORRERSE (UNA MARCA NUEVA ARRIBA): VALEN LAS POSICIONES DE HOY
+    oGuardado = $oCapitulo
+  Endif
+  $sModelo = Dato(cRaiz, "modelo")
+  $sFecha = Dato(cRaiz, "fecha")
+  For i = 0 To $aRespuestas.Max
+    $aRespuestas[i] = aRespuestas[i]
+  Next
+  $oCapitulo = oGuardado
+  Armar()
+
+  Return True
+
+End
+
+' ============================================
+' Función   : LeerGuardado
+' Propósito : Pasa a sus arrays lo que se leyó del disco. Un dato que falta da error,
+'             y quien llama lo trata como si no hubiera nada guardado
+' Parámetros: cRaiz As Collection — el objeto leído
+'             oGuardado As CParteSentido — recibe el capítulo
+'             aRespuestas As String[] — recibe las respuestas
+' Retorna   : nada
+' ============================================
+Private Sub LeerGuardado(cRaiz As Collection, oGuardado As CParteSentido, aRespuestas As String[])
+
+  Dim i As Integer
+
+  For i = 0 To cRaiz["textos"].Max
+    oGuardado.Numeros.Add(CInt(cRaiz["numeros"][i]))
+    oGuardado.Textos.Add(CStr(cRaiz["textos"][i]))
+    oGuardado.Inicios.Add(CInt(cRaiz["inicios"][i]))
+  Next
+  oGuardado.Palabras = CInt(cRaiz["palabras"])
+  For i = 0 To cRaiz["respuestas"].Max
+    aRespuestas.Add(CStr(cRaiz["respuestas"][i]))
+  Next
+
+End

@@ -75,6 +75,12 @@
 ' CORRE. LOS DATOS LOS DAN CATÁLOGOS DE LA RED; EL MODELO SOLO DICE SI UNA FICHA
 ' DUDOSA ES LA MISMA OBRA. «Aceptar» ESCRIBE UN CAMPO DE LA BASE, Y EL PERMISO
 ' DEL LIBRO NO CUENTA, PORQUE NO SALE NADA DE SU TEXTO
+'
+' DÉCIMA TAREA (30/12/2026): «Análisis de la estructura», CON SU LÓGICA EN
+' m_AnalisisEstructura. ES LA ÚNICA DE SOLO LECTURA: NO HAY NADA QUE ACEPTAR, ASÍ
+' QUE LOS BOTONES DE DECISIÓN NO SE VEN. EL CAPÍTULO SALE ENTERO, DOS VECES, CON DOS
+' PEDIDOS. CADA FILA ES UN PASAJE, Y EL CLIC LLEVA AHÍ. «Exportar» GUARDA EL INFORME
+' EN UN WORD PARA EL AUTOR
 ' ==============================================================================
 
 ' LAS TAREAS, EN EL ORDEN DE cmbTareaIA
@@ -87,10 +93,15 @@ Private Const TAREA_ORTOTIPOGRAFIA As Integer = 5
 Private Const TAREA_SENTIDO As Integer = 6
 Private Const TAREA_TRADUCCIONES As Integer = 7
 Private Const TAREA_COMPLETAR As Integer = 8
+Private Const TAREA_ESTRUCTURA As Integer = 9
 ' EL CUADRO DE ARRIBA ANTES DE «Buscar». LO IMPORTANTE VA ADELANTE: «Sale: nada»
 ' SE LEÍA COMO «ESTE LIBRO NO TIENE PERMISO» (Alberto, 30/12/2026)
 Private Const TEXTO_MECANICA As String = " Tocá «Buscar» para revisar el archivo abierto. Esta tarea no usa ningún modelo"
 Private Const TEXTO_CON_MODELO As String = " Tocá «Buscar» para revisar el archivo abierto. Primero trabaja esta máquina; si quedan dudas, después se pueden enviar al modelo"
+' LO PRIMERO QUE SE LEE AL ELEGIR «Análisis de la estructura» (PEDIDO DE Alberto,
+' 30/12/2026): SOLA EN EL PRIMER RENGLÓN DEL CUADRO DE ARRIBA, Y DE TÍTULO EN EL
+' INFORME
+Private Const AVISO_ESTRUCTURA As String = "La tarea ayuda, pero no reemplaza tu lectura."
 ' LA TAREA DE LOS RESULTADOS QUE ESTÁN A LA VISTA
 Private $iTarea As Integer
 
@@ -127,6 +138,8 @@ Private $iTareaEnvio As Integer
 ' «Errores de sentido»: LA PARTE QUE ESTÁ EN VUELO Y CUÁNTAS SON EN ESTE ENVÍO
 Private $oParteEnvio As CParteSentido
 Private $iPartesTotal As Integer
+' «Análisis de la estructura»: LA LECTURA QUE ESTÁ EN VUELO (0 O 1)
+Private $iLecturaEnvio As Integer
 ' «Traducciones de citas»: EL LOTE QUE ESTÁ EN VUELO
 Private $oLoteEnvio As CLoteCitas
 Private $sFallaEnvio As String
@@ -175,7 +188,7 @@ Public Sub InicializarTab()
   ' LA GRILLA SE ARMA ANTES: ELEGIR LA TAREA PUEDE DISPARAR cmbTareaIA_Click,
   ' Y Reiniciar LES PONE TÍTULO A LAS COLUMNAS
   DisenarGrid()
-  FMain.cmbTareaIA.List = ["[ia] Cotejar citas con la lista del autor", "[ia] Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía", "[ia] Errores de sentido", "[ia] Traducciones de citas", "[ia] Completar referencias"]
+  FMain.cmbTareaIA.List = ["[ia] Cotejar citas con la lista del autor", "[ia] Vincular citas con la bibliografía", "Espacio fijo: n.º y siglo", "Ortografía", "Siglas", "Ortotipografía", "[ia] Errores de sentido", "[ia] Traducciones de citas", "[ia] Completar referencias", "[ia] Análisis de la estructura"]
   FMain.cmbTareaIA.Index = TAREA_VINCULAR
   FMain.cmbAlcanceIA.List = ["Archivo abierto"]
   FMain.cmbAlcanceIA.Index = 0
@@ -266,6 +279,7 @@ Private Sub Reiniciar()
   m_ErroresSentido.Limpiar()
   m_TraduccionCitas.Limpiar()
   m_CompletarReferencias.Limpiar()
+  m_AnalisisEstructura.Limpiar()
   $oCorrigiendo = Null
   $oCorrigiendoAviso = Null
   $oCorrigiendoCita = Null
@@ -277,7 +291,9 @@ Private Sub Reiniciar()
   FMain.txaRespuestaIA.Text = ""
 
   ' --- 3. LOS TEXTOS Y LOS TÍTULOS DE LA GRILLA, SEGÚN LA TAREA ---
-  FMain.gvPropuestasIA.Columns[COL_PROPUESTA].Title = If($iTarea = TAREA_COMPLETAR, "En la red", "Propuesta")
+  FMain.gvPropuestasIA.Columns[COL_PROPUESTA].Title = If($iTarea = TAREA_COMPLETAR, "En la red", If($iTarea = TAREA_ESTRUCTURA, "Qué pasa", "Propuesta"))
+  FMain.gvPropuestasIA.Columns[COL_ESTADO].Title = If($iTarea = TAREA_ESTRUCTURA, "N.º", "Estado")
+  FMain.gvPropuestasIA.Columns[COL_ESTADO].Width = If($iTarea = TAREA_ESTRUCTURA, 45, 90)
   FMain.cmbAlcanceIA.List = [If($iTarea = TAREA_COMPLETAR, "Todas las referencias", "Archivo abierto")]
   FMain.cmbAlcanceIA.Index = 0
   If $iTarea = TAREA_ESPACIO Then
@@ -315,6 +331,13 @@ Private Sub Reiniciar()
     FMain.lblEstadoIA.Text = "Busca en catálogos de la red los datos que faltan o que son distintos. Cada dato se acepta de a uno y va a la base"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Campo"
     FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "En la base"
+  Else If $iTarea = TAREA_ESTRUCTURA Then
+    FMain.txaSalidaIA.Text = " " & AVISO_ESTRUCTURA & "\n Tocá «Buscar»: dice qué se enviaría y cuánto costaría. Todavía no se envía nada"
+    FMain.lblEstadoIA.Text = "Si el capítulo cumple lo que promete, en qué orden y cómo cierra. No cambia nada del texto. Usala antes de corregir"
+    FMain.txaInformeIA.RichText = "<h2>" & AVISO_ESTRUCTURA & "</h2>El modelo puede pasar por alto un problema o señalar uno que no existe. Lo que encuentra es para que lo leas vos antes de consultarlo con el autor."
+    FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Title = "Tipo"
+    FMain.gvPropuestasIA.Columns[COL_TEXTO].Title = "Pasaje"
   Else If $iTarea = TAREA_COTEJAR Then
     FMain.txaSalidaIA.Text = TEXTO_CON_MODELO
     FMain.lblEstadoIA.Text = "Compara las citas del archivo con la lista del autor (referencias.rtf o .html). No escribe claves"
@@ -357,6 +380,9 @@ Private Sub Reiniciar()
     FMain.btnRechazarIA.ToolTip = "Dejar el dato como está y no proponerlo más en este libro. En la fila de la referencia, descarta la ficha entera. En una fila descartada, lo deshace"
     FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 190
     iAnchoTexto = 260
+  Else If $iTarea = TAREA_ESTRUCTURA Then
+    FMain.gvPropuestasIA.Columns[COL_ORIGEN].Width = 190
+    iAnchoTexto = 260
   Else If $iTarea = TAREA_COTEJAR Then
     FMain.btnRechazarIA.Text = "Descartar"
     FMain.btnRechazarIA.ToolTip = "No es una cita, o no hay que mirarla: sale de la cuenta. El texto queda como está"
@@ -370,6 +396,9 @@ Private Sub Reiniciar()
   FMain.gvPropuestasIA.Columns[COL_TEXTO].Width = iAnchoTexto
 
   ' --- 4. BOTONES EN SU ESTADO INICIAL ---
+  ' EL ANÁLISIS ES DE SOLO LECTURA: NO HAY NADA PARA DECIDIR, Y «Exportar» ES SUYO
+  FMain.hbxDecisionIA.Visible = $iTarea <> TAREA_ESTRUCTURA
+  FMain.btnExportarInformeIA.Enabled = False
   FMain.btnAceptarNormaIA.Enabled = False
   FMain.btnVerNormaIA.Enabled = False
   $aEnvio.Clear()
@@ -462,7 +491,7 @@ Public Sub ElegirModelo()
   m_LLM.RecordarModelo(m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index))
   MostrarEstadoModelo()
   ' CON OTRO MODELO CAMBIA QUÉ SALE Y A DÓNDE (UNO LOCAL NO PIDE LA MARCA)
-  If m_VincularCitas.Llamadas().Count > 0 Or m_ErroresSentido.Partes().Count > 0 Or m_TraduccionCitas.Citas().Count > 0 Or m_CompletarReferencias.Filas().Count > 0 Then
+  If m_VincularCitas.Llamadas().Count > 0 Or m_ErroresSentido.Partes().Count > 0 Or m_TraduccionCitas.Citas().Count > 0 Or m_CompletarReferencias.Filas().Count > 0 Or m_AnalisisEstructura.Preparada() Then
     If Not $bEnVuelo Then PrepararSalida()
   Endif
 
@@ -602,6 +631,10 @@ Private Sub Buscar()
   Endif
   If FMain.cmbTareaIA.Index = TAREA_COMPLETAR Then
     BuscarReferencias()
+    Return
+  Endif
+  If FMain.cmbTareaIA.Index = TAREA_ESTRUCTURA Then
+    BuscarEstructura()
     Return
   Endif
 
@@ -752,6 +785,10 @@ Private Sub PrepararSalida()
     PrepararSalidaReferencias()
     Return
   Endif
+  If $iTarea = TAREA_ESTRUCTURA Then
+    PrepararSalidaEstructura()
+    Return
+  Endif
   If EsMecanica() Then
     FMain.txaSalidaIA.Text = If($iTarea = TAREA_SIGLAS, " Al aceptar el primer uso de una sigla se marcan también las demás del archivo. Esta tarea no usa ningún modelo", " Cada cambio se acepta o se rechaza de a uno. Esta tarea no usa ningún modelo")
     PonerFase(FASE_BUSCAR)
@@ -833,6 +870,10 @@ Public Sub VerSalida()
     VerSalidaReferencias()
     Return
   Endif
+  If $iTarea = TAREA_ESTRUCTURA Then
+    VerSalidaEstructura()
+    Return
+  Endif
   If $aEnvio.Count = 0 Then Return
   If Not MismoArchivo() Then Return
   sPrompt = m_LLM.ArmarPrompt(If($iTarea = TAREA_COTEJAR, m_VincularCitas.TAREA_LISTA, m_VincularCitas.TAREA))
@@ -889,6 +930,7 @@ Private Sub EnviarAlModelo()
   ' --- 3. EL PROMPT DE LA TAREA: EL DE LA EDITORIAL O EL DEL PAQUETE ---
   $iTareaEnvio = $iTarea
   $oLoteEnvio = Null
+  $iLecturaEnvio = 0
   $sPrompt = m_LLM.ArmarPrompt(NombreTareaEnvio())
   If $sPrompt = "" Then
     FMain.lblEstadoIA.Text = m_LLM.UltimoError()
@@ -912,6 +954,10 @@ Private Sub EnviarAlModelo()
     $iPartesTotal = m_TraduccionCitas.PrepararLotes().Count
   Endif
   If $iTareaEnvio = TAREA_COMPLETAR Then $sFallaEnvio = ""
+  If $iTareaEnvio = TAREA_ESTRUCTURA Then
+    $sFallaEnvio = ""
+    m_AnalisisEstructura.EmpezarEnvio($rModelo!nombre)
+  Endif
   EnviarLote()
 
 End
@@ -921,8 +967,8 @@ End
 ' Propósito : El nombre de la tarea de la consulta, para el prompt y para el
 '             registro del gasto
 ' Parámetros: ninguno
-' Retorna   : String — «cotejo», «vincular», «sentido», «comparar», «traducir» o
-'             «misma-obra»
+' Retorna   : String — «cotejo», «vincular», «sentido», «comparar», «traducir»,
+'             «misma-obra», «estructura» o «estructura-promesas»
 ' ============================================
 Private Function NombreTareaEnvio() As String
 
@@ -933,6 +979,7 @@ Private Function NombreTareaEnvio() As String
     Return m_TraduccionCitas.TAREA_COMPARAR
   Endif
   If $iTareaEnvio = TAREA_COMPLETAR Then Return m_CompletarReferencias.TAREA
+  If $iTareaEnvio = TAREA_ESTRUCTURA Then Return m_AnalisisEstructura.NombreLectura($iLecturaEnvio)
   If $iTareaEnvio = TAREA_COTEJAR Then Return m_VincularCitas.TAREA_LISTA
   Return m_VincularCitas.TAREA
 
@@ -985,6 +1032,24 @@ Private Sub EnviarLote()
     Return
   Endif
 
+  ' --- 0d. EL CAPÍTULO ENTERO («Análisis de la estructura»), CON EL PEDIDO DE CADA
+  ' LECTURA ---
+  If $iTareaEnvio = TAREA_ESTRUCTURA Then
+    $iLecturaEnvio = m_AnalisisEstructura.ProximaLectura()
+    If $iLecturaEnvio < 0 Then
+      TerminarEnvioEstructura()
+      Return
+    Endif
+    $sPrompt = m_LLM.ArmarPrompt(NombreTareaEnvio())
+    If $sPrompt = "" Then
+      $sFallaEnvio = m_LLM.UltimoError()
+      TerminarEnvioEstructura()
+      Return
+    Endif
+    Postear(m_AnalisisEstructura.ArmarConsulta(), "Consultando a " & $rModelo!nombre & ": lectura " & ($iLecturaEnvio + 1) & " de " & m_AnalisisEstructura.LECTURAS & ". Puede tardar un minuto…")
+    Return
+  Endif
+
   ' --- 1. EL PRÓXIMO LOTE DE LLAMADAS ---
   $aLote.Clear()
   While $aEnvio.Count > 0 And $aLote.Count < m_VincularCitas.LLAMADAS_POR_CONSULTA
@@ -1015,11 +1080,15 @@ Private Sub Postear(sConsulta As String, sEstado As String)
   Dim sCuerpo As String
   Dim fPlazo As Float
   Dim sFallo As String
+  Dim iSalida As Integer
 
   ' COMO FRespuestaLLM
-  sCuerpo = m_LLM.ArmarCuerpo($hProveedor, $sPrompt, sConsulta, $rModelo!modelo)
+  If $iTareaEnvio = TAREA_ESTRUCTURA Then iSalida = m_AnalisisEstructura.SALIDA_MINIMA
+  sCuerpo = m_LLM.ArmarCuerpo($hProveedor, $sPrompt, sConsulta, $rModelo!modelo, iSalida)
   fPlazo = 60
   Try fPlazo = CFloat($hProveedor["Proveedor/Plazo", 60])
+  ' UN CAPÍTULO ENTERO TARDA MÁS QUE UNA REFERENCIA
+  If $iTareaEnvio = TAREA_ESTRUCTURA Then fPlazo = Max(fPlazo, m_AnalisisEstructura.PLAZO_MINIMO)
   $sRespuesta = ""
   $hHttp = New HttpClient As "hHttpIA"
   ' LA DIRECCIÓN DEL CHAT. NO UrlModelo: ESA PREGUNTA SI EL MODELO EXISTE, Y AHÍ
@@ -1084,6 +1153,11 @@ Public Sub hHttpIA_Error()
     TerminarEnvioReferencias()
     Return
   Endif
+  If $iTareaEnvio = TAREA_ESTRUCTURA Then
+    $sFallaEnvio = "Error de conexión con el modelo: " & $hHttp.ErrorText
+    TerminarEnvioEstructura()
+    Return
+  Endif
   m_Sonido.sonar("Error")
   $aEnvio.Clear()
   TerminarEnvio()
@@ -1130,6 +1204,11 @@ Public Sub hHttpIA_Finished()
       TerminarEnvioReferencias()
       Return
     Endif
+    If $iTareaEnvio = TAREA_ESTRUCTURA Then
+      $sFallaEnvio = "Error HTTP " & $hHttp.Code & " " & $hHttp.Reason & ". " & m_LLM.UltimoError()
+      TerminarEnvioEstructura()
+      Return
+    Endif
     m_Sonido.sonar("Error")
     $aEnvio.Clear()
     TerminarEnvio()
@@ -1150,6 +1229,10 @@ Public Sub hHttpIA_Finished()
   Endif
   If $iTareaEnvio = TAREA_COMPLETAR Then
     RecibirFichas(sContenido)
+    Return
+  Endif
+  If $iTareaEnvio = TAREA_ESTRUCTURA Then
+    RecibirLectura(sContenido)
     Return
   Endif
   If sContenido = "" Then
@@ -1268,6 +1351,10 @@ Private Sub PintarFila(iFila As Integer)
     PintarDato(iFila)
     Return
   Endif
+  If $iTarea = TAREA_ESTRUCTURA Then
+    PintarPasaje(iFila)
+    Return
+  Endif
 
   ' --- 2. UNA LLAMADA DE «Vincular citas» ---
   oLlamada = m_VincularCitas.Llamadas()[iFila]
@@ -1309,6 +1396,10 @@ Public Sub MostrarPropuesta(iFila As Integer)
   Endif
   If $iTarea = TAREA_COMPLETAR Then
     MostrarDato(iFila)
+    Return
+  Endif
+  If $iTarea = TAREA_ESTRUCTURA Then
+    MostrarPasaje(iFila)
     Return
   Endif
   If iFila < 0 Or iFila >= m_VincularCitas.Llamadas().Count Then Return
@@ -1788,6 +1879,10 @@ Private Sub ArmarInforme()
     FMain.txaInformeIA.RichText = m_CompletarReferencias.Informe()
     Return
   Endif
+  If $iTarea = TAREA_ESTRUCTURA Then
+    FMain.txaInformeIA.RichText = "<h2>" & AVISO_ESTRUCTURA & "</h2>" & m_AnalisisEstructura.Informe(File.Name($sArchivoBuscado))
+    Return
+  Endif
 
   ' --- 1. LAS CUENTAS ---
   For Each sOrigen In ["script", "modelo", "persona", "a decidir", "aceptada", "rechazada", "consulta"]
@@ -1837,6 +1932,7 @@ Private Function CantidadFilas() As Integer
   If EsDeCambios() Then Return CambiosDeTarea().Count
   If $iTarea = TAREA_TRADUCCIONES Then Return m_TraduccionCitas.Citas().Count
   If $iTarea = TAREA_COMPLETAR Then Return m_CompletarReferencias.Filas().Count
+  If $iTarea = TAREA_ESTRUCTURA Then Return m_AnalisisEstructura.CantidadFilas()
   Return m_VincularCitas.Llamadas().Count
 
 End
@@ -1852,6 +1948,8 @@ Private Function EstadoFila(iFila As Integer) As String
   If EsDeCambios() Then Return CambiosDeTarea()[iFila].Estado
   If $iTarea = TAREA_TRADUCCIONES Then Return m_TraduccionCitas.Citas()[iFila].Estado
   If $iTarea = TAREA_COMPLETAR Then Return m_CompletarReferencias.EstadoFila(m_CompletarReferencias.Filas()[iFila])
+  ' UN PASAJE NO SE DECIDE
+  If $iTarea = TAREA_ESTRUCTURA Then Return ""
   Return m_VincularCitas.Llamadas()[iFila].Estado
 
 End
@@ -1875,7 +1973,8 @@ End
 '             sentido», aunque ahí los proponga el modelo
 ' Parámetros: ninguno
 ' Retorna   : Boolean — True en todas menos «Cotejar citas», «Vincular citas»,
-'             «Traducciones de citas» y «Completar referencias»
+'             «Traducciones de citas», «Completar referencias» y «Análisis de
+'             la estructura»
 ' ============================================
 Private Function EsDeCambios() As Boolean
 
@@ -1924,7 +2023,7 @@ End
 ' ============================================
 Private Function SinEsaDecision(sBoton As String) As Boolean
 
-  If Not EsDeCambios() And $iTarea <> TAREA_COMPLETAR Then Return False
+  If Not EsDeCambios() And $iTarea <> TAREA_COMPLETAR And $iTarea <> TAREA_ESTRUCTURA Then Return False
   FMain.lblEstadoIA.Text = "«" & sBoton & "» no se usa en esta tarea."
   Return True
 
@@ -2063,6 +2162,9 @@ Public Sub SeleccionarEnEditor(iFila As Integer)
     oCita = m_TraduccionCitas.Citas()[iFila]
     iPos = m_TraduccionCitas.Ubicar(oCita, m_EditorPrincipal.Texto())
     iLargo = oCita.Largo
+  Else If $iTarea = TAREA_ESTRUCTURA Then
+    iPos = m_AnalisisEstructura.PosicionDeFila(iFila, m_EditorPrincipal.Texto())
+    iLargo = String.Len(PasajeDe(iFila))
   Else
     oLlamada = m_VincularCitas.Llamadas()[iFila]
     iPos = m_VincularCitas.UbicarAncla(oLlamada, m_EditorPrincipal.Texto())
@@ -4702,5 +4804,315 @@ Public Sub mnuDatoIA_Click()
   PintarFila(FMain.gvPropuestasIA.Row)
   MostrarPropuesta(FMain.gvPropuestasIA.Row)
   FMain.lblEstadoIA.Text = "Valor corregido. «Aceptar» lo guarda en la base."
+
+End
+
+' ============================================
+' Función   : BuscarEstructura
+' Propósito : «Buscar» en «Análisis de la estructura»: muestra el análisis que ya
+'             se hizo de este archivo o prepara el envío. Apretarlo de nuevo sobre
+'             uno a la vista prepara otro. No sale nada
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub BuscarEstructura()
+
+  Dim bNueva As Boolean
+
+  ' --- 1. SOBRE UN ANÁLISIS A LA VISTA DEL MISMO ARCHIVO, UNO NUEVO ---
+  bNueva = $iTarea = TAREA_ESTRUCTURA And $sArchivoBuscado <> "" And $sArchivoBuscado = FMain.sRutaArchivoAbierto And m_AnalisisEstructura.Procedencia() <> ""
+  Reiniciar()
+  If Not m_AnalisisEstructura.Preparar(m_EditorPrincipal.Texto(), m_Cuadros.IdiomaPiezaEnCurso(), FMain.sRutaArchivoAbierto, bNueva) Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = m_AnalisisEstructura.UltimoError()
+    Return
+  Endif
+  $sArchivoBuscado = FMain.sRutaArchivoAbierto
+
+  ' --- 2. LO RETOMADO, Y QUÉ SALDRÍA ---
+  MostrarEstructura()
+
+  ' --- 3. EL PIE ---
+  If m_AnalisisEstructura.Retomada() Then
+    FMain.lblEstadoIA.Text = "Es el análisis ya hecho (" & m_AnalisisEstructura.Procedencia() & "). Para pedir otro, «Buscar» de nuevo."
+  Else If $iFase <> FASE_ENVIAR Then
+    FMain.lblEstadoIA.Text = "No se puede enviar: arriba dice por qué."
+  Else If bNueva Then
+    FMain.lblEstadoIA.Text = "Análisis nuevo preparado: al enviarlo reemplaza al anterior."
+  Else
+    FMain.lblEstadoIA.Text = File.Name($sArchivoBuscado) & ": listo para enviar. Todavía no salió nada."
+  Endif
+
+End
+
+' ============================================
+' Función   : MostrarEstructura
+' Propósito : La grilla, el informe, «Exportar» y lo que saldría, con el análisis
+'             de ahora
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub MostrarEstructura()
+
+  LlenarGrid()
+  ArmarInforme()
+  PrepararSalida()
+  FMain.btnExportarInformeIA.Enabled = m_AnalisisEstructura.Procedencia() <> ""
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_INFORME
+  If FMain.gvPropuestasIA.Rows.Count > 0 Then
+    FMain.gvPropuestasIA.Row = 0
+    MostrarPropuesta(0)
+  Endif
+
+End
+
+' ============================================
+' Función   : PrepararSalidaEstructura
+' Propósito : Dice qué saldría en «Análisis de la estructura», a dónde y a qué
+'             costo, y enciende «Enviar al modelo» si se puede. El texto del libro
+'             va a un modelo externo solo si el proyecto lo admite (proyecto_ia)
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub PrepararSalidaEstructura()
+
+  Dim iId As Integer
+  Dim iFaltan As Integer
+  Dim rModelo As Result
+  Dim fCosto As Float
+  Dim sTexto As String
+
+  ' --- 1. NADA PARA ENVIAR ---
+  PonerFase(FASE_BUSCAR)
+  iFaltan = m_AnalisisEstructura.LecturasPendientes()
+  If iFaltan = 0 Then
+    FMain.txaSalidaIA.Text = " " & AVISO_ESTRUCTURA & "\n El capítulo ya se analizó con " & m_AnalisisEstructura.Procedencia()
+    Return
+  Endif
+  If m_AnalisisEstructura.TextoCambio() Then
+    ' LA LECTURA QUE FALTA SERÍA DE OTRO TEXTO: NO SE MEZCLAN
+    FMain.txaSalidaIA.Text = " " & AVISO_ESTRUCTURA & "\n El capítulo cambió después de este análisis. «Buscar» de nuevo prepara otro"
+    Return
+  Endif
+
+  ' --- 2. EL MODELO ELEGIDO Y SI SE PUEDE USAR ---
+  iId = m_LLM.IdModeloEnCombo(FMain.cmbModeloIA.Index)
+  If iId > 0 Then rModelo = m_IAControl.LeerModelo(iId)
+  If Not rModelo Then
+    FMain.txaSalidaIA.Text = " Falta elegir un modelo: esta tarea lo necesita"
+    Return
+  Endif
+  If m_LLM.MotivoModelo(rModelo) <> "" Then
+    FMain.txaSalidaIA.Text = " No se puede usar el modelo elegido: " & m_LLM.UltimoError()
+    Return
+  Endif
+
+  ' --- 3. LA MARCA DEL PROYECTO (SC-129, DECIDIDO EL 27/12/2026) ---
+  If Not rModelo!es_local Then
+    If Not m_IAControl.ProyectoAdmiteExterno(m_InicioCierre.IdProyectoEnCurso) Then
+      FMain.txaSalidaIA.Text = " Este libro no admite modelo externo: la tarea solo se puede usar con un modelo local"
+      Return
+    Endif
+  Endif
+
+  ' --- 4. LO QUE SALE, A DÓNDE Y A QUÉ COSTO ---
+  sTexto = " " & AVISO_ESTRUCTURA & "\n Listo para enviar a " & rModelo!nombre & ": " & Format$(m_AnalisisEstructura.Palabras(), "#,##0") & " palabras, " &
+    If(iFaltan = m_AnalisisEstructura.LECTURAS, "en dos lecturas", "en la lectura que faltó")
+  If rModelo!es_local Then
+    sTexto &= ". Local, sin costo. Tiene que entrar todo de una vez: si no le entra, se avisa y no se usa la respuesta"
+  Else
+    fCosto = m_AnalisisEstructura.CostoAproximado(rModelo)
+    ' MENOS DE UN CENTAVO SE DICE COMO UN CENTAVO
+    If fCosto > 0 Then sTexto &= ". Costo aproximado: hasta USD " & Format$(Max(fCosto, 0.01), "0.00")
+  Endif
+  If Not m_AnalisisEstructura.EstaMedido(rModelo!modelo) Then sTexto &= ". Este modelo no está medido para esta tarea"
+  FMain.txaSalidaIA.Text = sTexto
+  PonerFase(FASE_ENVIAR)
+
+End
+
+' ============================================
+' Función   : VerSalidaEstructura
+' Propósito : En la solapa «Consulta», el texto exacto que se va a enviar: los dos
+'             pedidos y el capítulo, que es el mismo en los dos
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub VerSalidaEstructura()
+
+  Dim aTextos As New String[]
+  Dim i As Integer
+
+  If Not m_AnalisisEstructura.Preparada() Then Return
+  For i = 0 To m_AnalisisEstructura.LECTURAS - 1
+    aTextos.Add("INSTRUCCIONES DE LA LECTURA " & (i + 1))
+    aTextos.Add(m_LLM.ArmarPrompt(m_AnalisisEstructura.NombreLectura(i)))
+  Next
+  aTextos.Add("EL CAPÍTULO (" & m_AnalisisEstructura.Palabras() & " palabras, igual en las dos lecturas)")
+  aTextos.Add(m_AnalisisEstructura.ArmarConsulta())
+  FMain.txaRespuestaIA.Text = aTextos.Join("\n\n")
+  FMain.tsResultadoIA.Index = m_Constantes.SOLAPA_IA_CONSULTA
+
+End
+
+' ============================================
+' Función   : RecibirLectura
+' Propósito : Llegó la respuesta de una lectura y sigue la otra. Si no se puede
+'             usar, esa lectura queda pendiente y se intenta igual la que falta
+' Parámetros: sContenido As String — el texto del modelo; vacío si no trajo
+' Retorna   : nada
+' ============================================
+Private Sub RecibirLectura(sContenido As String)
+
+  Dim iEntrada As Integer
+
+  ' UN MODELO LOCAL RECORTA SIN AVISAR LO QUE NO LE ENTRA, Y VERÍA PROMESAS SIN
+  ' CUMPLIR QUE SÍ LO ESTÁN. CADA PALABRA ES AL MENOS UN TOKEN: MENOS TOKENS QUE
+  ' PALABRAS ES UN CAPÍTULO RECORTADO
+  iEntrada = m_LLM.UltimaEntrada()
+  If sContenido = "" Then
+    $sFallaEnvio = m_LLM.UltimoError()
+    m_AnalisisEstructura.LecturaFallida($iLecturaEnvio)
+  Else If iEntrada > 0 And iEntrada < m_AnalisisEstructura.Palabras() Then
+    ' A LA OTRA LECTURA LE PASARÍA LO MISMO: SE CORTA
+    $sFallaEnvio = "El capítulo no le entra a este modelo: leyó solo una parte. Usá otro."
+    TerminarEnvioEstructura()
+    Return
+  Else If Not m_AnalisisEstructura.AplicarRespuesta($iLecturaEnvio, sContenido) Then
+    $sFallaEnvio = m_AnalisisEstructura.UltimoError()
+    ' LO QUE CONTESTÓ, A LA VISTA
+    FMain.txaRespuestaIA.Text = sContenido
+  Endif
+  EnviarLote()
+
+End
+
+' ============================================
+' Función   : TerminarEnvioEstructura
+' Propósito : Terminó el envío, entero o cortado: la grilla y el informe con lo
+'             recibido. Si faltó una lectura, «Enviar al modelo» manda solo esa
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Private Sub TerminarEnvioEstructura()
+
+  Dim iCuantas As Integer
+
+  ' --- 1. RESULTADOS; «Informe» ES LO PRIMERO QUE SE MIRA ---
+  MostrarEstructura()
+  MostrarEstadoModelo()
+
+  ' --- 2. EL PIE: LO QUE FALLÓ, PRIMERO ---
+  iCuantas = m_AnalisisEstructura.Observaciones().Count
+  If $sFallaEnvio <> "" Then
+    m_Sonido.sonar("Warning")
+    FMain.lblEstadoIA.Text = If(m_AnalisisEstructura.LecturasPendientes() = 1, "Falta una lectura. ", "No se pudo analizar. ") & $sFallaEnvio
+  Else
+    m_Sonido.sonar("Info")
+    FMain.lblEstadoIA.Text = iCuantas & " observación(es). Leelas en el informe antes de mandarlas al autor."
+  Endif
+  If $sAvisoSaldo <> "" Then FMain.lblEstadoIA.Text &= " " & $sAvisoSaldo
+
+End
+
+' ============================================
+' Función   : PasajeDe
+' Propósito : El pasaje de una fila de «Análisis de la estructura»
+' Parámetros: iFila As Integer — la fila, ya validada
+' Retorna   : String — el texto, como está en el .md
+' ============================================
+Private Function PasajeDe(iFila As Integer) As String
+
+  Return m_AnalisisEstructura.Observaciones()[m_AnalisisEstructura.ObservacionDeFila(iFila)].Pasajes[m_AnalisisEstructura.PasajeDeFila(iFila)]
+
+End
+
+' ============================================
+' Función   : PintarPasaje
+' Propósito : Escribe la fila de un pasaje. El tipo y lo que pasa van en el
+'             primero de cada observación: los demás son de la misma
+' Parámetros: iFila As Integer — fila de gvPropuestasIA
+' Retorna   : nada
+' ============================================
+Private Sub PintarPasaje(iFila As Integer)
+
+  Dim oObservacion As CObservacionEstructura
+  Dim iNumero As Integer
+  Dim bPrimero As Boolean
+
+  iNumero = m_AnalisisEstructura.ObservacionDeFila(iFila)
+  oObservacion = m_AnalisisEstructura.Observaciones()[iNumero]
+  bPrimero = m_AnalisisEstructura.PasajeDeFila(iFila) = 0
+  FMain.gvPropuestasIA[iFila, COL_ESTADO].Text = CStr(iNumero + 1)
+  FMain.gvPropuestasIA[iFila, COL_ORIGEN].Text = If(bPrimero, m_AnalisisEstructura.NombreDe(oObservacion), "")
+  FMain.gvPropuestasIA[iFila, COL_TEXTO].Text = PasajeDe(iFila)
+  FMain.gvPropuestasIA[iFila, COL_PROPUESTA].Text = If(bPrimero, oObservacion.Explicacion, "")
+
+End
+
+' ============================================
+' Función   : MostrarPasaje
+' Propósito : En el visor, la observación entera con el pasaje de la fila en
+'             amarillo; abajo, si ese pasaje sigue en el texto
+' Parámetros: iFila As Integer — fila de gvPropuestasIA
+' Retorna   : nada
+' ============================================
+Private Sub MostrarPasaje(iFila As Integer)
+
+  Dim iPasajes As Integer
+
+  If iFila < 0 Or iFila >= CantidadFilas() Then Return
+  FMain.txaDiffIA.RichText = m_AnalisisEstructura.Visor(iFila)
+  iPasajes = m_AnalisisEstructura.Observaciones()[m_AnalisisEstructura.ObservacionDeFila(iFila)].Pasajes.Count
+  ' EN OTRO ARCHIVO EL PASAJE NO SE BUSCA: EL EDITOR NO SE MUEVE
+  If $sArchivoBuscado <> FMain.sRutaArchivoAbierto Then
+    FMain.txaMotivoIA.Text = " Es de " & File.Name($sArchivoBuscado) & ": abrilo para ver el pasaje"
+  Else If m_AnalisisEstructura.PosicionDeFila(iFila, m_EditorPrincipal.Texto()) < 0 Then
+    FMain.txaMotivoIA.Text = " Este pasaje ya no está así en el capítulo: el texto cambió"
+  Else
+    FMain.txaMotivoIA.Text = If(iPasajes = 1, " El pasaje queda seleccionado en el editor", " Son " & iPasajes & " pasajes, uno por fila: un clic en cada fila lleva al suyo")
+  Endif
+
+End
+
+' ============================================
+' Función   : ExportarInforme
+' Propósito : «Exportar»: guarda el informe del análisis en un Word para el autor
+' Parámetros: ninguno
+' Retorna   : nada
+' ============================================
+Public Sub ExportarInforme()
+
+  Dim sRuta As String
+
+  If $iTarea <> TAREA_ESTRUCTURA Or m_AnalisisEstructura.Procedencia() = "" Then Return
+  sRuta = m_AnalisisEstructura.Exportar($sArchivoBuscado, TituloDePieza($sArchivoBuscado))
+  If sRuta <> "" Then
+    m_Sonido.sonar("Info")
+    FMain.lblEstadoIA.Text = "Guardado en " & sRuta
+  Else If m_AnalisisEstructura.UltimoError() <> "" Then
+    m_Sonido.sonar("Error")
+    FMain.lblEstadoIA.Text = m_AnalisisEstructura.UltimoError()
+  Endif
+
+End
+
+' ============================================
+' Función   : TituloDePieza
+' Propósito : El título de un capítulo del libro abierto, para el autor
+' Parámetros: sArchivo As String — la ruta del .md
+' Retorna   : String — el título en un renglón; vacío si no está en la base (un
+'             artículo de revista, o un capítulo sin metadatos)
+' ============================================
+Private Function TituloDePieza(sArchivo As String) As String
+
+  Dim rTitulo As Result
+
+  Try rTitulo = m_ConexionBD.mConn.Exec("SELECT titulo_capitulo FROM capitulos WHERE id_proyecto = &1 AND nombre_archivo = &2 LIMIT 1", m_InicioCierre.IdProyectoEnCurso, File.BaseName(sArchivo))
+  If Error Then Return ""
+  If Not rTitulo.Available Then Return ""
+  If IsNull(rTitulo!titulo_capitulo) Then Return ""
+
+  Return m_CorteTitulo.Plano(rTitulo!titulo_capitulo)
 
 End
